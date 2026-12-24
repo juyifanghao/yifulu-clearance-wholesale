@@ -30,6 +30,7 @@ Component({
     navBarHeight: 44,
     navRightPadding: 96,
     totalHeight: 64,
+    brandImgError: false,
   },
   lifetimes: {
     attached() {
@@ -39,8 +40,10 @@ Component({
           : typeof wx !== "undefined" && typeof wx.getSystemInfoSync === "function"
             ? wx.getSystemInfoSync()
             : { windowWidth: 375, statusBarHeight: 20 };
-      const windowWidth = Number((winInfo && winInfo.windowWidth) || 375);
-      const statusBarHeight = Number((winInfo && winInfo.statusBarHeight) || 20);
+      const rawWinW = Number(winInfo && winInfo.windowWidth);
+      const windowWidth = Number.isFinite(rawWinW) && rawWinW > 0 ? rawWinW : 375;
+      const rawStatusH = Number(winInfo && winInfo.statusBarHeight);
+      const statusBarHeight = Number.isFinite(rawStatusH) && rawStatusH >= 0 ? rawStatusH : 20;
       let navBarHeight = 44;
       let navRightPadding = 96;
       if (
@@ -49,10 +52,22 @@ Component({
       ) {
         try {
           const menu = wx.getMenuButtonBoundingClientRect();
-          if (menu && menu.height > 0 && menu.top >= statusBarHeight) {
-            const gap = menu.top - statusBarHeight;
-            navBarHeight = Math.max(40, Math.round(menu.height + gap * 2));
-            navRightPadding = Math.max(88, Math.round(windowWidth - menu.left + 8));
+          if (menu && typeof menu === "object") {
+            const menuTop = Number(menu.top);
+            const menuHeight = Number(menu.height);
+            const menuLeft = Number(menu.left);
+            if (Number.isFinite(menuHeight) && menuHeight > 0 && Number.isFinite(menuTop)) {
+              const rawGap = Math.min(20, Math.max(0, menuTop - statusBarHeight));
+              navBarHeight = Math.min(64, Math.max(40, Math.round(menuHeight + rawGap * 2)));
+            }
+            const validLeft =
+              Number.isFinite(menuLeft) && menuLeft > windowWidth * 0.4 && menuLeft < windowWidth;
+            navRightPadding = validLeft
+              ? Math.min(
+                  Math.round(windowWidth * 0.45),
+                  Math.max(88, Math.round(windowWidth - menuLeft + 8)),
+                )
+              : 96;
           }
         } catch (ignored) {}
       }
@@ -71,6 +86,11 @@ Component({
     },
   },
   methods: {
+    onBrandImgError() {
+      if (!this.data.brandImgError) {
+        this.setData({ brandImgError: true });
+      }
+    },
     onTapBack() {
       if (typeof getCurrentPages === "function" && getCurrentPages().length > 1) {
         wx.navigateBack({ delta: 1 });

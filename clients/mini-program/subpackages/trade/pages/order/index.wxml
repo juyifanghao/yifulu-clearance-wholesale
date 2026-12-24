@@ -34,7 +34,7 @@
             <text class="od-hero-state">{{order.stateText}}</text>
             <text class="od-hero-badge" wx:if="{{order.deliveryBadge}}">{{order.deliveryBadge}}</text>
           </view>
-          <text class="od-hero-no tnum" bindtap="copyOrderNo">{{order.shortNo}} 复制</text>
+          <text class="od-hero-no tnum" style="padding: 12rpx 0 12rpx 16rpx;" bindtap="copyOrderNo">{{order.shortNo}} 复制</text>
         </view>
         <view wx:if="{{order.state === 'PENDING_PAYMENT' && countdownText}}" class="od-countdown tnum">
           支付剩余时间：{{countdownText}}
@@ -169,7 +169,7 @@
           <button class="btn-ghost btn-sm" bindtap="openDocumentDrawer">采购单据预览</button>
         </view>
         <view wx:for="{{order.lines}}" wx:key="lineId" class="od-line-row flex-row">
-          <image class="od-line-img" src="{{item.thumb}}" mode="aspectFill" />
+          <image class="od-line-img" src="{{item.thumb}}" mode="aspectFill" data-index="{{index}}" binderror="onOrderLineImgError" />
           <view class="flex-1" style="min-width: 0;">
             <view class="od-line-title ellipsis-2">{{item.title}}</view>
             <view class="flex-between" style="margin-top: 8rpx;">

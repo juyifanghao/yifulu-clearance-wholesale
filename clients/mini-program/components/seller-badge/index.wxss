@@ -4,7 +4,7 @@
   justify-content: center;
   margin-left: 8rpx;
   padding: 2rpx 10rpx;
-  font-size: 19rpx;
+  font-size: 20rpx;
   font-weight: 600;
   line-height: 26rpx;
   border-radius: 8rpx;

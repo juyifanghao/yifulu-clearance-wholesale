@@ -9,7 +9,13 @@
   >
     <block wx:if="{{variant === 'home'}}">
       <view class="jf-home-brand">
-        <image class="jf-home-cube" src="/assets/flagship/brand-cube.png" mode="aspectFit" />
+        <image
+          wx:if="{{!brandImgError}}"
+          class="jf-home-cube"
+          src="/assets/flagship/brand-cube.png"
+          mode="aspectFit"
+          binderror="onBrandImgError"
+        />
         <view class="jf-home-copy">
           <text class="jf-home-title">{{title}}</text>
           <text wx:if="{{subtitle}}" class="jf-home-sub ellipsis-1">{{subtitle}}</text>

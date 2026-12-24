@@ -101,8 +101,9 @@
 }
 
 .jfpc-bid-hit {
-  min-height: 80rpx;
-  margin: -16rpx -10rpx -16rpx 0;
+  min-height: 88rpx;
+  min-width: 88rpx;
+  margin: -20rpx -10rpx -20rpx 0;
   padding: 0 10rpx;
   display: flex;
   align-items: center;
@@ -121,6 +122,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.jfpc-bid-btn-out {
+  background: var(--bg-input);
+  color: var(--text-3);
 }
 
 /* Mode 1: Flash card (216rpx horizontal scroll) */
@@ -258,6 +264,10 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 10rpx;
+}
+
+.jfpc-grid-info .jfpc-add-hit {
+  margin: -18rpx -16rpx -18rpx 0;
 }
 
 .jfpc-grid-title {

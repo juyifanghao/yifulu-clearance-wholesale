@@ -3,11 +3,11 @@
   <view class="mine-hero">
     <view class="mine-hero-glow"></view>
     <view class="mine-hero-row">
-      <image class="mine-brand-cube shrink-0" src="/assets/flagship/brand-cube.png" mode="aspectFill" />
+      <image wx:if="{{!brandImgHidden}}" class="mine-brand-cube shrink-0" src="/assets/flagship/brand-cube.png" mode="aspectFill" binderror="onBrandImgError" />
 
       <view wx:if="{{!loggedIn}}" class="flex-1 mine-hero-info">
         <view class="mine-hero-name">欢迎来到{{brandName}}</view>
-        <view class="mine-hero-sub">{{accountGuestDesc}} · 快速复购与电子发票</view>
+        <view class="mine-hero-sub">{{accountGuestDesc || '同步常购清单、快速复购与电子发票'}}</view>
       </view>
 
       <view wx:elif="{{loggedIn}}" class="flex-1 mine-hero-info">
@@ -95,7 +95,7 @@
       <view wx:for="{{frequentItems}}" wx:key="listingId" class="mine-freq-item">
         <image
           class="mine-item-thumb shrink-0"
-          src="{{item.imageSrc}}"
+          src="{{item.imageSrc || item.fallbackImg}}"
           mode="aspectFill"
           data-id="{{item.listingId}}"
           binderror="onFrequentImgError"
@@ -150,7 +150,7 @@
       <view wx:for="{{favoriteItems}}" wx:key="listingId" class="mine-fav-item {{!item.available ? 'mine-fav-stale' : ''}}">
         <image
           class="mine-fav-thumb shrink-0"
-          src="{{item.imageSrc}}"
+          src="{{item.imageSrc || item.fallbackImg}}"
           mode="aspectFill"
           data-id="{{item.listingId}}"
           binderror="onFavoriteImgError"

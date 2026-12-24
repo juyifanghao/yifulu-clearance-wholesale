@@ -5,6 +5,8 @@
  * reconciliation for mini-program `order.place` submissions.
  */
 
+const routes = require("./routes");
+
 const TX_HANDLE_STORAGE_PREFIX = "market.txHandle.v2.";
 const TX_HANDLE_TTL_MS = 30 * 60 * 1000;
 const PENDING_ORDER_CONFIRM_MESSAGE =
@@ -415,7 +417,9 @@ function clearDefaultCheckoutDraft() {
  * @returns {void}
  */
 function navigateToRecoveredOrder(orderId, api, ui) {
-  const targetUrl = "/pages/order/index?id=" + encodeURIComponent(orderId);
+  const targetUrl = routes.normalizeRoute(
+    routes.ROUTES.ORDER + "?id=" + encodeURIComponent(orderId),
+  );
   if (ui && typeof ui.go === "function") {
     ui.go(targetUrl, { redirect: true });
     return;
@@ -438,7 +442,7 @@ function navigateToRecoveredOrder(orderId, api, ui) {
  * `GET /api/command-receipts?command=order.place&key=<key>&quoteId=<quoteId>`.
  *
  * - `COMMITTED` + `resultId`: clears recovery handle & checkout draft, refreshes cart badge if `fromCart`,
- *   and redirects to `/pages/order/index?id=<resultId>`.
+ *   and redirects to `/subpackages/trade/pages/order/index?id=<resultId>`.
  * - `NOT_FOUND`: proves previous request did not commit; reuses `handle.key` if unexpired and
  *   `currentPayloadFingerprint` matches, otherwise removes the handle for safe key rotation.
  * - `UNKNOWN` / network failure: preserves recovery handle and refuses blind re-submission.

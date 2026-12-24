@@ -7,6 +7,6 @@
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index",
-    "t-icon": "tdesign-miniprogram/icon/icon"
+    "t-icon": "/components/jf-icon/index"
   }
 }

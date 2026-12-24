@@ -55,15 +55,15 @@
 }
 
 .ord-tab-badge {
-  min-width: 30rpx;
-  height: 30rpx;
+  min-width: 32rpx;
+  height: 32rpx;
   padding: 0 8rpx;
   border-radius: 999rpx;
   background-color: var(--red-price);
   color: #FFFFFF;
-  font-size: 18rpx;
+  font-size: 20rpx;
   font-weight: 700;
-  line-height: 30rpx;
+  line-height: 32rpx;
   text-align: center;
 }
 
@@ -164,8 +164,12 @@
   letter-spacing: 2rpx;
 }
 
-.ord-copy-btn {
-  padding: 6rpx 16rpx;
+button.ord-copy-btn {
+  padding: 0 22rpx;
+  min-height: 64rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 999rpx;
   background-color: #FFFFFF;
   color: var(--emerald);

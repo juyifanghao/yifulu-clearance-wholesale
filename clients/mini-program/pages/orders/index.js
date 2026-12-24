@@ -749,6 +749,46 @@ Page({
     ui.copyText(code, "已复制8位自提核销码");
   },
 
+  onOrderThumbError(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const orderId = ds.orderId || "";
+    const idx = Number(ds.index);
+    if (!orderId || Number.isNaN(idx) || idx < 0) return;
+    const EMPTY_BOX = "/assets/icons/empty-box.png";
+    let changed = false;
+    const patchList = (list) =>
+      (list || []).map((o) => {
+        if (!o || o.id !== orderId) return o;
+        const thumbs = Array.isArray(o.thumbs) ? o.thumbs : [];
+        const th = thumbs[idx];
+        if (!th) return o;
+        let nextThumb = "";
+        if (!th._fallbackTried) {
+          const resolved = ui.resolveFallbackProductImage(
+            { title: th.title, scene: o.scene },
+            o.scene,
+          );
+          nextThumb = resolved && resolved !== th.thumb ? resolved : EMPTY_BOX;
+        } else if (th.thumb !== EMPTY_BOX) {
+          nextThumb = EMPTY_BOX;
+        } else {
+          return o;
+        }
+        changed = true;
+        const nextThumbs = thumbs.slice();
+        nextThumbs[idx] = Object.assign({}, th, {
+          thumb: nextThumb,
+          _fallbackTried: true,
+        });
+        return Object.assign({}, o, { thumbs: nextThumbs });
+      });
+    const nextOrders = patchList(this.data.orders);
+    const nextItems = patchList(this.data.items);
+    if (changed) {
+      this.setData({ orders: nextOrders, items: nextItems });
+    }
+  },
+
   goLogin() {
     ui.go(routes.ROUTES.LOGIN + "?redirect=" + encodeURIComponent(routes.ROUTES.ORDERS));
   },

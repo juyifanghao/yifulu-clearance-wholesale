@@ -1,7 +1,7 @@
 {
   "component": true,
   "usingComponents": {
-    "t-icon": "tdesign-miniprogram/icon/icon",
+    "t-icon": "/components/jf-icon/index",
     "jf-price": "/components/jf-price/index"
   }
 }

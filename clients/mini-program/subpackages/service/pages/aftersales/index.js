@@ -487,26 +487,49 @@ Page({
   async hydrateRemoteEvidence(evidenceIds) {
     const ids = Array.isArray(evidenceIds) ? evidenceIds.filter(Boolean) : [];
     const nextThumbs = Object.assign({}, this.data.remoteEvidenceThumbs || {});
-    for (const id of ids) {
-      try {
-        const tempPath = await ui.api.downloadOrderMedia(this.data.orderId || "ord", id);
-        if (tempPath) nextThumbs[id] = tempPath;
-      } catch (err) {
-        if (err && err.loginRequired) {
-          this.setData({
-            authState: "LOGIN_REQUIRED",
-            error: err.message || "登录已失效，请重新登录",
-          });
+    if (!ids.length) {
+      this.setData({ remoteEvidenceThumbs: nextThumbs });
+      return;
+    }
+    const CONCURRENCY = 3;
+    let cursor = 0;
+    let aborted = false;
+    let abortError = "";
+    const abortForLogin = (message) => {
+      if (aborted) return;
+      aborted = true;
+      abortError = message || "登录已失效，请重新登录";
+    };
+    const worker = async () => {
+      while (!aborted) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= ids.length) return;
+        const id = ids[idx];
+        try {
+          const tempPath = await ui.api.downloadOrderMedia(this.data.orderId || "ord", id);
+          if (aborted) return;
+          if (tempPath) nextThumbs[id] = tempPath;
+        } catch (err) {
+          if (err && err.loginRequired) {
+            abortForLogin(err.message);
+            return;
+          }
+        }
+        if (typeof ui.api.session === "function" && !ui.api.session()) {
+          abortForLogin("登录已失效，请重新登录");
           return;
         }
       }
-      if (typeof ui.api.session === "function" && !ui.api.session()) {
-        this.setData({
-          authState: "LOGIN_REQUIRED",
-          error: "登录已失效，请重新登录",
-        });
-        return;
-      }
+    };
+    const poolSize = Math.min(CONCURRENCY, ids.length);
+    await Promise.all(Array.from({ length: poolSize }, () => worker()));
+    if (aborted) {
+      this.setData({
+        authState: "LOGIN_REQUIRED",
+        error: abortError,
+      });
+      return;
     }
     this.setData({ remoteEvidenceThumbs: nextThumbs });
   },
@@ -536,6 +559,37 @@ Page({
         });
       }
     }
+  },
+
+  onRowThumbError(e) {
+    const idx = Number(
+      e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.index,
+    );
+    if (Number.isNaN(idx) || idx < 0) return;
+    const rows = Array.isArray(this.data.rows) ? this.data.rows : [];
+    const row = rows[idx];
+    const fallback = "/assets/icons/empty-box.png";
+    if (!row || row.thumb === fallback) return;
+    const nextRows = rows.slice();
+    nextRows[idx] = Object.assign({}, row, { thumb: fallback });
+    this.setData({ rows: nextRows });
+  },
+
+  onEvidenceImgError(e) {
+    const id =
+      e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    if (!id) return;
+    const list = Array.isArray(this.data.evidencePreviews)
+      ? this.data.evidencePreviews
+      : [];
+    const target = list.find((x) => x.id === id);
+    const fallback = "/assets/icons/empty-box.png";
+    if (!target || target.url === fallback) return;
+    this.setData({
+      evidencePreviews: list.map((x) =>
+        x.id === id ? Object.assign({}, x, { url: fallback }) : x,
+      ),
+    });
   },
 
   onRemoveEvidence(e) {

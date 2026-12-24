@@ -129,11 +129,21 @@
   background-color: var(--bg-card);
 }
 
+.cart-head-chk-hit {
+  width: 88rpx;
+  height: 88rpx;
+  margin: -24rpx -14rpx -24rpx -20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .cart-chk-hit {
-  width: 72rpx;
+  width: 88rpx;
   align-self: stretch;
-  margin-left: -16rpx;
-  margin-right: -8rpx;
+  margin-left: -20rpx;
+  margin-right: -16rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -237,8 +247,8 @@
 }
 
 .qty-btn {
-  width: 64rpx;
-  height: 60rpx;
+  min-width: 72rpx;
+  height: 72rpx;
   background-color: #F7F8FA;
   display: flex;
   align-items: center;
@@ -253,7 +263,7 @@
 }
 
 .qty-num {
-  min-width: 72rpx;
+  min-width: 64rpx;
   padding: 0 8rpx;
   text-align: center;
   font-size: 26rpx;
@@ -328,7 +338,7 @@
 }
 
 button.cart-submit-btn {
-  height: 78rpx;
+  height: 88rpx;
   padding: 0 34rpx;
   font-size: 28rpx;
   flex-shrink: 0;

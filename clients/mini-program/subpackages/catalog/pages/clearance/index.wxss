@@ -52,7 +52,7 @@
 
 .cl-sell-dot {
   color: #34D399;
-  font-size: 14rpx;
+  font-size: 20rpx;
 }
 
 .cl-filter-wrap {
@@ -74,7 +74,7 @@
 }
 
 .cl-chip {
-  height: 60rpx;
+  height: 72rpx;
   padding: 0 24rpx;
   border-radius: 999rpx;
   background-color: var(--bg-input);

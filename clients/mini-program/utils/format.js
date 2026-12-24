@@ -34,7 +34,12 @@ function shortId(raw) {
 }
 function accountLabel(raw) {
   if (!raw) return "";
-  const s = String(raw).trim();
+  const val =
+    typeof raw === "object"
+      ? raw.login || raw.nickname || raw.displayName || raw.name || raw.userId || raw.id || ""
+      : raw;
+  const s = String(val || "").trim();
+  if (!s) return "";
   if (/^(?:usr|user|u)_[0-9a-f-]{8,}$/i.test(s)) {
     return (
       "买家 " +

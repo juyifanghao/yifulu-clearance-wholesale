@@ -65,7 +65,7 @@
               data-id="{{item.id}}"
               catchtap="onOpenDetail"
             >
-              <image class="ss-live-thumb" src="{{item.image}}" mode="aspectFill" />
+              <image class="ss-live-thumb" src="{{item.image}}" mode="aspectFill" data-list="liveMatches" data-index="{{index}}" binderror="onImgError" />
               <view class="ss-live-copy">
                 <text class="ss-live-title ellipsis-1">{{item.title}}</text>
                 <view class="ss-live-meta">
@@ -168,7 +168,7 @@
               data-index="{{index}}"
               bindtap="onTapBanner"
             >
-              <image class="hero-bg-img" src="{{item.image}}" mode="aspectFill" />
+              <image wx:if="{{item.image}}" class="hero-bg-img" src="{{item.image}}" mode="aspectFill" data-list="banners" data-index="{{index}}" binderror="onImgError" />
               <view class="hero-left-mask {{item.theme === 'wholesale' ? 'hero-mask-ws' : 'hero-mask-cl'}}"></view>
               <view class="hero-ribbon-tag">{{item.tag}}</view>
               <view class="hero-text-content">
@@ -204,7 +204,7 @@
           bindtap="onTapKingkong"
         >
           <view class="kk-icon-wrap">
-            <image class="kk-icon-img" src="{{item.icon}}" mode="aspectFit" />
+            <image wx:if="{{item.icon}}" class="kk-icon-img" src="{{item.icon}}" mode="aspectFit" data-list="kingkongList" data-index="{{index}}" binderror="onImgError" />
           </view>
           <text class="kk-label ellipsis-1">{{item.name}}</text>
         </view>
@@ -229,7 +229,7 @@
             </view>
             <text wx:if="{{dualChannels.wholesaleCount > 0}}" class="ch-meta ch-meta-ws tnum">{{dualChannels.wholesaleCount}}款在售</text>
           </view>
-          <image class="ch-pallet-img" src="/assets/flagship/channel-wholesale.webp" mode="aspectFit" />
+          <image wx:if="{{!channelImgFailed.wholesale}}" class="ch-pallet-img" src="/assets/flagship/channel-wholesale.webp" mode="aspectFit" data-key="wholesale" binderror="onChannelImgError" />
         </view>
 
         <view
@@ -250,7 +250,7 @@
             <text wx:if="{{dualChannels.clearanceNegotiableCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceNegotiableCount}}批可议价</text>
             <text wx:elif="{{dualChannels.clearanceCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceCount}}批清仓</text>
           </view>
-          <image class="ch-pallet-img" src="/assets/flagship/channel-clearance.webp" mode="aspectFit" />
+          <image wx:if="{{!channelImgFailed.clearance}}" class="ch-pallet-img" src="/assets/flagship/channel-clearance.webp" mode="aspectFit" data-key="clearance" binderror="onChannelImgError" />
         </view>
       </view>
 
@@ -304,7 +304,7 @@
               wx:key="listingId"
               class="fb-mini-card"
             >
-              <image class="fb-mini-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
+              <image class="fb-mini-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" data-list="hotPreview" data-index="{{index}}" binderror="onImgError" />
               <text class="fb-mini-lbl tnum ellipsis-1">¥{{item.priceText}}</text>
             </view>
             <view wx:if="{{hotPreview.length === 0}}" class="fb-mini-empty">
@@ -332,7 +332,7 @@
               wx:key="listingId"
               class="fb-mini-card"
             >
-              <image class="fb-mini-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
+              <image class="fb-mini-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" data-list="rebuyPreview" data-index="{{index}}" binderror="onImgError" />
               <text class="fb-mini-lbl fb-mini-rebuy tnum ellipsis-1">上次{{item.lastPurchasedQty}}{{item.unitText}}</text>
             </view>
             <view wx:if="{{rebuyPreview.length === 0}}" class="fb-mini-empty">
@@ -438,7 +438,7 @@
           data-id="{{item.listingId}}"
           bindtap="onOpenDetail"
         >
-          <image class="sku-sample-img" src="{{item.image}}" mode="aspectFill" />
+          <image class="sku-sample-img" src="{{item.image}}" mode="aspectFill" data-list="skuSamples" data-index="{{index}}" binderror="onImgError" />
           <view class="sku-sample-copy">
             <text class="sku-sample-title ellipsis-1">{{item.title}}</text>
             <jf-price
@@ -507,7 +507,7 @@
           bindtap="onOpenDetail"
         >
           <text class="rank-badge tnum {{index < 2 ? 'rank-badge-hot' : ''}}">{{item.rank}}</text>
-          <image class="sheet-prod-img" src="{{item.image}}" mode="aspectFill" />
+          <image class="sheet-prod-img" src="{{item.image}}" mode="aspectFill" data-list="hotRankings" data-index="{{index}}" binderror="onImgError" />
           <view class="sheet-prod-copy">
             <text class="sheet-prod-title ellipsis-1">{{item.title}}</text>
             <text class="sheet-prod-meta tnum">累计已售 {{item.soldCount}} · 起批 {{item.minOrderQty}}{{item.unitText}}</text>
@@ -566,6 +566,9 @@
             src="{{item.image}}"
             mode="aspectFill"
             data-id="{{item.listingId}}"
+            data-list="quickRebuy"
+            data-index="{{index}}"
+            binderror="onImgError"
             bindtap="onOpenDetail"
           />
           <view class="sheet-prod-copy" data-id="{{item.listingId}}" bindtap="onOpenDetail">

@@ -9,7 +9,6 @@ function resolveHomeBrandSub(caps) {
   return (caps && caps.homeBrandSub) || "源头批发 · 企业清仓";
 }
 
-const FLASH_INTERVAL_MS = 1000;
 const SEARCH_DEBOUNCE_MS = 260;
 
 const FLAGSHIP_KINGKONG = Object.freeze([
@@ -69,11 +68,6 @@ const DEFAULT_BANNERS = Object.freeze([
     theme: "wholesale",
   },
 ]);
-
-function pad2(n) {
-  const num = Math.max(0, Math.floor(Number(n) || 0));
-  return num < 10 ? "0" + num : String(num);
-}
 
 function resolveImg(rawImg, itemOrTitle, scene) {
   const val = typeof rawImg === "string" ? rawImg.trim() : "";
@@ -300,10 +294,11 @@ Page({
       lowestWholesalePriceText: "",
       clearanceNegotiableCount: 0,
     },
+    channelImgFailed: {
+      wholesale: false,
+      clearance: false,
+    },
 
-    countdownH: "07",
-    countdownM: "59",
-    countdownS: "59",
     flashRemainMs: 0,
     flashDeals: [],
     hotRankings: [],
@@ -315,7 +310,6 @@ Page({
     activeFeedTab: "ALL",
     feedScrollTarget: "",
     items: [],
-    rawItems: [],
     cursor: "",
     feedLoading: false,
     feedLoaded: false,
@@ -326,14 +320,16 @@ Page({
     skuSamples: [],
   },
 
-  /** @type {number | null} */
-  _flashTimer: null,
+  /** @type {Array<any>} */
+  _rawItems: [],
   /** @type {number} */
   _flashEndsAtEpochMs: 0,
   /** @type {number} */
   _clockOffsetMs: 0,
   /** @type {number | null} */
   _searchTimer: null,
+  /** @type {number | null} */
+  _blurTimer: null,
 
   onNavbarReady(e) {
     const h = e && e.detail && Number(e.detail.totalHeight);
@@ -379,7 +375,6 @@ Page({
     if (this._flashEndsAtEpochMs > 0) {
       const syncedNow = Date.now() + this._clockOffsetMs;
       this.setData({ flashRemainMs: Math.max(0, this._flashEndsAtEpochMs - syncedNow) });
-      this.startCountdownTimer();
     }
   },
 
@@ -392,13 +387,13 @@ Page({
   },
 
   clearTimers() {
-    if (typeof this._flashTimer === "number") {
-      clearTimeout(this._flashTimer);
-      this._flashTimer = null;
-    }
     if (typeof this._searchTimer === "number") {
       clearTimeout(this._searchTimer);
       this._searchTimer = null;
+    }
+    if (typeof this._blurTimer === "number") {
+      clearTimeout(this._blurTimer);
+      this._blurTimer = null;
     }
   },
 
@@ -500,7 +495,6 @@ Page({
           names,
           skuSamples: flashDeals.slice(0, 4),
         });
-        this.startCountdownTimer();
       } else if (catRes.status === "rejected") {
         const err = homeRes.status === "rejected" ? homeRes.reason : null;
         this.setData({
@@ -534,8 +528,8 @@ Page({
                 unitPriceCents: x.priceCents,
                 unitText: x.unitText,
               }));
+        this._rawItems = list;
         this.setData({
-          rawItems: list,
           items: this.applyFeedFilter(list, this.data.activeFeedTab),
           cursor: payload.nextCursor || "",
           feedLoaded: true,
@@ -554,46 +548,6 @@ Page({
     });
   },
 
-  startCountdownTimer() {
-    if (typeof this._flashTimer === "number") {
-      clearTimeout(this._flashTimer);
-      this._flashTimer = null;
-    }
-    const loop = () => {
-      const alive = this.tickCountdown();
-      if (alive) {
-        this._flashTimer = setTimeout(loop, FLASH_INTERVAL_MS);
-      } else {
-        this._flashTimer = null;
-      }
-    };
-    const alive = this.tickCountdown();
-    if (alive) {
-      this._flashTimer = setTimeout(loop, FLASH_INTERVAL_MS);
-    }
-  },
-
-  tickCountdown() {
-    const endsAt = this._flashEndsAtEpochMs;
-    if (!endsAt || endsAt <= 0) return false;
-    const syncedNow = Date.now() + this._clockOffsetMs;
-    let diffSec = Math.max(0, Math.floor((endsAt - syncedNow) / 1000));
-    if (diffSec <= 0) {
-      this.setData({ countdownH: "00", countdownM: "00", countdownS: "00" });
-      return false;
-    }
-    const h = Math.floor(diffSec / 3600);
-    diffSec -= h * 3600;
-    const m = Math.floor(diffSec / 60);
-    const s = diffSec - m * 60;
-    this.setData({
-      countdownH: pad2(h),
-      countdownM: pad2(m),
-      countdownS: pad2(s),
-    });
-    return true;
-  },
-
   applyFeedFilter(list, tabKey) {
     if (!Array.isArray(list)) return [];
     if (tabKey === "INVOICE") {
@@ -609,7 +563,8 @@ Page({
       }
       return Promise.resolve();
     }
-    this.setData({ sampleOnly: !this.data.sampleOnly, rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ sampleOnly: !this.data.sampleOnly, items: [], cursor: "" });
     return this.loadCatalogFeed("");
   },
 
@@ -620,7 +575,8 @@ Page({
       }
       return Promise.resolve();
     }
-    this.setData({ mixedBatchOnly: !this.data.mixedBatchOnly, rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ mixedBatchOnly: !this.data.mixedBatchOnly, items: [], cursor: "" });
     return this.loadCatalogFeed("");
   },
 
@@ -651,9 +607,9 @@ Page({
         const rows = (res && Array.isArray(res.items) ? res.items : []).map((row) =>
           decorateFeedItem(row, this.data.names),
         );
-        const rawItems = cursor ? this.data.rawItems.concat(rows) : rows;
+        const rawItems = cursor ? this._rawItems.concat(rows) : rows;
+        this._rawItems = rawItems;
         this.setData({
-          rawItems,
           items: this.applyFeedFilter(rawItems, tabKey),
           cursor: (res && res.nextCursor) || "",
           feedLoading: false,
@@ -671,6 +627,10 @@ Page({
 
   /* ---------- Search ---------- */
   onSearchFocus() {
+    if (typeof this._blurTimer === "number") {
+      clearTimeout(this._blurTimer);
+      this._blurTimer = null;
+    }
     this.setData({
       searchFocused: true,
       searchHistory: ui.getSearchHistory(),
@@ -678,7 +638,11 @@ Page({
   },
 
   onSearchBlur() {
-    setTimeout(() => {
+    if (typeof this._blurTimer === "number") {
+      clearTimeout(this._blurTimer);
+    }
+    this._blurTimer = setTimeout(() => {
+      this._blurTimer = null;
       if (this.data.searchFocused) {
         this.setData({ searchFocused: false });
       }
@@ -805,7 +769,8 @@ Page({
   },
 
   onChannelWholesale() {
-    this.setData({ activeFeedTab: "WHOLESALE", rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ activeFeedTab: "WHOLESALE", items: [], cursor: "" });
     this.loadCatalogFeed("");
     this.scrollToFeed();
   },
@@ -815,7 +780,8 @@ Page({
   },
 
   onMoreFlashDeals() {
-    this.setData({ activeFeedTab: "ALL", rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ activeFeedTab: "ALL", items: [], cursor: "" });
     this.loadCatalogFeed("");
     this.scrollToFeed();
   },
@@ -824,8 +790,61 @@ Page({
   onPickFeedTab(e) {
     const key = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) || "ALL";
     if (key === this.data.activeFeedTab) return;
-    this.setData({ activeFeedTab: key, rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ activeFeedTab: key, items: [], cursor: "" });
     this.loadCatalogFeed("");
+  },
+
+  onImgError(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const listKey = ds.list;
+    const idx = Number(ds.index);
+    if (!listKey || !Number.isInteger(idx) || idx < 0) return;
+    const list = this.data[listKey];
+    if (!Array.isArray(list) || !list[idx]) return;
+    const item = list[idx];
+    if (item._imgErrFinal) return;
+    const field = listKey === "kingkongList" ? "icon" : "image";
+    const currentSrc = item[field] || "";
+    if (listKey === "kingkongList" || listKey === "banners") {
+      const fallback = listKey === "kingkongList" ? "/assets/flagship/kk-all.png" : "";
+      const nextSrc = currentSrc !== fallback ? fallback : "";
+      this.setData({
+        [listKey + "[" + idx + "]." + field]: nextSrc,
+        [listKey + "[" + idx + "]._imgErrFinal"]: true,
+      });
+      return;
+    }
+    if (!item._imgFallbackUsed) {
+      const fallback = ui.resolveFallbackProductImage(item, item.scene);
+      if (fallback && fallback !== currentSrc) {
+        this.setData({
+          [listKey + "[" + idx + "].image"]: fallback,
+          [listKey + "[" + idx + "]._imgFallbackUsed"]: true,
+        });
+        return;
+      }
+    }
+    const emptyIcon = "/assets/icons/empty-box.png";
+    if (currentSrc !== emptyIcon && !item._imgEmptyTried) {
+      this.setData({
+        [listKey + "[" + idx + "].image"]: emptyIcon,
+        [listKey + "[" + idx + "]._imgFallbackUsed"]: true,
+        [listKey + "[" + idx + "]._imgEmptyTried"]: true,
+      });
+      return;
+    }
+    this.setData({
+      [listKey + "[" + idx + "].image"]: "",
+      [listKey + "[" + idx + "]._imgErrFinal"]: true,
+    });
+  },
+
+  onChannelImgError(e) {
+    const key = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key;
+    if (key !== "wholesale" && key !== "clearance") return;
+    if (this.data.channelImgFailed && this.data.channelImgFailed[key]) return;
+    this.setData({ ["channelImgFailed." + key]: true });
   },
 
   scrollToFeed() {

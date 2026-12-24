@@ -29,7 +29,7 @@ App({
               "/subpackages/service/pages/privacy/index?pending=1&referrer=" +
               encodeURIComponent(referrer),
             fail: () => {
-              this.globalData.privacyOpen = false;
+              this.resolvePrivacy(false, "");
             },
           });
         }

@@ -1120,7 +1120,10 @@ function applyCloudCheckoutContext(ctx, currentData, uiHelper) {
   const previewItems = rawLines.map((line) => ({
     listingId: line.listingId || "",
     title: line.title || "",
-    thumb: line.firstImage || "",
+    thumb:
+      line.firstImage && uiHelper && typeof uiHelper.mediaUrl === "function"
+        ? uiHelper.mediaUrl(line.listingId, line.firstImage)
+        : line.firstImage || "",
     specSummary: "",
     quantity: Number(line.quantity || 0),
     unit: line.unit || "件",

@@ -433,6 +433,22 @@ Page({
     }
   },
 
+  onOrderLineImgError(e) {
+    const rawIdx = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.index;
+    const idx = Number(rawIdx);
+    if (!Number.isInteger(idx) || idx < 0) return;
+    const order = this.data.order;
+    if (!order || !Array.isArray(order.lines) || !order.lines[idx]) return;
+    const line = order.lines[idx];
+    const fallback = ui.resolveFallbackProductImage(line, order.scene || line.scene);
+    if (!fallback || line.thumb === fallback) return;
+    const nextLines = order.lines.slice();
+    nextLines[idx] = Object.assign({}, line, { thumb: fallback });
+    this.setData({
+      order: Object.assign({}, order, { lines: nextLines }),
+    });
+  },
+
   async code(e) {
     const o = this.data.order;
     if (
