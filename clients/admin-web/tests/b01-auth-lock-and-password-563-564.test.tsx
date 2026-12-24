@@ -472,7 +472,7 @@ describe("Issue #564: Whitespace-only registration rejection & password space pr
           method: String(method),
           body,
         });
-        return { token: "tok_mp_buyer01", userId: "usr_mp_buyer01", platformRoles: [] };
+        return { token: "tok_564", userId: "usr_mp_buyer01", platformRoles: [] };
       };
       ui.api.setSession = (session: unknown) => {
         sessions.push(session);
