@@ -1,8 +1,121 @@
+const brand = require("../../../../generated/brand");
+const config = require("../../../../config");
+const ui = require("../../../../utils/ui");
+const api = require("../../../../utils/api");
+const { ROUTES } = ui.routes;
+
 Page({
   data: {
-    loading: false,
-    title: "登录",
-    subtitle: "聚方好货采购账户登录",
+    brandName: brand.brandName,
+    legalEntityName: brand.legalEntityName,
+    supportPhone: brand.supportPhone,
+    redirectUrl: "",
+
+    agreedPrivacy: false,
+    showPasswordForm: Boolean(config.allowDevelopmentPassword),
+    login: "",
+    password: "",
+
+    busy: false,
+    error: "",
+    errorRef: "",
+    authState: "",
   },
-  onLoad() {},
+
+  onLoad(options) {
+    let redirectUrl = "";
+    if (options && options.redirect) {
+      try {
+        redirectUrl = decodeURIComponent(String(options.redirect));
+      } catch (ignored) {
+        redirectUrl = String(options.redirect);
+      }
+    }
+    this.setData({ redirectUrl });
+  },
+
+  onTogglePrivacy() {
+    this.setData({ agreedPrivacy: !this.data.agreedPrivacy, error: "" });
+  },
+
+  onOpenPrivacy() {
+    ui.go(ROUTES.PRIVACY);
+  },
+
+  onTogglePasswordMode() {
+    this.setData({ showPasswordForm: !this.data.showPasswordForm, error: "" });
+  },
+
+  onFormInput(e) {
+    this.setData(ui.form(e));
+  },
+
+  finishLogin(res) {
+    if (!res || !res.token || !res.user || !res.user.id) {
+      throw new Error("登录响应缺少有效会话凭证");
+    }
+    api.setSession({ token: res.token, userId: res.user.id });
+    ui.refreshCartBadge();
+    wx.showToast({ title: "登录成功", icon: "success" });
+
+    const target = this.data.redirectUrl
+      ? ui.normalizeRoute(this.data.redirectUrl)
+      : ROUTES.MINE;
+    setTimeout(() => {
+      if (api.isTabPage(target)) {
+        const clean = target.split("?")[0];
+        if (target.includes("?")) {
+          ui.setTabIntent(clean, ui.routes.parseQueryString(target.split("?")[1]));
+        }
+        wx.switchTab({ url: clean });
+        return;
+      }
+      wx.redirectTo({
+        url: target,
+        fail: () => wx.switchTab({ url: ROUTES.MINE }),
+      });
+    }, 220);
+  },
+
+  ensurePrivacyAgreed() {
+    if (this.data.agreedPrivacy) return true;
+    wx.showToast({ title: "请先阅读并勾选隐私保护指引", icon: "none" });
+    this.setData({ error: "请先阅读并勾选《隐私保护指引》后再登录" });
+    return false;
+  },
+
+  async onWechatLogin() {
+    if (!this.ensurePrivacyAgreed()) return;
+    await ui.run(this, async () => {
+      const code = await new Promise((resolve, reject) => {
+        wx.login({
+          success: (res) => {
+            if (res && res.code) resolve(res.code);
+            else reject(new Error("未获取到微信登录凭证"));
+          },
+          fail: (err) => reject(new Error((err && err.errMsg) || "微信登录失败")),
+        });
+      });
+      const res = await api.request("/api/auth/wechat", "POST", { code });
+      this.finishLogin(res);
+    });
+  },
+
+  async onPasswordLogin() {
+    if (!this.ensurePrivacyAgreed()) return;
+    const login = String(this.data.login || "").trim();
+    const password = String(this.data.password || "");
+    if (!login || !password) {
+      this.setData({ error: "请输入 PC 采购账号与登录密码" });
+      return;
+    }
+    await ui.run(this, async () => {
+      const res = await api.request("/api/auth/login", "POST", { login, password });
+      this.finishLogin(res);
+    });
+  },
+
+  onGoHome() {
+    wx.switchTab({ url: ROUTES.HOME });
+  },
 });

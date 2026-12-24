@@ -1,1 +1,151 @@
-/* 询价与预约 页面样式（待 Wave B 全量替换） */
+.qt-page {
+  padding-bottom: calc(56rpx + env(safe-area-inset-bottom));
+}
+
+.qt-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  background: #FFFFFF;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.qt-tab {
+  flex: 1;
+  text-align: center;
+  padding: 24rpx 0;
+  font-size: 28rpx;
+  color: var(--text-2);
+  font-weight: 600;
+  position: relative;
+}
+
+.qt-tab-active {
+  color: var(--indigo-btn);
+  font-weight: 700;
+}
+
+.qt-tab-active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 72rpx;
+  height: 6rpx;
+  border-radius: 999rpx;
+  background: var(--indigo-btn);
+}
+
+.qt-body {
+  padding: 20rpx 24rpx;
+}
+
+.qt-card {
+  margin-bottom: 18rpx;
+}
+
+.qt-head {
+  margin-bottom: 12rpx;
+}
+
+.qt-state {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.qt-state-active {
+  background: var(--indigo-light);
+  color: var(--indigo-btn);
+}
+
+.qt-state-done {
+  background: var(--emerald-light);
+  color: var(--emerald);
+}
+
+.qt-state-muted {
+  background: var(--bg-muted);
+  color: var(--text-2);
+}
+
+.qt-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--text-1);
+  margin-bottom: 12rpx;
+}
+
+.qt-price-box,
+.qt-appt-grid {
+  padding: 14rpx 16rpx;
+  border-radius: 14rpx;
+  background: var(--bg-muted);
+}
+
+.qt-price-line {
+  font-size: 24rpx;
+  color: var(--text-1);
+  margin-bottom: 6rpx;
+}
+
+.qt-price-line:last-child {
+  margin-bottom: 0;
+}
+
+.qt-expiry {
+  margin-top: 12rpx;
+  display: flex;
+  justify-content: space-between;
+  font-size: 22rpx;
+  color: var(--text-2);
+}
+
+.qt-countdown {
+  color: var(--orange-deep);
+  font-weight: 700;
+}
+
+.qt-invalid-hint {
+  margin-top: 10rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 10rpx;
+  background: #FEF2F2;
+  color: #B91C1C;
+  font-size: 22rpx;
+}
+
+.qt-pass-code {
+  padding: 2rpx 12rpx;
+  border-radius: 8rpx;
+  background: var(--indigo-light);
+  color: var(--indigo-cl);
+  font-weight: 800;
+  letter-spacing: 1rpx;
+}
+
+.qt-reply-box {
+  margin-top: 10rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 10rpx;
+  background: var(--emerald-light);
+  color: #065F46;
+  font-size: 23rpx;
+}
+
+.qt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12rpx;
+  margin-top: 16rpx;
+}
+
+button.qt-btn {
+  width: auto;
+  margin: 0;
+  padding: 0 22rpx;
+}

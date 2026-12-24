@@ -1,6 +1,55 @@
-<view class="page-shell page-pad">
-  <view class="jf-card">
-    <text class="jf-section-title">{{title}}</text>
-    <view class="text-2" style="margin-top: 12rpx; font-size: 26rpx;">{{subtitle}}</view>
+<view class="page-shell pv-page">
+  <view class="jf-card pv-hero-card">
+    <view class="pv-title">{{brandName}}隐私保护指引</view>
+    <view class="pv-sub">运营主体：{{legalEntityName}}</view>
+    <view wx:if="{{pending}}" class="pv-pending-tip">
+      您正在使用需要个人信息授权的功能，请阅读下方说明后确认是否同意继续。
+    </view>
+  </view>
+
+  <view class="jf-card pv-doc-card">
+    <view class="pv-sec-title">1. 我们如何收集与使用信息</view>
+    <view class="pv-sec-text">
+      为了向企业及采购用户提供商品浏览、下单结算、物流配送、到仓自提、售后退差与 13% 增值税电子发票开具服务，我们仅在您主动触发对应功能时收集必要信息：
+    </view>
+    <view class="pv-bullet">· 收货地址：用于您主动从微信导入收货地址并同步至企业云端地址簿；</view>
+    <view class="pv-bullet">· 手机号码：仅在您主动点击“一键授权绑定微信手机号”时加密存储，拒绝不影响正常浏览与下单；</view>
+    <view class="pv-bullet">· 相册/拍照：仅用于售后破损实拍凭证、对公付款凭证上传；</view>
+    <view class="pv-bullet">· 发票抬头：用于企业开票抬头保存与 13% 数电专票/普票核发。</view>
+
+    <view class="pv-sec-title">2. 账税与数据安全保护</view>
+    <view class="pv-sec-text">
+      所有交易订单、手机号、开票信息与银行账号均经过服务端传输加密与脱敏展示保护。我们承诺不会将您的企业采购数据出售或提供给无关第三方。
+    </view>
+
+    <view class="pv-sec-title">3. 您的权利与联系方式</view>
+    <view class="pv-sec-text">
+      您可以随时在“我的 → 账号安全中心”修改登录密码或申请注销账号。如有隐私或合规疑问，可联系自营客服热线：
+    </view>
+    <view class="pv-contact-row tnum" bindtap="onCallSupport">
+      <text class="text-2">{{legalEntityName}}</text>
+      <text class="pv-phone">{{supportPhoneDisplay}}</text>
+    </view>
+
+    <view class="pv-official-link" bindtap="onOpenOfficialContract">
+      查看微信官方《用户隐私保护指引》全文 ›
+    </view>
+  </view>
+
+  <view wx:if="{{pending}}" class="pv-actions">
+    <button
+      class="btn-ghost pv-btn-half"
+      bindtap="onDisagree"
+    >暂不同意</button>
+    <button
+      id="agree-privacy-btn"
+      class="btn-primary-orange pv-btn-half"
+      open-type="agreePrivacyAuthorization"
+      bindagreeprivacyauthorization="onAgree"
+    >同意并继续</button>
+  </view>
+
+  <view wx:elif="{{!pending}}" class="pv-actions-single">
+    <button class="btn-soft-orange btn-block pv-btn-full" bindtap="navigateOut">我已知晓并返回</button>
   </view>
 </view>

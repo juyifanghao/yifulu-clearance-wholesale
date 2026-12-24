@@ -1,5 +1,9 @@
 {
-  "navigationBarTitleText": "收货地址",
+  "navigationBarTitleText": "企业云端收货地址簿",
+  "navigationBarBackgroundColor": "#FFFFFF",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F5F6F8",
+  "enablePullDownRefresh": true,
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index"
