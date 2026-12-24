@@ -5,6 +5,8 @@
     "fly-cart-orb": "/components/fly-cart-orb/index",
     "page-skeleton": "/components/page-skeleton/index",
     "state-panel": "/components/state-panel/index",
-    "seller-badge": "/components/seller-badge/index"
+    "seller-badge": "/components/seller-badge/index",
+    "t-icon": "tdesign-miniprogram/icon/icon",
+    "jf-product-card": "/components/jf-product-card/index"
   }
 }

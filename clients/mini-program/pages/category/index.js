@@ -452,6 +452,34 @@ Page({
     ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
   },
 
+  onCardOpen(e) {
+    const id = e && e.detail && e.detail.id;
+    if (!id) return;
+    ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+  },
+
+  onCardAdd(e) {
+    const detail = (e && e.detail) || {};
+    const id = detail.id || "";
+    if (!id) return;
+    const item = this.data.items.find((x) => x.id === id);
+    if (
+      item &&
+      item.scene === "WHOLESALE" &&
+      !item.soldOut &&
+      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      ui.api.session()
+    ) {
+      const self = /** @type {any} */ (this);
+      const orb = typeof self.selectComponent === "function" ? self.selectComponent("#flyOrb") : null;
+      if (orb && typeof orb.fly === "function") {
+        const pt = extractTouchPoint(e);
+        orb.fly(pt.x, pt.y);
+      }
+    }
+    return ui.quickAddToCart(this, { currentTarget: { dataset: { id } } });
+  },
+
   onQuickAdd(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
     const item = this.data.items.find((x) => x.id === id);

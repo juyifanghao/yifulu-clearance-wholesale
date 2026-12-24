@@ -1,68 +1,58 @@
-/* 聚方好货 全部分类页样式（双栏独立滚动） */
+/* 聚方好货 全部分类页样式（双栏独立滚动 + TDesign 精修） */
 
 .cat-page {
   height: 100vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
 }
 
 /* 顶部搜索与场景切换 */
 .cat-top-bar {
   flex-shrink: 0;
-  padding: 14rpx 22rpx 14rpx;
-  background-color: #FFFFFF;
+  padding: 14rpx 22rpx 16rpx;
+  background-color: var(--bg-card);
   border-bottom: 1rpx solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 
 .cat-search-pill {
-  height: 68rpx;
-  border-radius: 999rpx;
-  background-color: #F2F3F5;
+  height: 70rpx;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-input);
   padding: 6rpx 8rpx 6rpx 22rpx;
   display: flex;
   align-items: center;
   gap: 10rpx;
 }
 
-.cat-search-icon {
-  width: 28rpx;
-  height: 28rpx;
-  flex-shrink: 0;
-  opacity: 0.65;
-}
-
 .cat-search-input {
   flex: 1;
   min-width: 0;
-  height: 54rpx;
+  height: 56rpx;
   font-size: 25rpx;
   color: var(--text-1);
 }
 
 .cat-search-placeholder {
-  color: #9AA0A8;
+  color: var(--text-3);
 }
 
 button.cat-clear-btn {
-  width: 38rpx;
-  height: 38rpx;
+  width: 52rpx;
+  height: 52rpx;
   border-radius: 50%;
-  background-color: #DCDFE5;
-  color: #4B5563;
-  font-size: 24rpx;
   flex-shrink: 0;
 }
 
 button.cat-search-btn {
-  height: 54rpx;
-  padding: 0 26rpx;
-  border-radius: 999rpx;
-  background: linear-gradient(135deg, #F77225 0%, #EA4F0C 100%);
+  height: 56rpx;
+  padding: 0 28rpx;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
   color: #FFFFFF;
   font-size: 24rpx;
   font-weight: 700;
@@ -72,16 +62,16 @@ button.cat-search-btn {
 .cat-scene-row {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 
 button.cat-scene-pill {
-  height: 48rpx;
-  padding: 0 22rpx;
-  border-radius: 999rpx;
-  background-color: #F5F6F8;
+  height: 64rpx;
+  padding: 0 26rpx;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-page);
   color: var(--text-2);
-  font-size: 23rpx;
+  font-size: 24rpx;
   font-weight: 600;
   border: 1rpx solid transparent;
 }
@@ -107,7 +97,11 @@ button.cat-scene-active {
   width: 176rpx;
   flex-shrink: 0;
   height: 100%;
-  background-color: #F5F6F8;
+  background-color: var(--bg-page);
+}
+
+.cat-sidebar-inner {
+  padding-bottom: calc(36rpx + env(safe-area-inset-bottom));
 }
 
 .cat-side-item {
@@ -125,7 +119,7 @@ button.cat-scene-active {
 }
 
 .cat-side-active {
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   color: var(--orange-main);
   font-weight: 700;
 }
@@ -149,7 +143,7 @@ button.cat-scene-active {
 
 .cat-side-badge {
   padding: 1rpx 10rpx;
-  border-radius: 999rpx;
+  border-radius: var(--radius-pill);
   background-color: rgba(143, 149, 158, 0.16);
   color: var(--text-3);
   font-size: 18rpx;
@@ -168,14 +162,14 @@ button.cat-scene-active {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
 }
 
 .cat-sort-bar {
   flex-shrink: 0;
-  height: 70rpx;
+  min-height: 76rpx;
   padding: 0 18rpx;
-  border-bottom: 1rpx solid #F2F3F5;
+  border-bottom: 1rpx solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -185,15 +179,16 @@ button.cat-scene-active {
 .cat-sort-tabs {
   display: flex;
   align-items: center;
-  gap: 20rpx;
+  gap: 18rpx;
   flex-shrink: 0;
 }
 
 button.cat-sort-btn {
-  font-size: 23rpx;
+  min-height: 76rpx;
+  font-size: 24rpx;
   font-weight: 500;
   color: var(--text-2);
-  padding: 8rpx 4rpx;
+  padding: 0 6rpx;
 }
 
 button.cat-sort-active {
@@ -214,6 +209,10 @@ button.cat-sort-active {
   height: 100%;
 }
 
+.cat-list-inner {
+  padding-bottom: calc(36rpx + env(safe-area-inset-bottom));
+}
+
 .cat-pad {
   padding: 20rpx;
 }
@@ -226,148 +225,9 @@ button.cat-sort-active {
   padding: 0 18rpx;
 }
 
-.cat-row-card {
-  display: flex;
-  flex-direction: row;
-  gap: 18rpx;
-  padding: 20rpx 0;
-  border-bottom: 1rpx solid #F1F2F5;
-}
-
-.cat-row-card:last-child {
-  border-bottom: none;
-}
-
-.cat-row-thumb {
-  position: relative;
-  width: 160rpx;
-  height: 160rpx;
-  border-radius: 16rpx;
-  background-color: #F7F8FA;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.cat-row-img {
-  width: 100%;
-  height: 100%;
-}
-
-.cat-scene-tag {
-  position: absolute;
-  top: 8rpx;
-  left: 8rpx;
-  z-index: 2;
-  padding: 2rpx 8rpx;
-  border-radius: 6rpx;
-  background-color: var(--orange-main);
-  color: #FFFFFF;
-  font-size: 18rpx;
-  font-weight: 700;
-}
-
-.cat-scene-tag-cl {
-  background-color: var(--indigo-btn);
-}
-
-.cat-row-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 6rpx;
-}
-
-.cat-row-title {
-  font-size: 25rpx;
-  font-weight: 700;
-  color: var(--text-1);
-  line-height: 1.35;
-}
-
-.cat-row-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6rpx;
-}
-
-.cat-tag {
-  font-size: 18rpx;
-  padding: 2rpx 8rpx;
-  border-radius: 6rpx;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.cat-tag-orange {
-  background-color: #FFF3EB;
-  color: #E04F0C;
-  border: 1rpx solid #FFD2B8;
-}
-
-.cat-tag-green {
-  background-color: #ECFDF5;
-  color: #059669;
-  border: 1rpx solid #A7F3D0;
-}
-
-.cat-tag-indigo {
-  background-color: #EEF0FF;
-  color: #252E62;
-  border: 1rpx solid #C7CCFA;
-}
-
-.cat-row-stock {
-  font-size: 20rpx;
-}
-
-.cat-stock-ok {
-  color: var(--emerald);
-}
-
-.cat-stock-out {
-  color: var(--text-3);
-}
-
-.cat-row-bottom {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10rpx;
-}
-
-.cat-price-int {
-  font-size: 32rpx;
-}
-
-button.cat-add-btn {
-  width: 50rpx;
-  height: 50rpx;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #F76D21 0%, #E84B09 100%);
-  color: #FFFFFF;
-  font-size: 32rpx;
-  font-weight: 700;
-  line-height: 1;
-  flex-shrink: 0;
-  box-shadow: 0 4rpx 12rpx rgba(232, 75, 9, 0.28);
-}
-
-button.cat-bid-btn {
-  height: 46rpx;
-  padding: 0 18rpx;
-  border-radius: 999rpx;
-  background: linear-gradient(135deg, #5B54EE 0%, #4B44E0 100%);
-  color: #FFFFFF;
-  font-size: 21rpx;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
 .cat-footer-tip {
   text-align: center;
-  padding: 22rpx 0 36rpx;
+  padding: 22rpx 0 12rpx;
   font-size: 22rpx;
   color: var(--text-3);
 }
