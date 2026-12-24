@@ -9,14 +9,14 @@
 }
 
 .jf-navbar-home {
-  background: linear-gradient(180deg, #EC520D 0%, #F3641C 100%);
-  color: #FFFFFF;
+  background: linear-gradient(180deg, var(--orange-nav-top) 0%, var(--orange-nav-bot) 100%);
+  color: var(--white);
 }
 
 .jf-navbar-page {
-  background-color: #FFFFFF;
-  color: #1F2329;
-  border-bottom: 1rpx solid #ECEEF2;
+  background-color: var(--bg-card);
+  color: var(--text-1);
+  border-bottom: 1rpx solid var(--line);
 }
 
 .jf-navbar-row {
@@ -39,7 +39,7 @@
   height: 56rpx;
   border-radius: 14rpx;
   flex-shrink: 0;
-  background-color: rgba(255, 255, 255, 0.16);
+  background-color: var(--white-alpha-16);
 }
 
 .jf-home-copy {
@@ -54,14 +54,14 @@
   font-size: 34rpx;
   font-weight: 800;
   line-height: 1.15;
-  color: #FFFFFF;
+  color: var(--white);
   letter-spacing: 1rpx;
 }
 
 .jf-home-sub {
   font-size: 20rpx;
   line-height: 1.25;
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--white-alpha-90);
   margin-top: 2rpx;
 }
 
@@ -79,8 +79,8 @@
 .jf-back-arrow {
   width: 18rpx;
   height: 18rpx;
-  border-left: 4rpx solid #1F2329;
-  border-bottom: 4rpx solid #1F2329;
+  border-left: 4rpx solid var(--text-1);
+  border-bottom: 4rpx solid var(--text-1);
   transform: rotate(45deg);
 }
 
@@ -95,12 +95,12 @@
   font-size: 32rpx;
   font-weight: 700;
   line-height: 1.2;
-  color: #1F2329;
+  color: var(--text-1);
 }
 
 .jf-page-sub {
   font-size: 20rpx;
-  color: #8F959E;
+  color: var(--text-3);
   line-height: 1.2;
   margin-top: 2rpx;
 }

@@ -15,8 +15,8 @@
   width: 28rpx;
   height: 28rpx;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #FFE4D4 0%, #F35B14 68%);
-  box-shadow: 0 6rpx 18rpx rgba(243, 91, 20, 0.55);
+  background: radial-gradient(circle at 35% 35%, var(--orange-tint-border) 0%, var(--orange-main) 68%);
+  box-shadow: 0 6rpx 18rpx var(--orange-alpha-55);
   will-change: transform, opacity;
   opacity: 1;
 }

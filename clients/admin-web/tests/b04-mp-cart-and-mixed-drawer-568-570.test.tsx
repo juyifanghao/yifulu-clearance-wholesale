@@ -212,6 +212,69 @@ describe("B04 #568 & #567: Mini-Program cart checkout filter, checkoutHint & uns
     }
   });
 
+  it("resolves cart line thumb from firstImage via ui.mediaUrl with fallbackThumb preserved", async () => {
+    const mp = loadMiniProgramCartPage();
+    try {
+      vi.spyOn(mp.ui.api, "request").mockResolvedValueOnce({
+        id: "cart_mp_img",
+        version: 1,
+        ownerId: "u_mp",
+        items: [],
+        merchantGroups: [
+          {
+            merchantId: "m_img",
+            merchantName: "源头包装厂",
+            sellerType: "FACTORY",
+            merchantActive: true,
+            mixedProgress: [],
+            selectedCount: 2,
+            selectedGoodsCents: 2000,
+            canCheckout: true,
+            lines: [
+              {
+                listingId: "lst_with_img",
+                merchantId: "m_img",
+                quantity: 2,
+                selected: true,
+                title: "纸箱",
+                skuCode: "BOX-1",
+                firstImage: "ev_cart_img_01",
+                available: 10,
+                unitPriceCents: 500,
+                lineSubtotalCents: 1000,
+                statusCode: "OK",
+              },
+              {
+                listingId: "lst_no_img",
+                merchantId: "m_img",
+                quantity: 2,
+                selected: true,
+                title: "纸箱",
+                skuCode: "BOX-2",
+                firstImage: "",
+                available: 10,
+                unitPriceCents: 500,
+                lineSubtotalCents: 1000,
+                statusCode: "OK",
+              },
+            ],
+          },
+        ],
+      });
+
+      await mp.instance.load();
+      const lines = mp.instance.data.groups[0].lines;
+      expect(lines[0].thumb).toBe(mp.ui.mediaUrl("lst_with_img", "ev_cart_img_01"));
+      expect(lines[0].fallbackThumb).toBe("/assets/flagship/prod-box.webp");
+      expect(lines[1].thumb).toBe(
+        mp.ui.resolveFallbackProductImage({ title: "纸箱", category: "BOX-2" }, "WHOLESALE"),
+      );
+      expect(lines[1].fallbackThumb).toBe("/assets/flagship/prod-box.webp");
+    } finally {
+      mp.restore();
+    }
+  });
+
   it("#567: preserves waiveSkuMinimum step (6->8, canMinus=true) when all mixed-group items are unselected on Mini-Program", async () => {
     const mp = loadMiniProgramCartPage();
     try {

@@ -11,8 +11,8 @@
 }
 
 .shop-hero {
-  background: linear-gradient(180deg, #1E293B 0%, #334155 100%);
-  color: #FFFFFF;
+  background: linear-gradient(180deg, var(--slate-800) 0%, var(--slate-700) 100%);
+  color: var(--white);
   padding: 28rpx 24rpx 26rpx;
 }
 
@@ -26,13 +26,13 @@
   width: 96rpx;
   height: 96rpx;
   border-radius: 22rpx;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   flex-shrink: 0;
 }
 
 .shop-logo-fallback {
-  background: linear-gradient(135deg, #FF7426 0%, #E84B09 100%);
-  color: #FFFFFF;
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-press) 100%);
+  color: var(--white);
   font-size: 40rpx;
   font-weight: 800;
   display: flex;
@@ -49,13 +49,13 @@
 .shop-name {
   font-size: 34rpx;
   font-weight: 800;
-  color: #FFFFFF;
+  color: var(--white);
 }
 
 .shop-intro {
   margin-top: 8rpx;
   font-size: 23rpx;
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--white-alpha-80);
   line-height: 1.4;
 }
 
@@ -69,8 +69,8 @@
 .shop-cat-pill {
   padding: 6rpx 14rpx;
   border-radius: 8rpx;
-  background-color: rgba(255, 255, 255, 0.14);
-  color: #F8FAFC;
+  background-color: var(--white-alpha-14);
+  color: var(--slate-50);
   font-size: 21rpx;
 }
 
@@ -78,7 +78,7 @@
   margin-top: 18rpx;
   padding: 16rpx 18rpx;
   border-radius: var(--radius-md);
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: var(--white-alpha-10);
   display: flex;
   flex-direction: column;
   gap: 8rpx;
@@ -94,11 +94,11 @@
 .policy-k {
   width: 104rpx;
   flex-shrink: 0;
-  color: rgba(255, 255, 255, 0.65);
+  color: var(--white-alpha-65);
 }
 
 .policy-v {
-  color: #FFFFFF;
+  color: var(--white);
   line-height: 1.4;
 }
 
@@ -125,20 +125,20 @@ button.shop-act-btn {
 }
 
 button.shop-act-call {
-  background-color: rgba(255, 255, 255, 0.18);
-  color: #FFFFFF;
-  border: 1rpx solid rgba(255, 255, 255, 0.32);
+  background-color: var(--white-alpha-18);
+  color: var(--white);
+  border: 1rpx solid var(--white-alpha-32);
 }
 
 button.shop-act-share {
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-main) 100%);
-  color: #FFFFFF;
+  color: var(--white);
 }
 
 .shop-tabs {
   display: flex;
   align-items: center;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-bottom: 1rpx solid var(--line);
   position: sticky;
   top: 0;

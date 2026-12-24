@@ -7,7 +7,7 @@
   top: 0;
   z-index: 20;
   display: flex;
-  background: #FFFFFF;
+  background: var(--bg-card);
   border-bottom: 1rpx solid var(--line);
 }
 
@@ -120,8 +120,8 @@
 }
 
 .af-asset-selected {
-  background: #EEF0FF;
-  border-color: #C7CCFA;
+  background: var(--indigo-light);
+  border-color: var(--indigo-border);
 }
 
 .af-asset-head {
@@ -133,9 +133,9 @@
   width: 38rpx;
   height: 38rpx;
   border-radius: 10rpx;
-  border: 2rpx solid #CBD5E1;
-  background: #FFFFFF;
-  color: #FFFFFF;
+  border: 2rpx solid var(--slate-300);
+  background: var(--bg-card);
+  color: var(--white);
   font-size: 24rpx;
   font-weight: 800;
   display: flex;
@@ -154,14 +154,14 @@
   gap: 14rpx;
   margin-top: 14rpx;
   padding-top: 14rpx;
-  border-top: 1rpx dashed #C7CCFA;
+  border-top: 1rpx dashed var(--indigo-border);
 }
 
 .af-mini-field {
   flex: 1;
   display: flex;
   align-items: center;
-  background: #FFFFFF;
+  background: var(--bg-card);
   border: 1rpx solid var(--line);
   border-radius: 12rpx;
   padding: 10rpx 14rpx;
@@ -300,14 +300,14 @@
   margin-bottom: 20rpx;
   padding: 22rpx 24rpx;
   border-radius: 24rpx;
-  background: #ECFDF5;
-  border: 2rpx solid #A7F3D0;
+  background: var(--emerald-light);
+  border: 2rpx solid var(--emerald-border);
 }
 
 .af-tax-title {
   font-size: 26rpx;
   font-weight: 800;
-  color: #065F46;
+  color: var(--emerald-dark);
 }
 
 .af-tax-grid {
@@ -316,30 +316,30 @@
 
 .af-tax-row {
   font-size: 24rpx;
-  color: #047857;
+  color: var(--emerald-deep);
   margin-bottom: 8rpx;
 }
 
 .af-tax-divider {
-  border-top: 1rpx dashed #6EE7B7;
+  border-top: 1rpx dashed var(--emerald-border-strong);
   margin: 10rpx 0;
 }
 
 .af-tax-net {
   font-size: 26rpx;
   font-weight: 800;
-  color: #065F46;
+  color: var(--emerald-dark);
 }
 
 .af-tax-net-val {
   font-size: 36rpx;
-  color: #059669;
+  color: var(--emerald);
 }
 
 .af-tax-sub {
   margin-top: 6rpx;
   font-size: 20rpx;
-  color: #047857;
+  color: var(--emerald-deep);
 }
 
 .af-textarea {
@@ -399,13 +399,13 @@
   line-height: 30rpx;
   text-align: center;
   border-radius: 999rpx;
-  background: rgba(15, 23, 42, 0.72);
-  color: #FFFFFF;
+  background: var(--slate-alpha-72);
+  color: var(--white);
   font-size: 24rpx;
 }
 
 .af-ev-add {
-  border: 2rpx dashed #CBD5E1;
+  border: 2rpx dashed var(--slate-300);
   background: var(--bg-muted);
   display: flex;
   flex-direction: column;
@@ -466,7 +466,7 @@
 .af-claims-box {
   padding: 12rpx 14rpx;
   border-radius: 12rpx;
-  background: #EEF0FF;
+  background: var(--indigo-light);
   margin-bottom: 10rpx;
 }
 
@@ -483,8 +483,8 @@
 .af-counter-banner {
   padding: 12rpx 14rpx;
   border-radius: 12rpx;
-  background: #FEF3C7;
-  color: #92400E;
+  background: var(--amber-bg);
+  color: var(--amber-dark);
   font-size: 23rpx;
   margin-bottom: 10rpx;
 }
@@ -525,7 +525,7 @@ button.af-act-btn {
   width: 14rpx;
   height: 14rpx;
   border-radius: 999rpx;
-  background: #CBD5E1;
+  background: var(--slate-300);
   margin-top: 10rpx;
   flex-shrink: 0;
 }

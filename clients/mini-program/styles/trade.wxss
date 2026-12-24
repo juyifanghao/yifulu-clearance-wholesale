@@ -1,51 +1,12 @@
-/* 旗舰交易通用样式：价格组合、阶梯提示、错误条与表单行 */
-
-.jf-price {
-  display: inline-flex;
-  align-items: baseline;
-  color: var(--red-price);
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.jf-price-sym {
-  font-size: 24rpx;
-  font-weight: 700;
-  margin-right: 2rpx;
-}
-
-.jf-price-int {
-  font-size: 38rpx;
-  font-weight: 800;
-}
-
-.jf-price-dec {
-  font-size: 24rpx;
-  font-weight: 700;
-}
-
-.jf-price-unit {
-  font-size: 22rpx;
-  color: var(--text-3);
-  margin-left: 4rpx;
-  font-weight: 400;
-}
-
-.jf-price-origin {
-  font-size: 22rpx;
-  color: var(--text-3);
-  text-decoration: line-through;
-  margin-left: 10rpx;
-  font-variant-numeric: tabular-nums;
-}
+/* 旗舰交易通用样式：错误条、提示条与表单行 */
 
 .jf-error-banner {
   margin: 16rpx 24rpx;
   padding: 18rpx 22rpx;
   border-radius: var(--radius-md);
-  background-color: #FEF2F2;
-  border: 1rpx solid #FECACA;
-  color: #B91C1C;
+  background-color: var(--danger-light);
+  border: 1rpx solid var(--danger-border);
+  color: var(--danger-deep);
   font-size: 24rpx;
   line-height: 1.45;
 }
@@ -88,23 +49,3 @@
   color: var(--text-1);
 }
 
-.jf-tier-strip {
-  display: flex;
-  align-items: stretch;
-  gap: 12rpx;
-}
-
-.jf-tier-chip {
-  flex: 1;
-  min-width: 0;
-  padding: 14rpx 12rpx;
-  border-radius: var(--radius-md);
-  background-color: var(--bg-muted);
-  border: 1rpx solid var(--line);
-  text-align: center;
-}
-
-.jf-tier-chip-active {
-  background-color: var(--orange-light);
-  border-color: var(--orange-main);
-}

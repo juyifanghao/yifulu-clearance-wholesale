@@ -3,8 +3,8 @@
 }
 
 .cl-hero {
-  background: linear-gradient(135deg, #1E2452 0%, #252E62 55%, #3B369E 100%);
-  color: #FFFFFF;
+  background: linear-gradient(135deg, var(--indigo-deep) 0%, var(--indigo-cl) 55%, var(--indigo-mid) 100%);
+  color: var(--white);
   padding: 32rpx 28rpx 34rpx;
 }
 
@@ -12,7 +12,7 @@
   display: inline-block;
   padding: 6rpx 16rpx;
   border-radius: 999rpx;
-  background-color: rgba(255, 255, 255, 0.16);
+  background-color: var(--white-alpha-16);
   font-size: 20rpx;
   font-weight: 700;
   letter-spacing: 1rpx;
@@ -28,7 +28,7 @@
 .cl-hero-sub {
   margin-top: 8rpx;
   font-size: 24rpx;
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--white-alpha-80);
 }
 
 .cl-sell-row {
@@ -38,7 +38,7 @@
   justify-content: space-between;
   padding: 14rpx 20rpx;
   border-radius: var(--radius-md);
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: var(--white-alpha-10);
 }
 
 .cl-sell-item {
@@ -47,16 +47,16 @@
   gap: 8rpx;
   font-size: 22rpx;
   font-weight: 600;
-  color: #EEF2FF;
+  color: var(--indigo-tint);
 }
 
 .cl-sell-dot {
-  color: #34D399;
+  color: var(--emerald-bright);
   font-size: 20rpx;
 }
 
 .cl-filter-wrap {
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-bottom: 1rpx solid var(--line);
   position: sticky;
   top: 0;
@@ -89,7 +89,7 @@
 
 .cl-chip-active {
   background-color: var(--indigo-cl);
-  color: #FFFFFF;
+  color: var(--white);
 }
 
 .cl-sort-row {
@@ -122,7 +122,7 @@
 }
 
 .cl-card {
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-card);
@@ -132,7 +132,7 @@
   position: relative;
   width: 100%;
   height: 360rpx;
-  background-color: #F1F5F9;
+  background-color: var(--slate-100);
 }
 
 .cl-card-img {
@@ -152,8 +152,8 @@
 .cl-badge-mode {
   padding: 6rpx 14rpx;
   border-radius: 8rpx;
-  background-color: rgba(37, 46, 98, 0.92);
-  color: #FFFFFF;
+  background-color: var(--indigo-alpha-92);
+  color: var(--white);
   font-size: 20rpx;
   font-weight: 700;
 }
@@ -161,8 +161,8 @@
 .cl-badge-cond {
   padding: 6rpx 14rpx;
   border-radius: 8rpx;
-  background-color: rgba(243, 91, 20, 0.92);
-  color: #FFFFFF;
+  background-color: var(--orange-alpha-92);
+  color: var(--white);
   font-size: 20rpx;
   font-weight: 700;
 }
@@ -170,8 +170,8 @@
 .cl-soldout-mask {
   position: absolute;
   inset: 0;
-  background-color: rgba(15, 23, 42, 0.55);
-  color: #FFFFFF;
+  background-color: var(--slate-alpha-55);
+  color: var(--white);
   font-size: 30rpx;
   font-weight: 800;
   display: flex;
@@ -221,8 +221,8 @@
 .cl-cta-btn {
   padding: 14rpx 26rpx;
   border-radius: 999rpx;
-  background: linear-gradient(135deg, #5B54EE 0%, var(--indigo-btn) 100%);
-  color: #FFFFFF;
+  background: linear-gradient(135deg, var(--indigo-bright) 0%, var(--indigo-btn) 100%);
+  color: var(--white);
   font-size: 24rpx;
   font-weight: 700;
   flex-shrink: 0;

@@ -52,7 +52,12 @@
   </view>
 
   <!-- 新增 / 编辑地址抽屉 -->
-  <view wx:if="{{sheetOpen}}" class="sheet-mask" bindtap="onCloseSheet">
+  <t-popup
+    visible="{{sheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    bindvisible-change="onSheetVisibleChange"
+  >
     <view class="sheet-panel" catchtap="onStopProp">
       <view class="flex-between addr-sheet-head">
         <text class="jf-section-title">{{editingId ? '编辑收货地址' : '新增收货地址'}}</text>
@@ -87,5 +92,5 @@
       <view wx:if="{{formError}}" class="addr-inline-err">{{formError}}</view>
       <button class="btn-primary-orange btn-block addr-save-btn" disabled="{{busy}}" bindtap="onSave">保存至企业云端地址簿</button>
     </view>
-  </view>
+  </t-popup>
 </view>

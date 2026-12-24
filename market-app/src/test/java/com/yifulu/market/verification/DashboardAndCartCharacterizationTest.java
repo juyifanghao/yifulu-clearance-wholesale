@@ -102,7 +102,7 @@ class DashboardAndCartCharacterizationTest {
             "listingId merchantId quantity seenVersion selected title purchasable statusCode");
     private static final Set<String> PRICED_LINE_KEYS = keys(
             "listingId merchantId quantity seenVersion selected title skuCode spuId specs unit minOrderQty purchaseStep "
-                    + "matchedTierThreshold unitPriceCents lineSubtotalCents available mixedGroupId waiveSkuMinimum purchasable versionChanged statusCode deliveryMethods");
+                    + "matchedTierThreshold unitPriceCents lineSubtotalCents available mixedGroupId waiveSkuMinimum purchasable versionChanged statusCode deliveryMethods firstImage");
     private static final Set<String> MIXED_PROGRESS_KEYS = keys(
             "mixedGroupId thresholdType minimum current shortfall satisfied waiveSkuMinimum skuMinimumWaived quantityUnit unitConflict");
 
@@ -310,6 +310,7 @@ class DashboardAndCartCharacterizationTest {
             assertEquals("OK", statusByListing.get(offerOk.id()).get("statusCode"));
             assertEquals(PRICED_LINE_KEYS, statusByListing.get(offerOk.id()).keySet());
             assertEquals(List.of("PICKUP", "SHIP"), statusByListing.get(offerOk.id()).get("deliveryMethods"));
+            assertEquals(offerOk.images().get(0), statusByListing.get(offerOk.id()).get("firstImage"));
             assertEquals("BELOW_MINIMUM", statusByListing.get(offerBelowMin.id()).get("statusCode"));
             assertEquals("INVALID_PURCHASE_STEP", statusByListing.get(offerBadStep.id()).get("statusCode"));
             assertEquals("OUT_OF_STOCK", statusByListing.get(offerOutOfStock.id()).get("statusCode"));

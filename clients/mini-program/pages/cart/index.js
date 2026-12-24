@@ -90,11 +90,13 @@ function buildCartViewState(cart) {
         !g.merchantActive ||
         INVALID_STATUS_CODES.has(statusCode) ||
         (isSoldOut && Number(line.available || 0) <= 0);
-      const thumb = routes.resolveFallbackProductImage(
-        { title: line.title, category: line.skuCode },
-        "WHOLESALE",
-      );
       const fallbackThumb = "/assets/flagship/prod-box.webp";
+      const thumb =
+        ui.mediaUrl(line.listingId, line.firstImage) ||
+        routes.resolveFallbackProductImage(
+          { title: line.title, category: line.skuCode },
+          "WHOLESALE",
+        );
       const unitPriceCents = Number(line.unitPriceCents || 0);
       const subtotalCents =
         line.lineSubtotalCents !== undefined && line.lineSubtotalCents !== null

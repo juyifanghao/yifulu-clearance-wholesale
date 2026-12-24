@@ -661,6 +661,12 @@ Page({
     this.setData({ returnModalOpen: false });
   },
 
+  onReturnPopupVisibleChange(e) {
+    if ((!e || !e.detail || !e.detail.visible) && this.data.returnModalOpen) {
+      this.onCloseReturnModal();
+    }
+  },
+
   onSelectCarrier(e) {
     const carrier = (e && e.currentTarget && e.currentTarget.dataset.carrier) || "";
     this.setData({ returnCarrier: carrier });
@@ -823,6 +829,12 @@ Page({
     this.setData({ counterModalOpen: false });
   },
 
+  onCounterPopupVisibleChange(e) {
+    if ((!e || !e.detail || !e.detail.visible) && this.data.counterModalOpen) {
+      this.onCloseCounterModal();
+    }
+  },
+
   async onConfirmCounter(e) {
     const accept = (e && e.currentTarget && e.currentTarget.dataset.accept) === "1";
     await ui.run(this, async () => {
@@ -851,6 +863,12 @@ Page({
 
   onCloseDisputeModal() {
     this.setData({ disputeModalOpen: false });
+  },
+
+  onDisputePopupVisibleChange(e) {
+    if ((!e || !e.detail || !e.detail.visible) && this.data.disputeModalOpen) {
+      this.onCloseDisputeModal();
+    }
   },
 
   async onSubmitDispute() {

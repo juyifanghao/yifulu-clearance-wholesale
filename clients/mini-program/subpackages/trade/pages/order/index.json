@@ -5,6 +5,7 @@
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index",
     "jf-price": "/components/jf-price/index",
-    "t-icon": "/components/jf-icon/index"
+    "t-icon": "/components/jf-icon/index",
+    "t-popup": "tdesign-miniprogram/popup/popup"
   }
 }

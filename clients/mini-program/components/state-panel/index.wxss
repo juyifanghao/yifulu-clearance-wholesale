@@ -5,9 +5,9 @@
   justify-content: center;
   padding: 64rpx 40rpx;
   margin: 24rpx;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-radius: 28rpx;
-  box-shadow: 0 4rpx 20rpx rgba(15, 23, 42, 0.035);
+  box-shadow: 0 4rpx 20rpx var(--slate-alpha-035);
   text-align: center;
 }
 
@@ -21,13 +21,13 @@
 .state-panel-title {
   font-size: 30rpx;
   font-weight: 700;
-  color: #1F2329;
+  color: var(--text-1);
   line-height: 1.35;
 }
 
 .state-panel-desc {
   font-size: 24rpx;
-  color: #8F959E;
+  color: var(--text-3);
   line-height: 1.5;
   margin-top: 10rpx;
   max-width: 520rpx;

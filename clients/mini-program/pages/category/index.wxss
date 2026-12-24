@@ -53,7 +53,7 @@ button.cat-search-btn {
   padding: 0 28rpx;
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
-  color: #FFFFFF;
+  color: var(--white);
   font-size: 24rpx;
   font-weight: 700;
   flex-shrink: 0;
@@ -144,7 +144,7 @@ button.cat-scene-active {
 .cat-side-badge {
   padding: 1rpx 10rpx;
   border-radius: var(--radius-pill);
-  background-color: rgba(143, 149, 158, 0.16);
+  background-color: var(--muted-alpha-16);
   color: var(--text-3);
   font-size: 20rpx;
   font-weight: 600;

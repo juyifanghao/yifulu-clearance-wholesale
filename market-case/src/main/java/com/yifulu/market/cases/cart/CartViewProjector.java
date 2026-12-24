@@ -338,7 +338,15 @@ public final class CartViewProjector {
                 offer.minOrderQty(), offer.purchaseStep(), matchedTier.threshold(), unitCents, subtotal,
                 stock.available(), offer.mixedGroupId(), mixedEvaluation.policyAllowsWaiveSkuMinimum(offer),
                 purchasable, offer.version() != item.seenVersion(),
-                status.name(), sortedDeliveryMethods(offer));
+                status.name(), sortedDeliveryMethods(offer), firstOfferImage(offer));
+    }
+
+    private static String firstOfferImage(WholesaleOffer offer) {
+        if (offer == null || offer.images() == null || offer.images().isEmpty()) {
+            return "";
+        }
+        String first = offer.images().get(0);
+        return first == null ? "" : first;
     }
 
     private static List<String> sortedDeliveryMethods(WholesaleOffer offer) {

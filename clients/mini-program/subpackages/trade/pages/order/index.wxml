@@ -241,7 +241,12 @@
   </view>
 
   <!-- 采购确认单预览抽屉 -->
-  <view wx:if="{{orderDocOpen || docVisible}}" class="sheet-mask" bindtap="closeOrderDocument">
+  <t-popup
+    visible="{{orderDocOpen || docVisible}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    bindvisible-change="onOrderDocVisibleChange"
+  >
     <view class="sheet-panel" catchtap="noop">
       <view class="flex-between" style="margin-bottom: 18rpx;">
         <text class="font-bold" style="font-size: 30rpx;">《采购确认单》</text>
@@ -274,5 +279,5 @@
       </scroll-view>
       <button wx:if="{{orderDoc || docData}}" class="btn-primary-orange btn-block" style="margin-top: 20rpx;" bindtap="copyOrderDocumentSummary">复制确认单摘要</button>
     </view>
-  </view>
+  </t-popup>
 </view>

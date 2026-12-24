@@ -124,6 +124,12 @@ Page({
     this.setData({ sheetOpen: false });
   },
 
+  onSheetVisibleChange(e) {
+    if ((!e || !e.detail || !e.detail.visible) && this.data.sheetOpen) {
+      this.onCloseSheet();
+    }
+  },
+
   onFormInput(e) {
     this.setData(ui.form(e));
   },

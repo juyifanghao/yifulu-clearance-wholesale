@@ -9,8 +9,8 @@
   overflow: hidden;
   padding: 56rpx 36rpx 80rpx;
   text-align: center;
-  color: #FFFFFF;
-  background: linear-gradient(135deg, #FF7426 0%, #F35B14 55%, #E84B09 100%);
+  color: var(--white);
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-main) 55%, var(--orange-press) 100%);
 }
 
 .lg-hero-glow {
@@ -20,7 +20,7 @@
   width: 320rpx;
   height: 320rpx;
   border-radius: 999rpx;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0) 70%);
+  background: radial-gradient(circle, var(--white-alpha-25) 0%, var(--white-alpha-0) 70%);
 }
 
 .lg-logo {
@@ -28,8 +28,8 @@
   width: 120rpx;
   height: 120rpx;
   border-radius: 28rpx;
-  border: 2rpx solid rgba(255, 255, 255, 0.5);
-  box-shadow: 0 12rpx 28rpx rgba(124, 45, 18, 0.26);
+  border: 2rpx solid var(--white-alpha-50);
+  box-shadow: 0 12rpx 28rpx var(--orange-shadow-dark-26);
 }
 
 .lg-brand {
@@ -44,14 +44,14 @@
   position: relative;
   margin-top: 10rpx;
   font-size: 26rpx;
-  color: rgba(255, 255, 255, 0.94);
+  color: var(--white-alpha-94);
 }
 
 .lg-entity {
   position: relative;
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--white-alpha-82);
 }
 
 .lg-card {
@@ -65,9 +65,9 @@
   margin-bottom: 18rpx;
   padding: 14rpx 18rpx;
   border-radius: 12rpx;
-  background: #FEF2F2;
-  border: 1rpx solid #FECACA;
-  color: #B91C1C;
+  background: var(--danger-light);
+  border: 1rpx solid var(--danger-border);
+  color: var(--danger-deep);
   font-size: 24rpx;
 }
 
@@ -90,9 +90,9 @@ button.lg-wx-btn {
   width: 34rpx;
   height: 34rpx;
   border-radius: 8rpx;
-  border: 2rpx solid #CBD5E1;
-  background: #FFFFFF;
-  color: #FFFFFF;
+  border: 2rpx solid var(--slate-300);
+  background: var(--bg-card);
+  color: var(--white);
   font-size: 22rpx;
   font-weight: 800;
   display: flex;

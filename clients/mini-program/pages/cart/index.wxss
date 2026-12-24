@@ -16,7 +16,7 @@
 
 /* 混批满减进度条卡 */
 .cart-promo-card {
-  background: linear-gradient(135deg, #FFF5EC 0%, #FFFFFF 100%);
+  background: linear-gradient(135deg, var(--orange-tint-2) 0%, var(--white) 100%);
   border: 1rpx solid var(--orange-border);
   border-radius: var(--radius-lg);
   padding: 20rpx 22rpx;
@@ -39,19 +39,19 @@
   margin-top: 14rpx;
   height: 12rpx;
   border-radius: var(--radius-pill);
-  background-color: #FFE4D4;
+  background-color: var(--orange-tint-border);
   overflow: hidden;
 }
 
 .cart-promo-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, #FF944D 0%, #F35B14 100%);
+  background: linear-gradient(90deg, var(--orange-soft-1) 0%, var(--orange-main) 100%);
   transition: width 0.25s ease;
 }
 
 .cart-promo-fill-done {
-  background: linear-gradient(90deg, #10B981 0%, #059669 100%);
+  background: linear-gradient(90deg, var(--emerald-mid) 0%, var(--emerald) 100%);
 }
 
 .cart-promo-foot {
@@ -154,12 +154,12 @@
   width: 40rpx;
   height: 40rpx;
   border-radius: 50%;
-  border: 2rpx solid #C5CAD3;
+  border: 2rpx solid var(--line-disabled);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
 }
 
 .chk-circle-checked {
@@ -171,7 +171,7 @@
   height: 100%;
   width: 132rpx;
   background-color: var(--red-price);
-  color: #FFFFFF;
+  color: var(--white);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -219,17 +219,13 @@
 .cart-status-warn {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #B45309;
+  color: var(--amber-deep);
   font-weight: 600;
 }
 
 .cart-item-foot {
   margin-top: 14rpx;
   gap: 12rpx;
-}
-
-.cart-price-int {
-  font-size: 34rpx;
 }
 
 .cart-item-ops {
@@ -240,16 +236,16 @@
 .qty-stepper {
   display: inline-flex;
   align-items: center;
-  border: 1rpx solid #E2E5EC;
+  border: 1rpx solid var(--line-input);
   border-radius: 12rpx;
   overflow: hidden;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
 }
 
 .qty-btn {
   min-width: 72rpx;
   height: 72rpx;
-  background-color: #F7F8FA;
+  background-color: var(--bg-muted);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -259,7 +255,7 @@
 }
 
 .qty-btn-disabled {
-  color: #C5CAD3;
+  color: var(--line-disabled);
 }
 
 .qty-num {
@@ -297,8 +293,8 @@
   right: 0;
   bottom: 0;
   z-index: 40;
-  background-color: #FFFFFF;
-  box-shadow: 0 -6rpx 24rpx rgba(15, 23, 42, 0.06);
+  background-color: var(--bg-card);
+  box-shadow: 0 -6rpx 24rpx var(--slate-alpha-06);
   padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -324,17 +320,13 @@
 
 .cart-hint-bar {
   padding: 8rpx 24rpx;
-  background-color: #FFFBEB;
-  color: #B45309;
+  background-color: var(--amber-light);
+  color: var(--amber-deep);
   font-size: 22rpx;
 }
 
 .cart-bar {
   padding: 16rpx 24rpx;
-}
-
-.cart-total-int {
-  font-size: 38rpx;
 }
 
 button.cart-submit-btn {
