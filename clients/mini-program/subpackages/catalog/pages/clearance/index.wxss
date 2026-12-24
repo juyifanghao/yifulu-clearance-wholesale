@@ -1,5 +1,5 @@
 .cl-page {
-  padding-bottom: 48rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
 }
 
 .cl-hero {
@@ -74,12 +74,17 @@
 }
 
 .cl-chip {
-  padding: 10rpx 22rpx;
+  height: 60rpx;
+  padding: 0 24rpx;
   border-radius: 999rpx;
   background-color: var(--bg-input);
   color: var(--text-2);
   font-size: 24rpx;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .cl-chip-active {
@@ -205,34 +210,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12rpx;
 }
 
-.cl-price-box {
-  display: flex;
-  align-items: baseline;
-  color: var(--red-price);
-}
-
-.cl-price-sym {
-  font-size: 24rpx;
-  font-weight: 700;
-}
-
-.cl-price-int {
-  font-size: 40rpx;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.cl-price-dec {
-  font-size: 24rpx;
-  font-weight: 700;
-}
-
-.cl-price-unit {
-  font-size: 22rpx;
-  color: var(--text-3);
-  margin-left: 4rpx;
+.cl-price-slot {
+  flex: 1;
+  min-width: 0;
 }
 
 .cl-cta-btn {
@@ -242,6 +225,8 @@
   color: #FFFFFF;
   font-size: 24rpx;
   font-weight: 700;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .cl-footer-hint {

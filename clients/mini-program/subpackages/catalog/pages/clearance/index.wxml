@@ -28,6 +28,8 @@
           wx:for="{{filters}}"
           wx:key="key"
           class="cl-chip {{activeFilter === item.key ? 'cl-chip-active' : ''}}"
+          hover-class="tap-fade"
+          hover-stay-time="70"
           data-key="{{item.key}}"
           bindtap="pickFilter"
         >{{item.label}}</view>
@@ -39,6 +41,8 @@
         wx:for="{{sorts}}"
         wx:key="key"
         class="cl-sort-item {{activeSort === item.key ? 'cl-sort-active' : ''}}"
+        hover-class="tap-fade"
+        hover-stay-time="70"
         data-key="{{item.key}}"
         bindtap="pickSort"
       >{{item.label}}</view>
@@ -64,11 +68,19 @@
       wx:for="{{items}}"
       wx:key="id"
       class="cl-card"
+      hover-class="tap-scale"
+      hover-stay-time="70"
       data-id="{{item.id}}"
       bindtap="openDetail"
     >
       <view class="cl-card-media">
-        <image class="cl-card-img" src="{{item.cover}}" mode="aspectFill" />
+        <image
+          class="cl-card-img"
+          src="{{item.cover}}"
+          mode="aspectFill"
+          data-index="{{index}}"
+          binderror="onCoverError"
+        />
         <view class="cl-card-badges">
           <text class="cl-badge-mode">{{item.isTakeAll ? '整批买断' : '按件特卖'}}</text>
           <text wx:if="{{item.conditionText}}" class="cl-badge-cond">{{item.conditionText}}</text>
@@ -89,11 +101,8 @@
         <view wx:if="{{item.location}}" class="cl-card-loc">仓点：{{item.location}}</view>
 
         <view class="cl-card-foot">
-          <view class="cl-price-box tnum">
-            <text class="cl-price-sym">¥</text>
-            <text class="cl-price-int">{{item.priceInt}}</text>
-            <text class="cl-price-dec">{{item.priceDec}}</text>
-            <text class="cl-price-unit">/{{item.unitText}}</text>
+          <view class="cl-price-slot">
+            <jf-price intText="{{item.priceInt}}" decText="{{item.priceDec}}" unit="{{item.unitText}}" size="md" />
           </view>
           <view class="cl-cta-btn">查瑕疵 &amp; 议价</view>
         </view>

@@ -32,9 +32,12 @@ function buildTaxText(shop) {
 
 function decorateShopItem(raw, names) {
   const d = ui.decorateListing(raw, names);
+  const cover = d.thumb || ui.resolveFallbackProductImage(d, raw.scene);
   return Object.assign({}, d, {
-    cover: d.thumb || ui.resolveFallbackProductImage(d, raw.scene),
+    cover,
+    image: cover,
     isClearance: raw.scene === "CLEARANCE",
+    cornerText: raw.scene === "CLEARANCE" ? "企业清仓" : "源头直供",
   });
 }
 
@@ -202,6 +205,49 @@ Page({
     }
     if (typeof wx.makePhoneCall === "function") {
       wx.makePhoneCall({ phoneNumber: String(phone) });
+    }
+  },
+
+  onCardOpen(e) {
+    const id = (e && e.detail && e.detail.id) || "";
+    if (!id) return;
+    ui.go(ui.routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(String(id)));
+  },
+
+  async onCardAdd(e) {
+    const detail = (e && e.detail) || {};
+    const id = detail.id || "";
+    if (!id) return;
+    const item = detail.item || (this.data.items || []).find((x) => x.id === id);
+    if (!item) return;
+    const multiSku = Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1;
+    if (item.isClearance || item.soldOut || multiSku) {
+      ui.go(ui.routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(String(id)));
+      return;
+    }
+    if (!ui.api.requireLogin()) return;
+    const startX = Number(detail.x || 220);
+    const startY = Number(detail.y || 420);
+    try {
+      const qty = Math.max(1, Number(item.minOrderQty) || 1);
+      const res = await cartBadge.addDetailListingToCart(item, qty);
+      if (res && !res.maxStock) {
+        const self = /** @type {any} */ (this);
+        const orb =
+          typeof self.selectComponent === "function"
+            ? self.selectComponent("#flyCartOrb")
+            : null;
+        if (orb && typeof orb.fly === "function") {
+          orb.fly(startX, startY);
+        }
+      }
+    } catch (err) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({
+          title: (err && err.message) || "加购失败，请进详情操作",
+          icon: "none",
+        });
+      }
     }
   },
 

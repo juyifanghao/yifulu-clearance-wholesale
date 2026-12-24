@@ -288,6 +288,12 @@ Page({
 
       // 清仓瑕疵点位与子资产分摊
       const flaw = detailModel.normalizeFlawHotspots(raw.disclosure, raw);
+      const clampedHotspots = flaw.hotspots.map((h) =>
+        Object.assign({}, h, {
+          displayXPct: Math.max(8, Math.min(92, Number(h.xPct) || 50)),
+          displayYPct: Math.max(8, Math.min(82, Number(h.yPct) || 40)),
+        }),
+      );
       const assetView = detailModel.buildAssetAllocationView(
         raw.assets,
         raw.priceCents,
@@ -323,11 +329,11 @@ Page({
           sliderMax,
           sliderStep: stepQty,
           quickChips: isWholesale ? buildQuickChips(raw, decorated) : [],
-          hotspots: flaw.hotspots,
+          hotspots: clampedHotspots,
           hasHotspots: flaw.hasHotspots,
           hotspotCount: flaw.hotspotCount,
           activeHotspotIndex: 0,
-          activeHotspot: flaw.hotspots[0] || null,
+          activeHotspot: clampedHotspots[0] || null,
           defectSummary: flaw.defectSummary,
           defectLines: flaw.defectLines,
           assetRows: assetView.rows,
@@ -407,6 +413,29 @@ Page({
   onThumbTap(e) {
     const idx = Number((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.index) || 0);
     this.setData({ swiperIndex: idx });
+  },
+
+  onGalleryImgError(e) {
+    const fb =
+      this.data.fallbackImage ||
+      ui.resolveFallbackProductImage(
+        this.data.item || this._rawItem || {},
+        this.data.isClearance ? "CLEARANCE" : "WHOLESALE",
+      );
+    const rawIdx =
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.index
+        : undefined;
+    const idx = rawIdx !== undefined ? Number(rawIdx) : this.data.swiperIndex;
+    const imgs = Array.isArray(this.data.images) ? this.data.images.slice() : [];
+    if (!imgs.length) {
+      this.setData({ images: [fb] });
+      return;
+    }
+    if (idx >= 0 && idx < imgs.length && imgs[idx] !== fb) {
+      imgs[idx] = fb;
+      this.setData({ images: imgs });
+    }
   },
 
   previewGallery(e) {
@@ -700,6 +729,13 @@ Page({
 
   closeClearanceSheet() {
     this.setData({ clearanceSheetOpen: false, sheetError: "" });
+  },
+
+  onClearancePopupVisibleChange(e) {
+    const visible = Boolean(e && e.detail && e.detail.visible);
+    if (!visible && this.data.clearanceSheetOpen) {
+      this.closeClearanceSheet();
+    }
   },
 
   switchClearanceTab(e) {

@@ -55,8 +55,14 @@
       </view>
 
       <view class="shop-action-row">
-        <button class="btn-reset shop-act-btn shop-act-call" bindtap="callService">联系客服</button>
-        <button class="btn-reset shop-act-btn shop-act-share" open-type="share">分享名片</button>
+        <button class="btn-reset shop-act-btn shop-act-call" hover-class="tap-fade" hover-stay-time="70" bindtap="callService">
+          <t-icon name="call" size="28rpx" color="#FFFFFF" />
+          <text class="shop-act-txt">联系客服</text>
+        </button>
+        <button class="btn-reset shop-act-btn shop-act-share" hover-class="tap-fade" hover-stay-time="70" open-type="share">
+          <t-icon name="share" size="28rpx" color="#FFFFFF" />
+          <text class="shop-act-txt">分享名片</text>
+        </button>
       </view>
     </view>
 
@@ -66,6 +72,8 @@
         wx:for="{{sceneTabs}}"
         wx:key="key"
         class="shop-tab {{activeScene === item.key ? 'shop-tab-active' : ''}}"
+        hover-class="tap-fade"
+        hover-stay-time="70"
         data-key="{{item.key}}"
         bindtap="pickScene"
       >{{item.label}}</view>
@@ -82,39 +90,15 @@
       />
     </view>
 
-    <!-- 双列在售好货列表 -->
+    <!-- 双列在售好货列表（复用官方 jf-product-card 原语） -->
     <view wx:elif="{{items.length > 0}}" class="goods-grid">
-      <view
-        wx:for="{{items}}"
-        wx:key="id"
-        class="goods-card"
-        data-id="{{item.id}}"
-        bindtap="openDetail"
-      >
-        <view class="goods-img-wrap">
-          <image class="goods-img" src="{{item.cover}}" mode="aspectFill" />
-          <text class="goods-scene-tag {{item.isClearance ? 'tag-cl' : 'tag-ws'}}">
-            {{item.isClearance ? '清仓' : '批发'}}
-          </text>
-          <view wx:if="{{item.soldOut}}" class="goods-soldout">{{item.availabilityText}}</view>
-        </view>
-        <view class="goods-body">
-          <view class="goods-title ellipsis-2">{{item.title}}</view>
-          <view wx:if="{{item.moqBadge}}" class="goods-meta ellipsis-1">{{item.moqBadge}}</view>
-          <view class="goods-foot">
-            <view class="jf-price tnum">
-              <text class="jf-price-sym">¥</text>
-              <text class="jf-price-int">{{item.priceInt}}</text>
-              <text class="jf-price-dec">{{item.priceDec}}</text>
-              <text class="jf-price-unit">/{{item.unitText}}</text>
-            </view>
-            <view
-              class="goods-add-btn {{item.isClearance ? 'goods-add-cl' : ''}}"
-              data-id="{{item.id}}"
-              catchtap="quickAdd"
-            >{{item.isClearance ? '议' : '+'}}</view>
-          </view>
-        </view>
+      <view wx:for="{{items}}" wx:key="id" class="goods-grid-cell">
+        <jf-product-card
+          mode="grid"
+          item="{{item}}"
+          bindopen="onCardOpen"
+          bindadd="onCardAdd"
+        />
       </view>
     </view>
 

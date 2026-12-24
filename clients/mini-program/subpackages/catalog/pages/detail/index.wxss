@@ -1,5 +1,5 @@
 .detail-page {
-  padding-bottom: 140rpx;
+  padding-bottom: calc(188rpx + env(safe-area-inset-bottom));
 }
 
 .state-wrap {
@@ -14,7 +14,7 @@
 .gallery-wrap {
   position: relative;
   width: 100%;
-  height: 680rpx;
+  height: 520rpx;
   background-color: #FFFFFF;
 }
 
@@ -75,18 +75,25 @@
 .ws-price-main {
   display: flex;
   align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .ws-sym {
-  font-size: 32rpx;
+  font-size: 30rpx;
   font-weight: 700;
   margin-right: 4rpx;
 }
 
 .ws-num {
-  font-size: 54rpx;
+  font-size: 50rpx;
   font-weight: 800;
-  line-height: 1;
+  line-height: 1.05;
+}
+
+.ws-num-long {
+  font-size: 40rpx;
 }
 
 .ws-unit {
@@ -125,6 +132,8 @@
   background-color: rgba(255, 255, 255, 0.2);
   color: #FFFFFF;
   font-size: 22rpx;
+  flex-shrink: 0;
+  margin-left: 16rpx;
 }
 
 .fav-btn-active {
@@ -214,6 +223,9 @@
   font-weight: 800;
   color: var(--text-1);
   margin-top: 4rpx;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tier-box-active .tier-box-price {
@@ -367,7 +379,7 @@
 .hotspot-canvas {
   position: relative;
   width: 100%;
-  height: 580rpx;
+  height: 480rpx;
   background-color: #0F172A;
   overflow: hidden;
 }
@@ -386,14 +398,14 @@
 
 .flaw-pin {
   position: absolute;
-  width: 48rpx;
-  height: 48rpx;
-  margin-left: -24rpx;
-  margin-top: -24rpx;
+  width: 44rpx;
+  height: 44rpx;
+  margin-left: -22rpx;
+  margin-top: -22rpx;
   border-radius: 50%;
   background-color: #E1251B;
   color: #FFFFFF;
-  font-size: 24rpx;
+  font-size: 22rpx;
   font-weight: 800;
   border: 4rpx solid #FFFFFF;
   display: flex;
@@ -401,6 +413,12 @@
   justify-content: center;
   animation: hotspotPulse 2s infinite;
   z-index: 6;
+}
+
+.flaw-pin::after {
+  content: "";
+  position: absolute;
+  inset: -22rpx;
 }
 
 .flaw-pin-active {
@@ -472,10 +490,9 @@
 }
 
 /* Clearance core card */
-.cl-price-row {
-  display: flex;
-  align-items: baseline;
-  color: var(--red-price);
+.cl-price-slot {
+  flex: 1;
+  min-width: 0;
 }
 
 .cl-sym {
@@ -707,6 +724,13 @@
   color: var(--text-3);
 }
 
+.shop-arrow-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2rpx;
+  flex-shrink: 0;
+}
+
 .shop-arrow {
   font-size: 24rpx;
   color: var(--orange-main);
@@ -715,18 +739,21 @@
 }
 
 .bottom-spacer {
-  height: 36rpx;
+  height: 24rpx;
 }
 
 /* Fixed bottom bar */
 .detail-bottom-bar {
   justify-content: space-between;
+  padding-top: 8rpx;
+  padding-bottom: calc(8rpx + env(safe-area-inset-bottom));
+  gap: 12rpx;
 }
 
 .bar-icons {
   display: flex;
   align-items: center;
-  gap: 20rpx;
+  gap: 4rpx;
   flex-shrink: 0;
 }
 
@@ -736,26 +763,24 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 58rpx;
-}
-
-.bar-ico {
-  font-size: 28rpx;
-  font-weight: 700;
-  color: var(--text-1);
-  line-height: 1.1;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  padding: 6rpx 4rpx;
+  border-radius: var(--radius-sm);
 }
 
 .bar-txt {
   margin-top: 4rpx;
-  font-size: 19rpx;
+  font-size: 20rpx;
   color: var(--text-2);
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .bar-badge {
   position: absolute;
-  top: -8rpx;
-  right: -12rpx;
+  top: 2rpx;
+  right: 6rpx;
   min-width: 30rpx;
   height: 30rpx;
   padding: 0 8rpx;
@@ -774,18 +799,28 @@
   align-items: center;
   gap: 12rpx;
   flex: 1;
+  min-width: 0;
   justify-content: flex-end;
 }
 
 button.bar-btn {
   height: 78rpx;
-  padding: 0 26rpx;
+  padding: 0 18rpx;
   font-size: 26rpx;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
 }
 
 /* Clearance drawer */
 .cl-sheet-panel {
+  max-height: 82vh;
   overflow-y: auto;
+  padding: 28rpx 28rpx 28rpx;
+  background-color: #FFFFFF;
+  border-radius: 32rpx 32rpx 0 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .sheet-title {
@@ -801,12 +836,13 @@ button.bar-btn {
 }
 
 .sheet-close-btn {
-  width: 56rpx;
-  height: 56rpx;
+  width: 64rpx;
+  height: 64rpx;
   border-radius: 50%;
   background-color: var(--bg-input);
   color: var(--text-2);
   font-size: 26rpx;
+  flex-shrink: 0;
 }
 
 .seg-tabs {
