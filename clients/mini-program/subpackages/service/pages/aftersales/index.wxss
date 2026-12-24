@@ -506,7 +506,8 @@
 button.af-act-btn {
   width: auto;
   margin: 0;
-  padding: 0 20rpx;
+  padding-left: 20rpx;
+  padding-right: 20rpx;
 }
 
 .af-timeline {

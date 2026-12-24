@@ -66,13 +66,16 @@ Page({
     names: {},
     categories: [],
     category: "",
-    rawItems: [],
     items: [],
     cursor: "",
     loaded: false,
   },
 
+  /** @type {Array<any>} */
+  _rawItems: [],
+
   onLoad() {
+    this._rawItems = [];
     this.bootstrap();
   },
 
@@ -134,14 +137,15 @@ Page({
       const rows = ((res && res.items) || []).map((raw) =>
         enrichClearanceCard(raw, this.data.names),
       );
-      const rawItems = isFirst ? rows : this.data.rawItems.concat(rows);
+      const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
+      const rawItems = isFirst ? rows : prevRaw.concat(rows);
+      this._rawItems = rawItems;
       const items = applyClientFilterAndSort(
         rawItems,
         this.data.activeFilter,
         this.data.activeSort,
       );
       this.setData({
-        rawItems,
         items,
         cursor: (res && res.nextCursor) || "",
         loaded: true,
@@ -162,7 +166,8 @@ Page({
       (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) ||
       "ALL";
     if (key === this.data.activeFilter) return;
-    this.setData({ activeFilter: key, rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ activeFilter: key, items: [], cursor: "" });
     this.load("");
   },
 
@@ -174,12 +179,14 @@ Page({
     if (key === prevSort) return;
     this.setData({ activeSort: key });
     if (key === "PRICE_ASC" || prevSort === "PRICE_ASC") {
-      this.setData({ rawItems: [], items: [], cursor: "" });
+      this._rawItems = [];
+      this.setData({ items: [], cursor: "" });
       this.load("");
     } else {
+      const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
       this.setData({
         items: applyClientFilterAndSort(
-          this.data.rawItems,
+          prevRaw,
           this.data.activeFilter,
           key,
         ),
@@ -216,7 +223,8 @@ Page({
   },
 
   resetFilter() {
-    this.setData({ activeFilter: "ALL", activeSort: "DEFAULT", rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ activeFilter: "ALL", activeSort: "DEFAULT", items: [], cursor: "" });
     this.load("");
   },
 });

@@ -207,8 +207,9 @@ button.btn-ghost {
 }
 
 button.btn-sm {
-  height: 58rpx;
-  padding: 0 22rpx;
+  height: auto;
+  min-height: 76rpx;
+  padding: 12rpx 22rpx;
   font-size: 24rpx;
 }
 

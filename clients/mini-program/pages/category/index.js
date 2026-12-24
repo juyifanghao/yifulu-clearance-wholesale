@@ -163,21 +163,22 @@ Page({
     sortTabs: SORT_TABS,
 
     categories: buildSidebarCategories([]),
-    category: "",
     activeCategoryCode: "",
     activeCategoryName: "全部好货",
     activeSideScrollId: "cat_side_ALL",
     names: {},
 
-    rawItems: [],
     items: [],
     cursor: "",
   },
 
+  /** @type {Array<any>} */
+  _rawItems: [],
   /** @type {boolean} */
   _metaLoaded: false,
 
   onLoad(options) {
+    this._rawItems = [];
     const opts = options || {};
     const initialIntent = ui.consumeTabIntent("/pages/category/index");
     const initCat = (initialIntent && (initialIntent.categoryCode || initialIntent.category)) || opts.category || "";
@@ -212,10 +213,10 @@ Page({
         activeCategoryCode: resolved.code,
         activeCategoryName: resolved.name,
         activeSideScrollId: resolved.domId,
-        rawItems: [],
         items: [],
         cursor: "",
       };
+      this._rawItems = [];
       if (intent.scene !== undefined) {
         patch.scene = intent.scene || "";
       }
@@ -244,16 +245,19 @@ Page({
       .request(catUrl)
       .then((cats) => {
         const list = Array.isArray(cats) ? cats : [];
-        const currentCategory = this.data.category || this.data.activeCategoryCode || "";
+        const currentCategory = this.data.activeCategoryCode || "";
         const stillExists = !currentCategory || list.some((c) => c && c.code === currentCategory);
         const sidebar = buildSidebarCategories(list);
         const names = ui.categoryNames(list);
+        const resolved = stillExists
+          ? resolveCategoryCode(sidebar, currentCategory, this.data.activeCategoryName)
+          : { code: "", name: "全部好货", domId: "cat_side_ALL" };
         this.setData({
-          categories: list,
-          sidebarCategories: sidebar,
+          categories: sidebar,
           names,
-          category: stillExists ? currentCategory : "",
-          activeCategoryCode: stillExists ? currentCategory : "",
+          activeCategoryCode: resolved.code,
+          activeCategoryName: resolved.name,
+          activeSideScrollId: resolved.domId,
         });
       })
       .catch(() => {})
@@ -333,10 +337,11 @@ Page({
         const rows = (res && Array.isArray(res.items) ? res.items : []).map((row) =>
           decorateCategoryItem(row, this.data.names),
         );
-        const rawItems = isMore ? this.data.rawItems.concat(rows) : rows;
+        const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
+        const rawItems = isMore ? prevRaw.concat(rows) : rows;
+        this._rawItems = rawItems;
         const items = sortCategoryItems(rawItems, this.data.sortBy);
         this.setData({
-          rawItems,
           items,
           cursor: (res && res.nextCursor) || "",
           loading: false,
@@ -367,19 +372,22 @@ Page({
     if (kw) {
       ui.saveSearchHistory(kw);
     }
-    this.setData({ rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ items: [], cursor: "" });
     return this.loadCatalog("", false);
   },
 
   onClearSearch() {
-    this.setData({ q: "", rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ q: "", items: [], cursor: "" });
     return this.loadCatalog("", false);
   },
 
   onPickScene(e) {
     const nextScene = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.scene) || "";
     if (nextScene === this.data.scene) return;
-    this.setData({ scene: nextScene, rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ scene: nextScene, items: [], cursor: "" });
     return this.loadCatalog("", false);
   },
 
@@ -389,11 +397,11 @@ Page({
     const name = ds.name || "全部好货";
     const domId = ds.domId || "cat_side_ALL";
     if (code === this.data.activeCategoryCode && name === this.data.activeCategoryName) return;
+    this._rawItems = [];
     this.setData({
       activeCategoryCode: code,
       activeCategoryName: name,
       activeSideScrollId: domId,
-      rawItems: [],
       items: [],
       cursor: "",
     });
@@ -404,17 +412,20 @@ Page({
     const sortBy = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.sort) || "DEFAULT";
     if (sortBy === this.data.sortBy) return;
     if (sortBy === "MOQ_ASC") {
+      const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
       this.setData({
         sortBy,
-        items: sortCategoryItems(this.data.rawItems, sortBy),
+        items: sortCategoryItems(prevRaw, sortBy),
       });
       return;
     }
-    this.setData({ sortBy, rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ sortBy, items: [], cursor: "" });
     return this.loadCatalog("", false);
   },
 
   resetAllFilters() {
+    this._rawItems = [];
     this.setData({
       q: "",
       scene: "",
@@ -422,7 +433,6 @@ Page({
       activeCategoryCode: "",
       activeCategoryName: "全部好货",
       activeSideScrollId: "cat_side_ALL",
-      rawItems: [],
       items: [],
       cursor: "",
     });

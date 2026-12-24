@@ -1,4 +1,4 @@
-<!-- 1. 限时特价横滑卡（216rpx，无截断高价） -->
+<!-- 1. 限时特价横滑卡（244rpx，无截断高价） -->
 <view
   wx:if="{{mode === 'flash' && item}}"
   class="jfpc-flash"

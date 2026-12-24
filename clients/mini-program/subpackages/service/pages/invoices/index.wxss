@@ -52,7 +52,8 @@
 button.inv-apply-btn {
   width: auto;
   margin: 0;
-  padding: 0 24rpx;
+  padding-left: 24rpx;
+  padding-right: 24rpx;
 }
 
 .inv-body {
@@ -137,6 +138,7 @@ button.inv-apply-btn {
 
 .inv-card-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 12rpx;
   margin-top: 16rpx;
@@ -145,7 +147,8 @@ button.inv-apply-btn {
 button.inv-btn {
   width: auto;
   margin: 0;
-  padding: 0 22rpx;
+  padding-left: 22rpx;
+  padding-right: 22rpx;
 }
 
 button.inv-del-btn {

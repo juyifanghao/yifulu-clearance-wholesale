@@ -57,13 +57,16 @@ Page({
     names: {},
     sceneTabs: SCENE_TABS,
     activeScene: "ALL",
-    rawItems: [],
     items: [],
     cursor: "",
     loaded: false,
   },
 
+  /** @type {Array<any>} */
+  _rawItems: [],
+
   onLoad(options) {
+    this._rawItems = [];
     const merchantId =
       options && options.merchantId
         ? decodeURIComponent(String(options.merchantId))
@@ -164,9 +167,10 @@ Page({
       const rows = ((res && res.items) || []).map((raw) =>
         decorateShopItem(raw, this.data.names),
       );
-      const rawItems = isFirst ? rows : this.data.rawItems.concat(rows);
+      const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
+      const rawItems = isFirst ? rows : prevRaw.concat(rows);
+      this._rawItems = rawItems;
       this.setData({
-        rawItems,
         items: rawItems,
         cursor: (res && res.nextCursor) || "",
         loaded: true,
@@ -187,7 +191,8 @@ Page({
       (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) ||
       "ALL";
     if (key === this.data.activeScene) return;
-    this.setData({ activeScene: key, rawItems: [], items: [], cursor: "" });
+    this._rawItems = [];
+    this.setData({ activeScene: key, items: [], cursor: "" });
     this.loadCatalog("");
   },
 

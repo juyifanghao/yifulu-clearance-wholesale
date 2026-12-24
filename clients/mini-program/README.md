@@ -48,9 +48,14 @@
 
 ## 4. 本地演示与质量门禁命令
 
-1. **本地演示配置**：仅在本地未提交副本临时修改 `clients/mini-program/config.js`（禁止提交内网/本地 IP 或真实 AppID）。
-2. **微信开发者工具**：导入 `clients/mini-program`，勾选「不校验合法域名…」后编译预览。
-3. **自动化校验**：
+1. **构建 npm 依赖（硬前置）**：`clients/mini-program/miniprogram_npm/` 已被 `.gitignore` 忽略。新拉取代码、切换干净 worktree 或导入微信开发者工具前，必须先在 `clients/mini-program/` 执行：
+   ```bash
+   npm run build:npm
+   ```
+   若当前目录缺少 `node_modules/`，请先执行 `npm install` 安装依赖，或将环境变量 `TDESIGN_DIST_SRC` 指向已安装的 `tdesign-miniprogram/miniprogram_dist` 目录后再执行 `npm run build:npm`。
+2. **本地演示配置**：仅在本地未提交副本临时修改 `clients/mini-program/config.js`（禁止提交内网/本地 IP 或真实 AppID）。
+3. **微信开发者工具**：导入 `clients/mini-program`，勾选「不校验合法域名…」后编译预览。
+4. **自动化校验**：
    ```bash
    npm --prefix clients/admin-web run test:fe-all
    python tools/check_delivery.py
