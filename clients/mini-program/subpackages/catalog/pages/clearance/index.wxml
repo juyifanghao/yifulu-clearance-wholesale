@@ -1,6 +1,109 @@
-<view class="page-shell page-pad">
-  <view class="jf-card">
-    <text class="jf-section-title">{{title}}</text>
-    <view class="text-2" style="margin-top: 12rpx; font-size: 26rpx;">{{subtitle}}</view>
+<view class="page-shell cl-page">
+  <!-- 顶部深靛蓝旗舰 Banner -->
+  <view class="cl-hero">
+    <view class="cl-hero-badge">资产处置官方通道</view>
+    <view class="cl-hero-title">企业清仓 · 资产整批处置专场</view>
+    <view class="cl-hero-sub">工厂冗余库存、展示样机与闲置办公资产透明建档</view>
+    <view class="cl-sell-row">
+      <view class="cl-sell-item">
+        <text class="cl-sell-dot">●</text>
+        <text>实拍瑕疵验货</text>
+      </view>
+      <view class="cl-sell-item">
+        <text class="cl-sell-dot">●</text>
+        <text>在线议价锁库</text>
+      </view>
+      <view class="cl-sell-item">
+        <text class="cl-sell-dot">●</text>
+        <text>单台子资产退差</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 筛选与排序条 -->
+  <view class="cl-filter-wrap">
+    <scroll-view scroll-x="{{true}}" class="cl-filter-scroll">
+      <view class="cl-filter-row">
+        <view
+          wx:for="{{filters}}"
+          wx:key="key"
+          class="cl-chip {{activeFilter === item.key ? 'cl-chip-active' : ''}}"
+          data-key="{{item.key}}"
+          bindtap="pickFilter"
+        >{{item.label}}</view>
+      </view>
+    </scroll-view>
+
+    <view class="cl-sort-row">
+      <view
+        wx:for="{{sorts}}"
+        wx:key="key"
+        class="cl-sort-item {{activeSort === item.key ? 'cl-sort-active' : ''}}"
+        data-key="{{item.key}}"
+        bindtap="pickSort"
+      >{{item.label}}</view>
+    </view>
+  </view>
+
+  <view wx:if="{{error}}" class="jf-error-banner">{{error}}</view>
+
+  <page-skeleton wx:if="{{loading && items.length === 0}}" variant="list" />
+
+  <view wx:elif="{{loaded && items.length === 0}}" class="cl-empty">
+    <state-panel
+      title="暂无符合条件的清仓批次"
+      desc="可切换筛选条件查看其他整批或按件特卖资产"
+      actionText="查看全部清仓"
+      bindaction="resetFilter"
+    />
+  </view>
+
+  <!-- 清仓大卡片列表 -->
+  <view wx:elif="{{items.length > 0}}" class="cl-list">
+    <view
+      wx:for="{{items}}"
+      wx:key="id"
+      class="cl-card"
+      data-id="{{item.id}}"
+      bindtap="openDetail"
+    >
+      <view class="cl-card-media">
+        <image class="cl-card-img" src="{{item.cover}}" mode="aspectFill" />
+        <view class="cl-card-badges">
+          <text class="cl-badge-mode">{{item.isTakeAll ? '整批买断' : '按件特卖'}}</text>
+          <text wx:if="{{item.conditionText}}" class="cl-badge-cond">{{item.conditionText}}</text>
+        </view>
+        <view wx:if="{{item.soldOut}}" class="cl-soldout-mask">{{item.availabilityText}}</view>
+      </view>
+
+      <view class="cl-card-body">
+        <view class="cl-card-title ellipsis-2">{{item.title}}</view>
+
+        <view class="cl-card-tags">
+          <text wx:if="{{item.hotspotCount > 0}}" class="tag-red">实拍瑕疵点位 {{item.hotspotCount}} 处</text>
+          <text wx:if="{{item.assetCount > 0}}" class="tag-indigo">含 {{item.assetCount}} 项子资产</text>
+          <text wx:if="{{item.canNegotiate}}" class="tag-emerald">支持议价</text>
+          <text wx:if="{{item.canInspect}}" class="tag-outline">支持看货</text>
+        </view>
+
+        <view wx:if="{{item.location}}" class="cl-card-loc">仓点：{{item.location}}</view>
+
+        <view class="cl-card-foot">
+          <view class="cl-price-box tnum">
+            <text class="cl-price-sym">¥</text>
+            <text class="cl-price-int">{{item.priceInt}}</text>
+            <text class="cl-price-dec">{{item.priceDec}}</text>
+            <text class="cl-price-unit">/{{item.unitText}}</text>
+          </view>
+          <view class="cl-cta-btn">查瑕疵 &amp; 议价</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="cl-footer-hint">
+      <text wx:if="{{loadingMore}}">正在加载更多清仓批次...</text>
+      <text wx:elif="{{cursor}}">上拉加载更多</text>
+      <text wx:elif="{{!cursor}}">已展示全部在售清仓批次</text>
+    </view>
   </view>
 </view>

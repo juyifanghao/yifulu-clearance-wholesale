@@ -1,7 +1,11 @@
 {
-  "navigationBarTitleText": "尾货清仓",
+  "navigationBarTitleText": "企业清仓专场",
+  "navigationBarBackgroundColor": "#252E62",
+  "navigationBarTextStyle": "white",
+  "enablePullDownRefresh": true,
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
-    "page-skeleton": "/components/page-skeleton/index"
+    "page-skeleton": "/components/page-skeleton/index",
+    "seller-badge": "/components/seller-badge/index"
   }
 }

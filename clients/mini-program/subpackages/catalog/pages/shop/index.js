@@ -1,8 +1,252 @@
+const ui = require("../../../../utils/ui");
+const cartBadge = require("../../../../utils/cartBadge");
+const { buildShopSharePayload } = require("../../../../utils/shareCard");
+const config = require("../../../../config");
+
+const SCENE_TABS = [
+  { key: "ALL", label: "全部好货" },
+  { key: "WHOLESALE", label: "源头批发" },
+  { key: "CLEARANCE", label: "企业清仓" },
+];
+
+function buildTaxText(shop) {
+  const tp = shop && shop.taxPolicy;
+  if (!tp) {
+    return shop && shop.sellerType === "SELF_OPERATED"
+      ? "支持开具 13% 增值税专票 / 普票"
+      : "开票规则请联系商家客服确认";
+  }
+  const types = Array.isArray(tp.supportedInvoiceTypes)
+    ? tp.supportedInvoiceTypes
+    : Array.isArray(tp.invoiceTypes)
+      ? tp.invoiceTypes
+      : [];
+  const hasSpecial = types.includes("SPECIAL");
+  const hasNormal = types.includes("NORMAL");
+  if (hasSpecial && hasNormal) return "支持 13% 增值税专票及电子普票";
+  if (hasSpecial) return "支持开具 13% 增值税专票";
+  if (hasNormal) return "支持开具增值税电子普票";
+  return "支持合规票据对接（详询商家）";
+}
+
+function decorateShopItem(raw, names) {
+  const d = ui.decorateListing(raw, names);
+  return Object.assign({}, d, {
+    cover: d.thumb || ui.resolveFallbackProductImage(d, raw.scene),
+    isClearance: raw.scene === "CLEARANCE",
+  });
+}
+
 Page({
   data: {
-    loading: false,
-    title: "源头店铺",
-    subtitle: "店铺档案与在售商品",
+    merchantId: "",
+    loading: true,
+    listLoading: false,
+    loadingMore: false,
+    error: "",
+    shop: null,
+    shopLogoSrc: "",
+    shopCategories: [],
+    taxText: "",
+    pickupPoints: [],
+    names: {},
+    sceneTabs: SCENE_TABS,
+    activeScene: "ALL",
+    rawItems: [],
+    items: [],
+    cursor: "",
+    loaded: false,
   },
-  onLoad() {},
+
+  onLoad(options) {
+    const merchantId =
+      options && options.merchantId
+        ? decodeURIComponent(String(options.merchantId))
+        : "";
+    this.setData({ merchantId });
+    if (!merchantId) {
+      this.setData({ loading: false, error: "缺少店铺编号，请返回重新选择" });
+      return;
+    }
+    this.bootstrap(merchantId);
+  },
+
+  onPullDownRefresh() {
+    const id = this.data.merchantId;
+    if (!id) {
+      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
+      return;
+    }
+    this.bootstrap(id).finally(() => {
+      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
+    });
+  },
+
+  onReachBottom() {
+    if (this.data.cursor && !this.data.loadingMore) {
+      this.loadCatalog(this.data.cursor);
+    }
+  },
+
+  onShareAppMessage() {
+    const shop = Object.assign({}, this.data.shop || {}, {
+      merchantId: this.data.merchantId,
+      shopLogoSrc: this.data.shopLogoSrc,
+    });
+    return buildShopSharePayload(shop, { apiBase: config.apiBase });
+  },
+
+  async bootstrap(merchantId) {
+    this.setData({ loading: true, error: "" });
+    try {
+      const [shop, categories] = await Promise.all([
+        ui.api.request("/api/shops/" + encodeURIComponent(merchantId)),
+        ui.api.request("/api/categories").catch(() => []),
+      ]);
+      const names = ui.categoryNames(Array.isArray(categories) ? categories : []);
+      const shopCategories = ui.resolveShopCategories(
+        shop && shop.categories,
+        names,
+      );
+      const pickupPoints = ui.sortPickupPoints(
+        (shop && Array.isArray(shop.pickupPoints) ? shop.pickupPoints : []).filter(
+          (p) => p && p.enabled !== false,
+        ),
+      );
+      const shopLogoSrc =
+        shop && shop.logoRef
+          ? ui.api.url("/api/shops/" + encodeURIComponent(merchantId) + "/logo")
+          : "";
+      this.setData({
+        shop: shop || null,
+        names,
+        shopCategories,
+        pickupPoints,
+        shopLogoSrc,
+        taxText: buildTaxText(shop),
+        loading: false,
+      });
+      if (shop && shop.shopName && typeof wx.setNavigationBarTitle === "function") {
+        wx.setNavigationBarTitle({ title: shop.shopName });
+      }
+      await this.loadCatalog("");
+    } catch (e) {
+      this.setData({
+        loading: false,
+        error: (e && (e.message || e.errMsg)) || "店铺信息加载失败，请重试",
+      });
+    }
+  },
+
+  async loadCatalog(cursor) {
+    const merchantId = this.data.merchantId;
+    if (!merchantId) return;
+    const isFirst = !cursor;
+    if (isFirst) {
+      this.setData({ listLoading: true });
+    } else {
+      this.setData({ loadingMore: true });
+    }
+    try {
+      const params = { merchantId };
+      if (this.data.activeScene !== "ALL") {
+        params.scene = this.data.activeScene;
+      }
+      if (cursor) params.cursor = cursor;
+      const res = await ui.api.request("/api/catalog?" + ui.query(params));
+      const rows = ((res && res.items) || []).map((raw) =>
+        decorateShopItem(raw, this.data.names),
+      );
+      const rawItems = isFirst ? rows : this.data.rawItems.concat(rows);
+      this.setData({
+        rawItems,
+        items: rawItems,
+        cursor: (res && res.nextCursor) || "",
+        loaded: true,
+        listLoading: false,
+        loadingMore: false,
+      });
+    } catch (e) {
+      this.setData({
+        listLoading: false,
+        loadingMore: false,
+        error: (e && (e.message || e.errMsg)) || "店铺商品加载失败",
+      });
+    }
+  },
+
+  pickScene(e) {
+    const key =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) ||
+      "ALL";
+    if (key === this.data.activeScene) return;
+    this.setData({ activeScene: key, rawItems: [], items: [], cursor: "" });
+    this.loadCatalog("");
+  },
+
+  onLogoError() {
+    this.setData({ shopLogoSrc: "" });
+  },
+
+  callService() {
+    const phone = this.data.shop && this.data.shop.servicePhone;
+    if (!phone) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "商家暂未配置客服电话", icon: "none" });
+      }
+      return;
+    }
+    if (typeof wx.makePhoneCall === "function") {
+      wx.makePhoneCall({ phoneNumber: String(phone) });
+    }
+  },
+
+  openDetail(e) {
+    const id = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) || "";
+    if (!id) return;
+    ui.go(ui.routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(String(id)));
+  },
+
+  async quickAdd(e) {
+    const id = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) || "";
+    if (!id) return;
+    const item = (this.data.items || []).find((x) => x.id === id);
+    if (!item) return;
+    const multiSku = Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1;
+    if (item.isClearance || item.soldOut || multiSku) {
+      ui.go(ui.routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(String(id)));
+      return;
+    }
+    if (!ui.api.requireLogin()) return;
+    const touch = (e && e.touches && e.touches[0]) || (e && e.detail) || {};
+    const startX = Number(touch.clientX || touch.x || 220);
+    const startY = Number(touch.clientY || touch.y || 420);
+    try {
+      const qty = Math.max(1, Number(item.minOrderQty) || 1);
+      const res = await cartBadge.addDetailListingToCart(item, qty);
+      if (res && !res.maxStock) {
+        const self = /** @type {any} */ (this);
+        const orb =
+          typeof self.selectComponent === "function"
+            ? self.selectComponent("#flyCartOrb")
+            : null;
+        if (orb && typeof orb.fly === "function") {
+          orb.fly(startX, startY);
+        }
+      }
+    } catch (err) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({
+          title: (err && err.message) || "加购失败，请进详情操作",
+          icon: "none",
+        });
+      }
+    }
+  },
+
+  retryLoad() {
+    if (this.data.merchantId) {
+      this.bootstrap(this.data.merchantId);
+    }
+  },
 });
