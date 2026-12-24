@@ -483,6 +483,7 @@ export interface CartViewResponseDTO {
 export interface CartViewResponseDTOCartLineDTO {
   available: number | null;
   deliveryMethods: Array<string>;
+  firstImage: string;
   lineSubtotalCents: number | null;
   listingId: string;
   matchedTierThreshold: number | null;

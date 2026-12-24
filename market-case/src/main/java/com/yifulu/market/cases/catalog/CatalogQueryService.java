@@ -91,6 +91,10 @@ public class CatalogQueryService {
         boolean purchasable();
 
         String statusCode();
+
+        default String firstImage() {
+            return "";
+        }
     }
 
     public record UnavailableCartLineView(
@@ -125,7 +129,8 @@ public class CatalogQueryService {
             boolean purchasable,
             boolean versionChanged,
             String statusCode,
-            List<String> deliveryMethods) implements CartLineView {}
+            List<String> deliveryMethods,
+            String firstImage) implements CartLineView {}
 
     public record MixedBatchProgressView(
             String mixedGroupId,

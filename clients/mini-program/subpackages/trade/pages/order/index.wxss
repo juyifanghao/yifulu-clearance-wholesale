@@ -14,10 +14,10 @@
 }
 
 .od-hero-card {
-  background: linear-gradient(135deg, #FF7426 0%, #F35B14 60%, #E84B09 100%);
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-main) 60%, var(--orange-press) 100%);
   border-radius: var(--radius-lg);
   padding: 26rpx 24rpx;
-  color: #FFFFFF;
+  color: var(--white);
   box-shadow: var(--shadow-orange);
 }
 
@@ -29,7 +29,7 @@
 .od-hero-badge {
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
-  background-color: rgba(255, 255, 255, 0.22);
+  background-color: var(--white-alpha-22);
   font-size: 20rpx;
   font-weight: 600;
 }
@@ -71,13 +71,13 @@
   width: 16rpx;
   height: 16rpx;
   border-radius: 50%;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
 }
 
 .od-step-cur .od-step-dot {
   width: 22rpx;
   height: 22rpx;
-  box-shadow: 0 0 0 6rpx rgba(255, 255, 255, 0.32);
+  box-shadow: 0 0 0 6rpx var(--white-alpha-32);
 }
 
 .od-step-lbl {
@@ -86,7 +86,7 @@
 }
 
 .od-pickup-card {
-  background: linear-gradient(135deg, #ECFDF5 0%, #FFFFFF 100%);
+  background: linear-gradient(135deg, var(--emerald-light) 0%, var(--white) 100%);
   border: 2rpx solid var(--emerald-border);
   border-radius: var(--radius-lg);
   padding: 24rpx;
@@ -128,9 +128,9 @@
 .od-bank-floor {
   padding: 14rpx 18rpx;
   border-radius: var(--radius-md);
-  background-color: #FFFBEB;
-  border: 1rpx solid #FDE68A;
-  color: #B45309;
+  background-color: var(--amber-light);
+  border: 1rpx solid var(--amber-border);
+  color: var(--amber-deep);
   font-size: 22rpx;
   line-height: 1.45;
 }
@@ -151,7 +151,7 @@
 }
 
 .od-bank-input {
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border: 1rpx solid var(--line);
   border-radius: var(--radius-sm);
   padding: 14rpx 18rpx;

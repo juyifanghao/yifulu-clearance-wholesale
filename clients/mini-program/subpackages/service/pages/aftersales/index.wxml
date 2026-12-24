@@ -334,7 +334,12 @@
   </view>
 
   <!-- 回寄单号抽屉 -->
-  <view wx:if="{{returnModalOpen}}" class="sheet-mask" bindtap="onCloseReturnModal">
+  <t-popup
+    visible="{{returnModalOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    bindvisible-change="onReturnPopupVisibleChange"
+  >
     <view class="sheet-panel" catchtap="onStopProp">
       <view class="flex-between af-sheet-head">
         <text class="jf-section-title">提交退货回寄单号</text>
@@ -359,10 +364,15 @@
       </view>
       <button class="btn-primary-orange btn-block af-modal-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitReturn">确认提交回寄信息</button>
     </view>
-  </view>
+  </t-popup>
 
   <!-- 确认协商方案抽屉 -->
-  <view wx:if="{{counterModalOpen}}" class="sheet-mask" bindtap="onCloseCounterModal">
+  <t-popup
+    visible="{{counterModalOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    bindvisible-change="onCounterPopupVisibleChange"
+  >
     <view class="sheet-panel" catchtap="onStopProp">
       <view class="flex-between af-sheet-head">
         <text class="jf-section-title">确认商家协商方案</text>
@@ -384,10 +394,15 @@
         <button class="btn-emerald flex-1 af-dual-btn" hover-class="tap-scale" disabled="{{busy}}" data-accept="1" bindtap="onConfirmCounter">接受并确认</button>
       </view>
     </view>
-  </view>
+  </t-popup>
 
   <!-- 平台介入抽屉 -->
-  <view wx:if="{{disputeModalOpen}}" class="sheet-mask" bindtap="onCloseDisputeModal">
+  <t-popup
+    visible="{{disputeModalOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    bindvisible-change="onDisputePopupVisibleChange"
+  >
     <view class="sheet-panel" catchtap="onStopProp">
       <view class="flex-between af-sheet-head">
         <text class="jf-section-title">申请平台介入</text>
@@ -403,5 +418,5 @@
       />
       <button class="btn-primary-orange btn-block af-modal-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitDispute">提交介入申请</button>
     </view>
-  </view>
+  </t-popup>
 </view>

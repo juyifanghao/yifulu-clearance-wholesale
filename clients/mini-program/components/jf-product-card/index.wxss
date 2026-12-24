@@ -15,7 +15,7 @@
   font-size: 20rpx;
   font-weight: 700;
   line-height: 1.2;
-  color: #FFFFFF;
+  color: var(--white);
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
 }
 
@@ -116,7 +116,7 @@
   padding: 0 20rpx;
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--indigo-btn) 0%, var(--indigo-cl) 100%);
-  color: #FFFFFF;
+  color: var(--white);
   font-size: 22rpx;
   font-weight: 700;
   display: flex;
@@ -133,7 +133,7 @@
 .jfpc-flash {
   width: 216rpx;
   flex-shrink: 0;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border: 1rpx solid var(--line);
   border-radius: var(--radius-sm);
   padding: 10rpx;
@@ -158,7 +158,7 @@
   padding: 3rpx 10rpx;
   border-radius: 0 10rpx 0 0;
   background-color: var(--red-tag-bg);
-  color: #FFFFFF;
+  color: var(--white);
   font-size: 20rpx;
   font-weight: 700;
   line-height: 1.25;
@@ -239,7 +239,7 @@
 
 /* Mode 3: Grid card (Home / Shop feed) */
 .jfpc-grid {
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-card);

@@ -6,6 +6,7 @@
   "enablePullDownRefresh": true,
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
-    "page-skeleton": "/components/page-skeleton/index"
+    "page-skeleton": "/components/page-skeleton/index",
+    "t-popup": "tdesign-miniprogram/popup/popup"
   }
 }

@@ -1,7 +1,6 @@
 /* 旗舰基础原语：数字排版、卡片、按钮重置、标签、省略与底栏安全区 */
 
-.tnum,
-.tabular-nums {
+.tnum {
   font-variant-numeric: tabular-nums;
 }
 
@@ -15,15 +14,6 @@
 .tap-fade {
   opacity: 0.72;
   transition: opacity 0.08s ease;
-}
-
-/* 44px(88rpx) 拇指热区外扩容器 */
-.hit-44 {
-  min-width: 88rpx;
-  min-height: 88rpx;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .page-shell {
@@ -43,13 +33,6 @@
   padding: 24rpx;
 }
 
-.jf-card-tight {
-  background-color: var(--bg-card);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  padding: 18rpx 20rpx;
-}
-
 .jf-section-head {
   display: flex;
   align-items: center;
@@ -62,13 +45,6 @@
   font-weight: 700;
   color: var(--text-1);
   line-height: 1.3;
-}
-
-.jf-section-more {
-  display: inline-flex;
-  align-items: center;
-  font-size: 24rpx;
-  color: var(--text-3);
 }
 
 /* Flex helpers */
@@ -180,7 +156,7 @@ button.btn-primary-orange {
   height: 88rpx;
   padding: 0 36rpx;
   font-size: 28rpx;
-  color: #FFFFFF;
+  color: var(--white);
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-main) 55%, var(--orange-deep) 100%);
   box-shadow: var(--shadow-orange);
 }
@@ -203,8 +179,8 @@ button.btn-indigo {
   height: 88rpx;
   padding: 0 36rpx;
   font-size: 28rpx;
-  color: #FFFFFF;
-  background: linear-gradient(135deg, #5B54EE 0%, var(--indigo-btn) 65%, var(--indigo-cl) 100%);
+  color: var(--white);
+  background: linear-gradient(135deg, var(--indigo-bright) 0%, var(--indigo-btn) 65%, var(--indigo-cl) 100%);
   box-shadow: var(--shadow-indigo);
 }
 
@@ -217,8 +193,8 @@ button.btn-emerald {
   height: 88rpx;
   padding: 0 36rpx;
   font-size: 28rpx;
-  color: #FFFFFF;
-  background: linear-gradient(135deg, #10B981 0%, var(--emerald) 100%);
+  color: var(--white);
+  background: linear-gradient(135deg, var(--emerald-mid) 0%, var(--emerald) 100%);
 }
 
 button.btn-ghost {
@@ -268,7 +244,7 @@ button.btn-sm {
 }
 
 .tag-red {
-  color: #FFFFFF;
+  color: var(--white);
   background-color: var(--red-tag-bg);
 }
 
@@ -280,22 +256,18 @@ button.btn-sm {
 
 .tag-outline {
   color: var(--text-2);
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border: 1rpx solid var(--line);
 }
 
 /* 底部安全区与悬浮栏 */
-.safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
 .fixed-bottom-bar {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 40;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-top: 1rpx solid var(--line);
   padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
   display: flex;
@@ -304,20 +276,10 @@ button.btn-sm {
 }
 
 /* 抽屉浮层 */
-.sheet-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background-color: rgba(15, 23, 42, 0.48);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-}
-
 .sheet-panel {
   width: 100%;
   max-height: 82vh;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-radius: 32rpx 32rpx 0 0;
   padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
   display: flex;

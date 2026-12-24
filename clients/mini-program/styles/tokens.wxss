@@ -30,6 +30,137 @@ page,
   --text-3: #8F959E;
   --line: #ECEEF2;
 
+  /* 纯白前景与中性灰阶 / Slate */
+  --white: #FFFFFF;
+  --slate-50: #F8FAFC;
+  --slate-100: #F1F5F9;
+  --slate-200: #E2E8F0;
+  --slate-300: #CBD5E1;
+  --slate-500: #64748B;
+  --slate-600: #475569;
+  --slate-700: #334155;
+  --slate-800: #1E293B;
+  --slate-900: #0F172A;
+  --gray-200: #E5E7EB;
+  --line-input: #E2E5EC;
+  --line-disabled: #C5CAD3;
+  --bg-subtle: #F8F9FB;
+  --bg-warm: #F8F6F2;
+  --line-warm: #E5DFD3;
+  --line-warm-dashed: #DDD6C7;
+
+  /* 暖橙渐变、浅底与暖墨色扩展 */
+  --orange-dark: #C93B05;
+  --orange-press: #E84B09;
+  --orange-nav-top: #EC520D;
+  --orange-nav-bot: #F3641C;
+  --orange-mid-light: #F77E34;
+  --orange-soft-1: #FF944D;
+  --orange-soft-2: #F99D5D;
+  --orange-tint-border: #FFE4D4;
+  --orange-tint-1: #FFF4EC;
+  --orange-tint-2: #FFF5EC;
+  --orange-tint-3: #FFFBF7;
+  --orange-tint-4: #FFFDF8;
+  --orange-tint-5: #FFFEFC;
+  --orange-hero-fade: #FCE2CC;
+  --orange-peach-1: #FDF1E6;
+  --orange-peach-2: #FBE2CB;
+  --orange-peach-3: #F8D3B0;
+  --orange-peach-4: #FBD9B8;
+  --orange-peach-5: #F9CCA2;
+  --orange-peach-6: #F7C292;
+  --orange-peach-7: #F6C596;
+  --ink-warm-dark: #2A1305;
+  --ink-warm: #432714;
+  --ink-warm-muted: #4A3A31;
+  --ink-warm-soft: #4A3E36;
+
+  /* 琥珀警告语义色 / Amber */
+  --amber-light: #FFFBEB;
+  --amber-bg: #FEF3C7;
+  --amber-border: #FDE68A;
+  --amber-border-strong: #FCD34D;
+  --amber-main: #D97706;
+  --amber-deep: #B45309;
+  --amber-dark: #92400E;
+  --amber-ink: #78350F;
+
+  /* 危险错误语义色 / Danger */
+  --danger-tint: #FFF5F5;
+  --danger-light: #FEF2F2;
+  --danger-border: #FECACA;
+  --danger-main: #DC2626;
+  --danger-deep: #B91C1C;
+  --danger-dark: #7F1D1D;
+
+  /* 靛蓝渐变与浅底扩展 / Indigo */
+  --indigo-deep: #1E2452;
+  --indigo-mid: #3B369E;
+  --indigo-bright: #5B54EE;
+  --indigo-ink: #424A68;
+  --indigo-tint: #EEF2FF;
+  --indigo-soft-1: #EEF1FE;
+  --indigo-soft-2: #DFE5FD;
+
+  /* 翠绿语义色扩展 / Emerald */
+  --emerald-bright: #34D399;
+  --emerald-mid: #10B981;
+  --emerald-border-strong: #6EE7B7;
+  --emerald-deep: #047857;
+  --emerald-dark: #065F46;
+
+  /* 半透明蒙层、玻璃态与品牌阴影色 */
+  --slate-alpha-035: rgba(15, 23, 42, 0.035);
+  --slate-alpha-05: rgba(15, 23, 42, 0.05);
+  --slate-alpha-06: rgba(15, 23, 42, 0.06);
+  --slate-alpha-08: rgba(15, 23, 42, 0.08);
+  --slate-alpha-55: rgba(15, 23, 42, 0.55);
+  --slate-alpha-62: rgba(15, 23, 42, 0.62);
+  --slate-alpha-72: rgba(15, 23, 42, 0.72);
+  --slate-alpha-78: rgba(15, 23, 42, 0.78);
+  --white-alpha-0: rgba(255, 255, 255, 0);
+  --white-alpha-10: rgba(255, 255, 255, 0.1);
+  --white-alpha-14: rgba(255, 255, 255, 0.14);
+  --white-alpha-16: rgba(255, 255, 255, 0.16);
+  --white-alpha-18: rgba(255, 255, 255, 0.18);
+  --white-alpha-20: rgba(255, 255, 255, 0.2);
+  --white-alpha-22: rgba(255, 255, 255, 0.22);
+  --white-alpha-24: rgba(255, 255, 255, 0.24);
+  --white-alpha-25: rgba(255, 255, 255, 0.25);
+  --white-alpha-32: rgba(255, 255, 255, 0.32);
+  --white-alpha-40: rgba(255, 255, 255, 0.4);
+  --white-alpha-45: rgba(255, 255, 255, 0.45);
+  --white-alpha-50: rgba(255, 255, 255, 0.5);
+  --white-alpha-55: rgba(255, 255, 255, 0.55);
+  --white-alpha-65: rgba(255, 255, 255, 0.65);
+  --white-alpha-72: rgba(255, 255, 255, 0.72);
+  --white-alpha-78: rgba(255, 255, 255, 0.78);
+  --white-alpha-80: rgba(255, 255, 255, 0.8);
+  --white-alpha-82: rgba(255, 255, 255, 0.82);
+  --white-alpha-88: rgba(255, 255, 255, 0.88);
+  --white-alpha-90: rgba(255, 255, 255, 0.9);
+  --white-alpha-94: rgba(255, 255, 255, 0.94);
+  --bg-page-alpha-96: rgba(245, 246, 248, 0.96);
+  --muted-alpha-16: rgba(143, 149, 158, 0.16);
+  --orange-alpha-22: rgba(243, 91, 20, 0.22);
+  --orange-alpha-55: rgba(243, 91, 20, 0.55);
+  --orange-alpha-92: rgba(243, 91, 20, 0.92);
+  --orange-shadow-warm-14: rgba(185, 58, 10, 0.14);
+  --orange-shadow-dark-18: rgba(124, 45, 18, 0.18);
+  --orange-shadow-dark-26: rgba(124, 45, 18, 0.26);
+  --orange-cream-alpha-92: rgba(255, 248, 242, 0.92);
+  --peach-fade-a-0: rgba(247, 194, 146, 0);
+  --peach-fade-a-72: rgba(247, 194, 146, 0.72);
+  --peach-fade-b-0: rgba(249, 204, 162, 0);
+  --peach-fade-b-74: rgba(249, 204, 162, 0.74);
+  --red-alpha-0: rgba(225, 37, 27, 0);
+  --red-alpha-14: rgba(225, 37, 27, 0.14);
+  --red-alpha-55: rgba(225, 37, 27, 0.55);
+  --indigo-alpha-22: rgba(75, 68, 224, 0.22);
+  --indigo-alpha-92: rgba(37, 46, 98, 0.92);
+  --emerald-alpha-92: rgba(5, 150, 105, 0.92);
+
   /* 收敛为 4 级圆角体系：标签 8 / 控件 14 / 卡片 24 / 抽屉 32 */
   --radius-tag: 8rpx;
   --radius-sm: 14rpx;

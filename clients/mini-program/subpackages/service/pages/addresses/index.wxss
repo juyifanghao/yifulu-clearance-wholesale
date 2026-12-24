@@ -80,9 +80,9 @@ button.addr-tb-btn {
   width: 36rpx;
   height: 36rpx;
   border-radius: 999rpx;
-  border: 2rpx solid #CBD5E1;
-  background: #FFFFFF;
-  color: #FFFFFF;
+  border: 2rpx solid var(--slate-300);
+  background: var(--bg-card);
+  color: var(--white);
   font-size: 22rpx;
   font-weight: 800;
   display: flex;
@@ -103,7 +103,7 @@ button.addr-act-btn {
 }
 
 button.addr-del-btn {
-  color: #DC2626;
+  color: var(--danger-main);
 }
 
 .addr-sheet-head {
@@ -129,7 +129,7 @@ button.addr-del-btn {
 .addr-inline-err {
   margin: 12rpx 0;
   font-size: 24rpx;
-  color: #B91C1C;
+  color: var(--danger-deep);
 }
 
 button.addr-save-btn {

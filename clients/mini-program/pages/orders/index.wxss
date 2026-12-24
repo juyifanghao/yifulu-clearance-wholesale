@@ -7,7 +7,7 @@
   top: 0;
   z-index: 20;
   width: 100%;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   border-bottom: 1rpx solid var(--line);
   white-space: nowrap;
 }
@@ -60,7 +60,7 @@
   padding: 0 8rpx;
   border-radius: 999rpx;
   background-color: var(--red-price);
-  color: #FFFFFF;
+  color: var(--white);
   font-size: 20rpx;
   font-weight: 700;
   line-height: 32rpx;
@@ -171,7 +171,7 @@ button.ord-copy-btn {
   align-items: center;
   justify-content: center;
   border-radius: 999rpx;
-  background-color: #FFFFFF;
+  background-color: var(--bg-card);
   color: var(--emerald);
   font-size: 22rpx;
   font-weight: 700;
@@ -182,8 +182,8 @@ button.ord-copy-btn {
   margin-top: 10rpx;
   padding: 10rpx 14rpx;
   border-radius: var(--radius-sm);
-  background-color: #FEF2F2;
-  color: #DC2626;
+  background-color: var(--danger-light);
+  color: var(--danger-main);
   font-size: 22rpx;
   font-weight: 600;
 }
@@ -192,8 +192,8 @@ button.ord-copy-btn {
   margin-top: 10rpx;
   padding: 10rpx 14rpx;
   border-radius: var(--radius-sm);
-  background-color: #FFFBEB;
-  color: #B45309;
+  background-color: var(--amber-light);
+  color: var(--amber-deep);
   font-size: 22rpx;
   font-weight: 600;
 }

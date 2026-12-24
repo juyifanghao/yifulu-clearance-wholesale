@@ -851,6 +851,15 @@ Page({
     this.closeDocumentDrawer();
   },
 
+  onOrderDocVisibleChange(e) {
+    if (
+      (!e || !e.detail || !e.detail.visible) &&
+      (this.data.orderDocOpen || this.data.docVisible)
+    ) {
+      this.closeOrderDocument();
+    }
+  },
+
   async openDocumentDrawer() {
     if (!this.data.orderId) return;
     this.setData({

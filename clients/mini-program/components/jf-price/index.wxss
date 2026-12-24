@@ -13,7 +13,7 @@
 }
 
 .jfp-theme-white {
-  color: #FFFFFF;
+  color: var(--white);
 }
 
 .jfp-theme-dark {
@@ -43,7 +43,7 @@
 }
 
 .jfp-theme-white .jfp-unit {
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--white-alpha-88);
 }
 
 .jfp-orig {

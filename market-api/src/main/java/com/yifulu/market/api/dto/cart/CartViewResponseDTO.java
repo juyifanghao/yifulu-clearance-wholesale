@@ -33,7 +33,8 @@ public record CartViewResponseDTO(
             boolean purchasable,
             Boolean versionChanged,
             String statusCode,
-            List<String> deliveryMethods) implements HttpData {}
+            List<String> deliveryMethods,
+            String firstImage) implements HttpData {}
 
     public record MixedBatchProgressDTO(
             String mixedGroupId,

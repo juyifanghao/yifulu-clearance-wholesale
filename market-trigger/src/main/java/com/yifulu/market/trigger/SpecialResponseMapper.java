@@ -376,7 +376,8 @@ public final class SpecialResponseMapper {
                     priced.purchasable(),
                     priced.versionChanged(),
                     priced.statusCode(),
-                    priced.deliveryMethods());
+                    priced.deliveryMethods(),
+                    priced.firstImage());
         }
         return new CartViewResponseDTO.CartLineDTO(
                 line.listingId(),
@@ -400,6 +401,7 @@ public final class SpecialResponseMapper {
                 line.purchasable(),
                 null,
                 line.statusCode(),
+                null,
                 null);
     }
 

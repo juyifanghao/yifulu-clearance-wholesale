@@ -8,9 +8,9 @@
 
 /* 连续暖橙通顶区 */
 .home-top-orange {
-  background: linear-gradient(180deg, var(--orange-main) 0%, #F77E34 46%, #F99D5D 74%, #FCE2CC 90%, var(--bg-page) 100%);
+  background: linear-gradient(180deg, var(--orange-main) 0%, var(--orange-mid-light) 46%, var(--orange-soft-2) 74%, var(--orange-hero-fade) 90%, var(--bg-page) 100%);
   padding: 12rpx 24rpx 20rpx;
-  color: #FFFFFF;
+  color: var(--white);
 }
 
 .search-pill-box {
@@ -21,7 +21,7 @@
   display: flex;
   align-items: center;
   gap: 6rpx;
-  box-shadow: 0 8rpx 24rpx rgba(185, 58, 10, 0.14);
+  box-shadow: 0 8rpx 24rpx var(--orange-shadow-warm-14);
 }
 
 .search-pill-input {
@@ -57,7 +57,7 @@ button.search-submit-btn {
   padding: 0 30rpx;
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
-  color: #FFFFFF;
+  color: var(--white);
   font-size: 26rpx;
   font-weight: 700;
   flex-shrink: 0;
@@ -183,12 +183,12 @@ button.ss-chip {
   height: 58rpx;
   padding: 0 14rpx;
   border-radius: var(--radius-pill);
-  background-color: rgba(255, 248, 242, 0.92);
+  background-color: var(--orange-cream-alpha-92);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6rpx;
-  color: #4A3A31;
+  color: var(--ink-warm-muted);
   font-size: 21rpx;
   font-weight: 600;
   overflow: hidden;
@@ -204,7 +204,7 @@ button.ss-chip {
 }
 
 .trust-dot {
-  color: rgba(243, 91, 20, 0.55);
+  color: var(--orange-alpha-55);
   font-weight: 800;
   flex-shrink: 0;
 }
@@ -246,11 +246,11 @@ button.ss-chip {
 }
 
 .hero-theme-cl {
-  background-color: #F6C596;
+  background-color: var(--orange-peach-7);
 }
 
 .hero-theme-ws {
-  background-color: #F8D3B0;
+  background-color: var(--orange-peach-3);
 }
 
 .hero-bg-img {
@@ -270,11 +270,11 @@ button.ss-chip {
 }
 
 .hero-mask-cl {
-  background: linear-gradient(90deg, #F9CCA2 0%, #F7C292 42%, rgba(247, 194, 146, 0.72) 58%, rgba(247, 194, 146, 0) 78%);
+  background: linear-gradient(90deg, var(--orange-peach-5) 0%, var(--orange-peach-6) 42%, var(--peach-fade-a-72) 58%, var(--peach-fade-a-0) 78%);
 }
 
 .hero-mask-ws {
-  background: linear-gradient(90deg, #FBD9B8 0%, #F9CCA2 44%, rgba(249, 204, 162, 0.74) 60%, rgba(249, 204, 162, 0) 80%);
+  background: linear-gradient(90deg, var(--orange-peach-4) 0%, var(--orange-peach-5) 44%, var(--peach-fade-b-74) 60%, var(--peach-fade-b-0) 80%);
 }
 
 .hero-ribbon-tag {
@@ -285,7 +285,7 @@ button.ss-chip {
   padding: 6rpx 22rpx;
   border-radius: var(--radius-sm);
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
-  color: #FFFFFF;
+  color: var(--white);
   font-size: 24rpx;
   font-weight: 800;
   transform: skewX(-8deg);
@@ -306,7 +306,7 @@ button.ss-chip {
 .hero-main-title {
   font-size: 50rpx;
   font-weight: 900;
-  color: #2A1305;
+  color: var(--ink-warm-dark);
   letter-spacing: 1rpx;
   transform: skewX(-7deg);
   line-height: 1.15;
@@ -316,7 +316,7 @@ button.ss-chip {
   margin-top: 10rpx;
   font-size: 24rpx;
   font-weight: 600;
-  color: #432714;
+  color: var(--ink-warm);
   max-width: 70%;
 }
 
@@ -328,7 +328,7 @@ button.ss-chip {
   padding: 11rpx 26rpx 11rpx 28rpx;
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--orange-deep) 0%, var(--orange-bright) 100%);
-  color: #FFFFFF;
+  color: var(--white);
   font-size: 24rpx;
   font-weight: 700;
   box-shadow: var(--shadow-orange);
@@ -348,7 +348,7 @@ button.ss-chip {
   width: 16rpx;
   height: 8rpx;
   border-radius: var(--radius-pill);
-  background-color: rgba(255, 255, 255, 0.72);
+  background-color: var(--white-alpha-72);
 }
 
 .hero-dot-active {
@@ -417,11 +417,11 @@ button.ss-chip {
 }
 
 .channel-ws {
-  background: linear-gradient(135deg, #FDF1E6 0%, #FBE2CB 100%);
+  background: linear-gradient(135deg, var(--orange-peach-1) 0%, var(--orange-peach-2) 100%);
 }
 
 .channel-cl {
-  background: linear-gradient(135deg, #EEF1FE 0%, #DFE5FD 100%);
+  background: linear-gradient(135deg, var(--indigo-soft-1) 0%, var(--indigo-soft-2) 100%);
 }
 
 .ch-copy {
@@ -452,11 +452,11 @@ button.ss-chip {
 }
 
 .channel-ws .ch-sub {
-  color: #4A3E36;
+  color: var(--ink-warm-soft);
 }
 
 .channel-cl .ch-sub {
-  color: #424A68;
+  color: var(--indigo-ink);
 }
 
 .ch-bottom {
@@ -494,12 +494,12 @@ button.ss-chip {
 
 .ch-meta-ws {
   color: var(--orange-deep);
-  background-color: rgba(255, 255, 255, 0.78);
+  background-color: var(--white-alpha-78);
 }
 
 .ch-meta-cl {
   color: var(--indigo-cl);
-  background-color: rgba(255, 255, 255, 0.78);
+  background-color: var(--white-alpha-78);
 }
 
 .ch-pallet-img {
@@ -673,7 +673,7 @@ button.ss-chip {
   z-index: 20;
   margin: 0 -24rpx;
   padding: 12rpx 24rpx;
-  background-color: rgba(245, 246, 248, 0.96);
+  background-color: var(--bg-page-alpha-96);
 }
 
 .feed-filter-scroll {
@@ -702,7 +702,7 @@ button.feed-tab-pill {
 
 button.feed-tab-active {
   background-color: var(--orange-main);
-  color: #FFFFFF;
+  color: var(--white);
   border-color: var(--orange-main);
   font-weight: 700;
 }
@@ -742,7 +742,7 @@ button.add-cart-round {
   height: 56rpx;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
-  color: #FFFFFF;
+  color: var(--white);
   flex-shrink: 0;
   box-shadow: var(--shadow-orange);
 }
@@ -942,7 +942,7 @@ button.sheet-close-btn {
 
 .rank-badge-hot {
   background-color: var(--orange-main);
-  color: #FFFFFF;
+  color: var(--white);
 }
 
 .sheet-prod-img {
