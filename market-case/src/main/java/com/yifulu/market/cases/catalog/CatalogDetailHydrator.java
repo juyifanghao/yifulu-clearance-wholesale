@@ -584,7 +584,8 @@ public final class CatalogDetailHydrator {
             return null;
         }
         var publicAssets = lot.assets().stream()
-                .map(asset -> new CatalogItemView.PublicAssetView(asset.name(), asset.quantity(), asset.unit()))
+                .map(asset -> new CatalogItemView.PublicAssetView(
+                        asset.name(), asset.quantity(), asset.unit(), asset.assetRef(), asset.allocatedPriceCents()))
                 .toList();
         String unit = resolveClearanceUnit(lot);
         long priceCents = lot.unitOrLotPriceCents();

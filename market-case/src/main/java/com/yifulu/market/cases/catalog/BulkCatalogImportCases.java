@@ -18,6 +18,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.catalog.model.valobj.FlawHotspot;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -485,7 +486,8 @@ public class BulkCatalogImportCases {
         var mapped = new ArrayList<ClearanceLot.AssetLine>(rawAssets.size());
         for (AssetLineRequestDTO asset : rawAssets) {
             require(asset != null, CatalogErrorCode.INVALID_ASSET_LINES);
-            mapped.add(new ClearanceLot.AssetLine(asset.assetRef(), asset.name(), asset.quantity(), asset.unit()));
+            mapped.add(new ClearanceLot.AssetLine(
+                    asset.assetRef(), asset.name(), asset.quantity(), asset.unit(), asset.allocatedPriceCents()));
         }
         return mapped;
     }
@@ -494,6 +496,15 @@ public class BulkCatalogImportCases {
             ReadRepository tx, Actor actor, String merchantId, DisclosureRequestDTO raw) {
         require(raw != null, CatalogErrorCode.INVALID_CONDITION);
         List<String> images = validateImageIds(tx, actor, merchantId, raw.images());
+        List<FlawHotspot> hotspots = raw.flawHotspots() == null
+                ? List.of()
+                : raw.flawHotspots().stream()
+                        .map(h -> {
+                            require(h != null, CatalogErrorCode.INVALID_CONDITION);
+                            return new FlawHotspot(
+                                    h.id(), h.xPct(), h.yPct(), h.grade(), h.part(), h.note(), h.evidenceId());
+                        })
+                        .toList();
         try {
             return new Disclosure(
                     raw.condition(),
@@ -504,7 +515,8 @@ public class BulkCatalogImportCases {
                     raw.handoverTerms(),
                     raw.afterSalesTerms(),
                     raw.policyVersion(),
-                    raw.ownershipDeclaration());
+                    raw.ownershipDeclaration(),
+                    hotspots);
         } catch (NullPointerException ex) {
             throw new BusinessException(CatalogErrorCode.INVALID_CONDITION);
         }

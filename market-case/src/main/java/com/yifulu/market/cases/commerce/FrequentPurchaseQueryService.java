@@ -197,7 +197,9 @@ public class FrequentPurchaseQueryService {
                     1,
                     1,
                     1,
-                    false));
+                    false,
+                    stats.lastPurchasedQty,
+                    ""));
         }
         return result;
     }
@@ -233,6 +235,7 @@ public class FrequentPurchaseQueryService {
 
         long currentPriceCents = offer.tierPrice(offer.minOrderQty());
         String image = offer.images().isEmpty() ? "" : offer.images().get(0);
+        String specSummary = buildWholesaleSpecSummary(offer);
         return new FrequentPurchaseItemResponseDTO(
                 offer.id(),
                 MarketScene.WHOLESALE.name(),
@@ -251,7 +254,9 @@ public class FrequentPurchaseQueryService {
                 offer.minOrderQty(),
                 offer.purchaseStep(),
                 effectiveMinQty,
-                mixedWaivable);
+                mixedWaivable,
+                stats.lastPurchasedQty,
+                specSummary);
     }
 
     private FrequentPurchaseItemResponseDTO hydrateClearance(
@@ -282,6 +287,7 @@ public class FrequentPurchaseQueryService {
         String image = lot.disclosure() != null && !lot.disclosure().images().isEmpty()
                 ? lot.disclosure().images().get(0)
                 : "";
+        String specSummary = buildClearanceSpecSummary(lot);
         return new FrequentPurchaseItemResponseDTO(
                 lot.id(),
                 MarketScene.CLEARANCE.name(),
@@ -300,7 +306,9 @@ public class FrequentPurchaseQueryService {
                 1,
                 1,
                 1,
-                false);
+                false,
+                stats.lastPurchasedQty,
+                specSummary);
     }
 
     private static String resolveMerchantName(
@@ -314,6 +322,30 @@ public class FrequentPurchaseQueryService {
         }
         Merchant merchant = merchants.get(merchantId);
         return merchant != null ? merchant.legalName() : "";
+    }
+
+    private static String buildWholesaleSpecSummary(WholesaleOffer offer) {
+        if (offer.specs() != null && !offer.specs().isEmpty()) {
+            var parts = new ArrayList<String>(offer.specs().size());
+            for (String value : offer.specs().values()) {
+                if (value != null && !value.isBlank()) {
+                    parts.add(value.strip());
+                }
+            }
+            if (!parts.isEmpty()) {
+                return String.join(" / ", parts);
+            }
+        }
+        String pkg = offer.packagingRule() != null ? offer.packagingRule().packagingSpecText() : null;
+        return pkg == null ? "" : pkg.strip();
+    }
+
+    private static String buildClearanceSpecSummary(ClearanceLot lot) {
+        String pkg = lot.packagingRule() != null ? lot.packagingRule().packagingSpecText() : null;
+        if (pkg != null && !pkg.isBlank()) {
+            return pkg.strip();
+        }
+        return ClearanceSaleMode.TAKE_ALL.name().equals(lot.saleMode()) ? "整批打包" : "按件清仓";
     }
 
     private static String resolveClearanceUnit(ClearanceLot lot) {
@@ -342,6 +374,7 @@ public class FrequentPurchaseQueryService {
         private final String scene;
         private final Set<String> orderIds = new HashSet<>();
         private int totalPurchasedQty;
+        private int lastPurchasedQty = 1;
         private long lastUnitPriceCents;
         private Instant lastPurchasedAt = Instant.EPOCH;
         private String lastOrderId = "";
@@ -363,6 +396,7 @@ public class FrequentPurchaseQueryService {
             if (isNewer) {
                 lastPurchasedAt = createdAt;
                 lastOrderId = order.id();
+                lastPurchasedQty = Math.max(1, line.quantity());
                 lastUnitPriceCents = Math.max(1L, line.goodsCents() / Math.max(1, line.quantity()));
                 lastMerchantId = order.merchantId() == null ? "" : order.merchantId();
                 lastTitle = line.title() == null ? "" : line.title();

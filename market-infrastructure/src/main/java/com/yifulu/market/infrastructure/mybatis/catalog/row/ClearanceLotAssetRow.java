@@ -9,4 +9,17 @@ public record ClearanceLotAssetRow(
         String assetRefNorm,
         String name,
         int quantity,
-        String unit) {}
+        String unit,
+        Long allocatedPriceCents) {
+    public ClearanceLotAssetRow(
+            String lotId,
+            String merchantId,
+            int seqNo,
+            String assetRef,
+            String assetRefNorm,
+            String name,
+            int quantity,
+            String unit) {
+        this(lotId, merchantId, seqNo, assetRef, assetRefNorm, name, quantity, unit, null);
+    }
+}

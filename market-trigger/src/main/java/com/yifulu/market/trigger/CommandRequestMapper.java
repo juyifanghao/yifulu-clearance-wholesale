@@ -5,6 +5,7 @@ import com.yifulu.market.api.dto.catalog.CategorySaveRequestDTO;
 import com.yifulu.market.api.dto.catalog.ClearanceCreateRequestDTO;
 import com.yifulu.market.api.dto.catalog.ClearanceReviseRequestDTO;
 import com.yifulu.market.api.dto.catalog.DisclosureRequestDTO;
+import com.yifulu.market.api.dto.catalog.FlawHotspotDTO;
 import com.yifulu.market.api.dto.catalog.RepriceRequestDTO;
 import com.yifulu.market.api.dto.catalog.TierRequestDTO;
 import com.yifulu.market.api.dto.catalog.WholesaleCreateRequestDTO;
@@ -18,6 +19,7 @@ import com.yifulu.market.api.dto.trade.SelectionRequestDTO;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.catalog.model.valobj.FlawHotspot;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -121,19 +123,28 @@ public final class CommandRequestMapper {
     private static ClearanceLot.AssetLine from(AssetLineRequestDTO r) {
         if (r == null)
             return null;
-        return new ClearanceLot.AssetLine(r.assetRef(), r.name(), r.quantity(), r.unit());
+        return new ClearanceLot.AssetLine(r.assetRef(), r.name(), r.quantity(), r.unit(), r.allocatedPriceCents());
     }
 
     private static Disclosure from(DisclosureRequestDTO r) {
         if (r == null)
             return null;
         try {
+            List<FlawHotspot> hotspots = r.flawHotspots() == null
+                    ? List.of()
+                    : mapList(r.flawHotspots(), CommandRequestMapper::from);
             return new Disclosure(r.condition(), r.defects(), r.manufactureYear(), r.publicLocation(), r.images(),
-                    r.handoverTerms(), r.afterSalesTerms(), r.policyVersion(), r.ownershipDeclaration());
+                    r.handoverTerms(), r.afterSalesTerms(), r.policyVersion(), r.ownershipDeclaration(), hotspots);
         } catch (NullPointerException ex) {
             // Match the strict codec's error for null components rejected by the domain constructor.
             throw new BusinessException("INVALID_RECORD_Disclosure");
         }
+    }
+
+    private static FlawHotspot from(FlawHotspotDTO r) {
+        if (r == null)
+            return null;
+        return new FlawHotspot(r.id(), r.xPct(), r.yPct(), r.grade(), r.part(), r.note(), r.evidenceId());
     }
 
     private static WholesaleOffer.Tier from(TierRequestDTO r) {

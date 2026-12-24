@@ -136,7 +136,7 @@
         SELECT id, version, merchant_id, stock_id, title, category_code, sale_mode, unit_or_lot_price_cents,
                negotiable, disclosure_condition, disclosure_defects, disclosure_manufacture_year,
                disclosure_public_location, disclosure_handover_terms, disclosure_after_sales_terms,
-               disclosure_policy_version, disclosure_ownership_declaration, images_json, supports_ship,
+               disclosure_policy_version, disclosure_ownership_declaration, images_json, flaw_hotspots_json, supports_ship,
                supports_pickup, delivery_fee_cents, expires_at, fulfillment_mode,
                supplier_id, supplier_sku_code, supplier_cost_cents,
                state, review_reason, published_at,
@@ -150,7 +150,7 @@
 
     <select id="selectClearanceLotAssetsByLotIds"
             resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotAssetRow">
-        SELECT lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit
+        SELECT lot_id, merchant_id, seq_no, asset_ref, asset_ref_norm, name, quantity, unit, allocated_price_cents
         FROM clearance_lot_asset
         WHERE lot_id IN
         <foreach collection="lotIds" item="lotId" open="(" separator="," close=")">

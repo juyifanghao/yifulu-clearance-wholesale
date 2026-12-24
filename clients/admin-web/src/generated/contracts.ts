@@ -166,14 +166,16 @@ export interface AppointmentResponseDTO {
 }
 
 export interface AssetLineRequestDTO {
-  assetRef: string;
+  allocatedPriceCents?: number | null;
+  assetRef?: string | null;
   name: string;
   quantity: number;
   unit: string;
 }
 
 export interface AssetLineResponseDTO {
-  assetRef: string;
+  allocatedPriceCents?: number | null;
+  assetRef?: string | null;
   name: string;
   quantity: number;
   unit: string;
@@ -291,6 +293,44 @@ export interface BuyerAddressSaveRequestDTO {
   isDefault: boolean | null;
   phone: string;
   receiver: string;
+}
+
+export interface BuyerApprovalSheetRequestDTO {
+  buyerOrgName?: string | null;
+  deliveryMethod?: string | null;
+  pickupPointId?: string | null;
+  selections: Array<SelectionRequestDTO>;
+}
+
+export interface BuyerApprovalSheetResponseDTO {
+  buyerOrgName: string;
+  copySummaryText: string;
+  deliveryMethod: string;
+  discountCents: number;
+  exTaxCents: number;
+  freightCents: number;
+  generatedAt: string;
+  goodsCents: number;
+  lines: Array<BuyerApprovalSheetResponseDTOLineDTO>;
+  mixedBatchNote: string;
+  payableCents: number;
+  sheetNo: string;
+  supplierLegalName: string;
+  taxCents: number;
+  taxRatePercent: number;
+  tierSavedCents: number;
+}
+
+export interface BuyerApprovalSheetResponseDTOLineDTO {
+  baseUnitPriceCents: number;
+  lineGoodsCents: number;
+  lineSavedCents: number;
+  listingId: string;
+  quantity: number;
+  skuCode: string;
+  title: string;
+  unit: string;
+  unitPriceCents: number;
 }
 
 export interface BuyerCheckoutContextRequestDTO {
@@ -542,6 +582,8 @@ export interface CatalogItemResponseDTO {
 }
 
 export interface CatalogItemResponseDTOPublicAssetDTO {
+  allocatedPriceCents?: number | null;
+  assetRef?: string | null;
   name: string;
   quantity: number;
   unit: string;
@@ -841,6 +883,7 @@ export interface DisclosureRequestDTO {
   afterSalesTerms: string;
   condition: string;
   defects: string;
+  flawHotspots?: Array<FlawHotspotDTO> | null;
   handoverTerms: string;
   images: Array<string>;
   manufactureYear?: number | null;
@@ -853,6 +896,7 @@ export interface DisclosureResponseDTO {
   afterSalesTerms: string;
   condition: string;
   defects: string;
+  flawHotspots?: Array<FlawHotspotDTO> | null;
   handoverTerms: string;
   images: Array<string>;
   manufactureYear?: number | null;
@@ -1350,6 +1394,16 @@ export interface FinanceOrderResponseDTO {
   version: number;
 }
 
+export interface FlawHotspotDTO {
+  evidenceId?: string | null;
+  grade: string;
+  id: string;
+  note: string;
+  part: string;
+  xPct: number;
+  yPct: number;
+}
+
 export interface FreightPolicyRequestDTO {
   estimatedMaxCents?: number | null;
   estimatedMinCents?: number | null;
@@ -1390,6 +1444,7 @@ export interface FrequentPurchaseItemResponseDTO {
   effectiveMinQty: number;
   image: string;
   lastPurchasedAt: string;
+  lastPurchasedQty: number;
   lastUnitPriceCents: number;
   listingId: string;
   merchantId: string;
@@ -1400,6 +1455,7 @@ export interface FrequentPurchaseItemResponseDTO {
   purchasable: boolean;
   purchaseStep: number;
   scene: string;
+  specSummary: string;
   title: string;
   totalPurchasedQty: number;
   unit: string;
@@ -2037,6 +2093,76 @@ export interface PlaceOrderRequestDTO {
   pickupPointId?: string | null;
   purchasePurpose?: string | null;
   selections: Array<SelectionRequestDTO>;
+}
+
+export interface PortalHomeResponseDTO {
+  allowedSellerTypes: Array<string>;
+  banners: Array<PortalHomeResponseDTOBannerDTO>;
+  brandName: string;
+  dualChannels: PortalHomeResponseDTODualChannelSummaryDTO;
+  enabledScenes: Array<string>;
+  flashDeals: Array<PortalHomeResponseDTOFlashDealDTO>;
+  flashEndsAtEpochMs: number;
+  hotRankings: Array<PortalHomeResponseDTOHotRankingDTO>;
+  kingkongCategories: Array<PortalHomeResponseDTOKingkongCategoryDTO>;
+  legalEntityName: string;
+  quickRebuy: Array<FrequentPurchaseItemResponseDTO>;
+  serverNowEpochMs: number;
+  siteNotice: string;
+  supportPhone: string;
+}
+
+export interface PortalHomeResponseDTOBannerDTO {
+  ctaText: string;
+  id: string;
+  listingId: string;
+  subtitle: string;
+  tag: string;
+  targetCategory: string;
+  targetScene: string;
+  title: string;
+}
+
+export interface PortalHomeResponseDTODualChannelSummaryDTO {
+  clearanceCount: number;
+  clearanceNegotiableCount: number;
+  lowestWholesalePriceCents: number;
+  wholesaleCount: number;
+}
+
+export interface PortalHomeResponseDTOFlashDealDTO {
+  image: string;
+  listingId: string;
+  merchantId: string;
+  merchantName: string;
+  minOrderQty: number;
+  originalPriceCents: number;
+  promoTag: string;
+  scene: string;
+  soldCount: number;
+  title: string;
+  unit: string;
+  unitPriceCents: number;
+}
+
+export interface PortalHomeResponseDTOHotRankingDTO {
+  image: string;
+  listingId: string;
+  merchantName: string;
+  minOrderQty: number;
+  rank: number;
+  scene: string;
+  soldCount: number;
+  title: string;
+  unit: string;
+  unitPriceCents: number;
+}
+
+export interface PortalHomeResponseDTOKingkongCategoryDTO {
+  code: string;
+  iconKey: string;
+  listingCount: number;
+  name: string;
 }
 
 export interface PrepayResponseDTO {
@@ -2962,6 +3088,7 @@ export interface ApiPathResponses {
   "/api/auth/wechat": LoginResultResponseDTO;
   "/api/auth/wechat-phone": UserAccountResponseDTO;
   "/api/buyer/addresses": Array<BuyerAddressResponseDTO>;
+  "/api/buyer/approval-sheet": BuyerApprovalSheetResponseDTO;
   "/api/buyer/checkout-context": BuyerCheckoutContextResponseDTO;
   "/api/buyer/favorites": BuyerFavoriteListResponseDTO;
   "/api/cart": CartViewResponseDTO;
@@ -3066,6 +3193,7 @@ export interface ApiPathResponses {
   "/api/orders/{orderId}/document": OrderProcurementDocumentResponseDTO;
   "/api/pickup-code/lookup": PickupPreviewResponseDTO;
   "/api/pickup-code/{shipmentId}": PickupCodeResponseDTO;
+  "/api/portal/home": PortalHomeResponseDTO;
   "/api/query": PageResponseDTOObject;
   "/api/resources/{view}/{id}": HttpData;
   "/api/shipments/{shipmentId}/tracking": TrackingResultResponseDTO;
@@ -3091,6 +3219,7 @@ export interface ApiPostPathRequests {
   "/api/auth/register": CredentialsRequestDTO;
   "/api/auth/wechat": WechatCodeRequestDTO;
   "/api/auth/wechat-phone": WechatCodeRequestDTO;
+  "/api/buyer/approval-sheet": BuyerApprovalSheetRequestDTO;
   "/api/buyer/checkout-context": BuyerCheckoutContextRequestDTO;
   "/api/pickup-code/lookup": PickupLookupRequestDTO;
   "/api/supplier-api/shipments": SupplierApiShipRequestDTO;

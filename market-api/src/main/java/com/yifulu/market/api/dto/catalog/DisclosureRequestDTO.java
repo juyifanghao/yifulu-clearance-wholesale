@@ -1,5 +1,6 @@
 package com.yifulu.market.api.dto.catalog;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import java.util.List;
@@ -13,4 +14,19 @@ public record DisclosureRequestDTO(
         @NotBlank String handoverTerms,
         @NotBlank String afterSalesTerms,
         @NotBlank String policyVersion,
-        String ownershipDeclaration) {}
+        String ownershipDeclaration,
+        List<@Valid FlawHotspotDTO> flawHotspots) {
+    public DisclosureRequestDTO(
+            String condition,
+            String defects,
+            Integer manufactureYear,
+            String publicLocation,
+            List<String> images,
+            String handoverTerms,
+            String afterSalesTerms,
+            String policyVersion,
+            String ownershipDeclaration) {
+        this(condition, defects, manufactureYear, publicLocation, images, handoverTerms, afterSalesTerms, policyVersion,
+                ownershipDeclaration, null);
+    }
+}

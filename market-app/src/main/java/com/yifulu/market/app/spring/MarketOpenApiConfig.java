@@ -428,8 +428,12 @@ public class MarketOpenApiConfig {
                 Set.of("periodStart", "periodEnd", "channel", "payeeRef").contains(field);
             case "WechatShippingSyncResponseDTO" -> Set.of("syncedAt", "nextAttemptAt").contains(field);
             case "DispatchLineResponseDTO" -> "supplierCostCents".equals(field);
-            case "WholesaleOfferResponseDTO", "ClearanceLotResponseDTO" ->
+            case "ClearanceLotResponseDTO" ->
                 "supplierCostCents".equals(field) || "publishedAt".equals(field);
+            case "WholesaleOfferResponseDTO" ->
+                "supplierCostCents".equals(field) || "publishedAt".equals(field);
+            case "AssetLineResponseDTO", "AssetLineRequestDTO", "CatalogItemResponseDTOPublicAssetDTO" ->
+                "allocatedPriceCents".equals(field);
             case "BuyerOrderLineResponseDTO", "FinanceOrderLineResponseDTO" ->
                 "quotationId".equals(field) || "supplierCostCents".equals(field);
             case "TradeOrderResponseDTO", "FinanceOrderResponseDTO" ->
@@ -445,6 +449,12 @@ public class MarketOpenApiConfig {
             return true;
         }
         return switch (schemaName) {
+            case "DisclosureRequestDTO", "DisclosureResponseDTO" -> "flawHotspots".equals(field);
+            case "FlawHotspotDTO" -> "evidenceId".equals(field);
+            case "AssetLineRequestDTO", "AssetLineResponseDTO", "CatalogItemResponseDTOPublicAssetDTO" ->
+                "allocatedPriceCents".equals(field) || "assetRef".equals(field);
+            case "BuyerApprovalSheetRequestDTO" ->
+                Set.of("deliveryMethod", "pickupPointId", "buyerOrgName").contains(field);
             case "AfterSalesReviewRequestDTO" ->
                 Set.of("returnDisposition", "counterOffer", "approvedOrCounterLineAmountsCents").contains(field);
             case "AfterSalesOpenRequestDTO" -> Set.of(

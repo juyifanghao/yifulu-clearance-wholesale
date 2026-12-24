@@ -479,6 +479,7 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         updateParams.put("disclosurePolicyVersion", "v2026.1");
         updateParams.put("disclosureOwnershipDeclaration", "权属清晰");
         updateParams.put("imagesJson", "[\"oss://public/lot/1.jpg\"]");
+        updateParams.put("flawHotspotsJson", null);
         updateParams.put("supportsShip", 1);
         updateParams.put("supportsPickup", 1);
         updateParams.put("deliveryFeeCents", 1500L);

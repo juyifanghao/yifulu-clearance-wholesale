@@ -4,6 +4,7 @@ import com.yifulu.market.api.dto.catalog.AssetLineResponseDTO;
 import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
 import com.yifulu.market.api.dto.catalog.ClearanceLotResponseDTO;
 import com.yifulu.market.api.dto.catalog.DisclosureResponseDTO;
+import com.yifulu.market.api.dto.catalog.FlawHotspotDTO;
 import com.yifulu.market.api.dto.catalog.ListingResponseDTO;
 import com.yifulu.market.api.dto.catalog.MixedBatchPolicyResponseDTO;
 import com.yifulu.market.api.dto.catalog.TierResponseDTO;
@@ -14,6 +15,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.AssetLine;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.catalog.model.valobj.FlawHotspot;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -84,12 +86,16 @@ final class CatalogResponseMapper {
                 value.assetRef(),
                 value.name(),
                 value.quantity(),
-                value.unit());
+                value.unit(),
+                value.allocatedPriceCents());
     }
 
     static DisclosureResponseDTO from(Disclosure value) {
         if (value == null)
             return null;
+        List<FlawHotspotDTO> hotspots = value.flawHotspots() == null
+                ? List.of()
+                : value.flawHotspots().stream().map(CatalogResponseMapper::from).toList();
         return new DisclosureResponseDTO(
                 value.condition(),
                 value.defects(),
@@ -99,7 +105,21 @@ final class CatalogResponseMapper {
                 value.handoverTerms(),
                 value.afterSalesTerms(),
                 value.policyVersion(),
-                value.ownershipDeclaration());
+                value.ownershipDeclaration(),
+                hotspots);
+    }
+
+    static FlawHotspotDTO from(FlawHotspot value) {
+        if (value == null)
+            return null;
+        return new FlawHotspotDTO(
+                value.id(),
+                value.xPct(),
+                value.yPct(),
+                value.grade(),
+                value.part(),
+                value.note(),
+                value.evidenceId());
     }
 
     static ListingResponseDTO from(Listing value) {

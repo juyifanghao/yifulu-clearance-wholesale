@@ -11,8 +11,10 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.Money;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.OmitIfNull;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -30,12 +32,20 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         PackagingRule packagingRule, List<String> allowedPickupPointIds) implements Aggregate {
     public static final String TAKE_ALL_SALE_UNIT = "整批";
 
-    public record AssetLine(String assetRef, String name, int quantity, String unit) {
+    public record AssetLine(String assetRef, String name, int quantity, String unit,
+            @OmitIfNull Long allocatedPriceCents) {
         public AssetLine {
             Checks.text(assetRef, "ASSET_REF", 100);
             Checks.text(name, "ASSET_NAME", 200);
             Checks.qty(quantity);
             unit = Checks.text(unit, "UNIT", 30);
+            if (allocatedPriceCents != null) {
+                require(allocatedPriceCents > 0L, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
+            }
+        }
+
+        public AssetLine(String assetRef, String name, int quantity, String unit) {
+            this(assetRef, name, quantity, unit, null);
         }
     }
     public ClearanceLot {
@@ -54,6 +64,20 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         require(!parsedSaleMode.isPiece() || assets.size() == 1, CatalogErrorCode.PIECE_REQUIRES_HOMOGENEOUS_ASSET);
         Checks.amount(unitOrLotPriceCents);
         require(unitOrLotPriceCents > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
+        boolean hasAnyAllocation = assets.stream().anyMatch(asset -> asset.allocatedPriceCents() != null);
+        if (hasAnyAllocation && parsedSaleMode.isTakeAll()) {
+            long sumAllocated = 0L;
+            for (AssetLine asset : assets) {
+                Long allocated = asset.allocatedPriceCents();
+                require(allocated != null, CommonErrorCode.INVALID_ARGUMENT);
+                try {
+                    sumAllocated = Math.addExact(sumAllocated, allocated);
+                } catch (ArithmeticException ex) {
+                    throw new BusinessException(CommonErrorCode.INVALID_ARGUMENT);
+                }
+            }
+            require(sumAllocated == unitOrLotPriceCents, CommonErrorCode.INVALID_ARGUMENT);
+        }
         Checks.notNull(disclosure, "DISCLOSURE");
         require(deliveryMethods != null && !deliveryMethods.isEmpty(), CommonErrorCode.INVALID_DELIVERY);
         deliveryMethods = Set.copyOf(deliveryMethods);

@@ -115,7 +115,16 @@ public record CatalogItemResponseDTO(
                 tiers, mixedGroupId, mixedPolicy, description, images, pickupPoints, siblingSkus);
     }
 
-    public record PublicAssetDTO(String name, int quantity, String unit) implements HttpData {}
+    public record PublicAssetDTO(
+            String name,
+            int quantity,
+            String unit,
+            String assetRef,
+            Long allocatedPriceCents) implements HttpData {
+        public PublicAssetDTO(String name, int quantity, String unit) {
+            this(name, quantity, unit, "", null);
+        }
+    }
 
     public record SiblingSkuDTO(
             String listingId,

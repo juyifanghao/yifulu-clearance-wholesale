@@ -84,11 +84,15 @@ final class HistoricalSnapshot {
     }
 
     private static final Shape TEXTS = list(TEXT);
-    private static final Shape ASSET = new Fields().add(TEXT, "assetRef name unit").add(INTEGER, "quantity");
+    private static final Shape FLAW_HOTSPOT = new Fields()
+            .add(TEXT, "id grade part note evidenceId")
+            .add(INTEGER, "xPct yPct");
+    private static final Shape ASSET = new Fields().add(TEXT, "assetRef name unit")
+            .add(INTEGER, "quantity allocatedPriceCents");
     private static final Shape DISCLOSURE = new Fields()
             .add(TEXT,
                     "condition defects publicLocation handoverTerms afterSalesTerms policyVersion ownershipDeclaration")
-            .add(INTEGER, "manufactureYear").add(TEXTS, "images");
+            .add(INTEGER, "manufactureYear").add(TEXTS, "images").add(list(FLAW_HOTSPOT), "flawHotspots");
     private static final Shape TIER = new Fields().add(INTEGER, "threshold unitPriceCents");
     private static final Shape PACKAGING_RULE = new Fields()
             .add(TEXT, "baseUnit saleUnit")

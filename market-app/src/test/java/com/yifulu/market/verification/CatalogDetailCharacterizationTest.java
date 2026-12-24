@@ -56,7 +56,8 @@ class CatalogDetailCharacterizationTest {
     private static final Set<String> WHOLESALE_DETAIL_MIXED_KEYS = union(
             WHOLESALE_LIST_MIXED_KEYS, Set.of("pickupPoints", "siblingSkus"));
 
-    private static final Set<String> PUBLIC_ASSET_KEYS = Set.of("name", "quantity", "unit");
+    private static final Set<String> PUBLIC_ASSET_KEYS = Set.of(
+            "name", "quantity", "unit", "assetRef", "allocatedPriceCents");
 
     private static final Set<String> PICKUP_POINT_KEYS = Set.of(
             "id", "merchantId", "name", "address", "contactPhone", "businessHours", "supportsHeavyClearance");

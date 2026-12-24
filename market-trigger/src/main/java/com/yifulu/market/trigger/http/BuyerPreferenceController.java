@@ -4,6 +4,8 @@ import com.yifulu.market.api.dto.trade.BuyerAddressDeleteRequestDTO;
 import com.yifulu.market.api.dto.trade.BuyerAddressDeleteResponseDTO;
 import com.yifulu.market.api.dto.trade.BuyerAddressResponseDTO;
 import com.yifulu.market.api.dto.trade.BuyerAddressSaveRequestDTO;
+import com.yifulu.market.api.dto.trade.BuyerApprovalSheetRequestDTO;
+import com.yifulu.market.api.dto.trade.BuyerApprovalSheetResponseDTO;
 import com.yifulu.market.api.dto.trade.BuyerCheckoutContextRequestDTO;
 import com.yifulu.market.api.dto.trade.BuyerCheckoutContextResponseDTO;
 import com.yifulu.market.api.dto.trade.BuyerFavoriteClearStaleRequestDTO;
@@ -11,6 +13,7 @@ import com.yifulu.market.api.dto.trade.BuyerFavoriteClearStaleResponseDTO;
 import com.yifulu.market.api.dto.trade.BuyerFavoriteListResponseDTO;
 import com.yifulu.market.api.dto.trade.BuyerFavoriteToggleRequestDTO;
 import com.yifulu.market.api.dto.trade.BuyerFavoriteToggleResponseDTO;
+import com.yifulu.market.cases.commerce.BuyerApprovalSheetService;
 import com.yifulu.market.cases.commerce.BuyerCheckoutContextService;
 import com.yifulu.market.cases.commerce.BuyerPreferenceCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -30,12 +33,15 @@ public class BuyerPreferenceController {
 
     private final BuyerPreferenceCases preferences;
     private final BuyerCheckoutContextService checkoutContext;
+    private final BuyerApprovalSheetService approvalSheet;
 
     public BuyerPreferenceController(
             BuyerPreferenceCases preferences,
-            BuyerCheckoutContextService checkoutContext) {
+            BuyerCheckoutContextService checkoutContext,
+            BuyerApprovalSheetService approvalSheet) {
         this.preferences = Objects.requireNonNull(preferences, "preferences");
         this.checkoutContext = Objects.requireNonNull(checkoutContext, "checkoutContext");
+        this.approvalSheet = Objects.requireNonNull(approvalSheet, "approvalSheet");
     }
 
     @GetMapping("/api/buyer/addresses")
@@ -89,5 +95,12 @@ public class BuyerPreferenceController {
             Actor actor,
             @Valid @RequestBody BuyerCheckoutContextRequestDTO request) {
         return checkoutContext.loadContext(actor, request);
+    }
+
+    @PostMapping("/api/buyer/approval-sheet")
+    public BuyerApprovalSheetResponseDTO generateApprovalSheet(
+            Actor actor,
+            @Valid @RequestBody BuyerApprovalSheetRequestDTO request) {
+        return approvalSheet.generate(actor, request);
     }
 }

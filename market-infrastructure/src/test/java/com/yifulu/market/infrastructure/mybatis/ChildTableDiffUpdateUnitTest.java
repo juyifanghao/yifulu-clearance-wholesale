@@ -178,7 +178,7 @@ class ChildTableDiffUpdateUnitTest {
             case "selectAssetsByLotId" -> List.copyOf(assetsBySeq.values());
             case "updateLotOptimistic" -> {
                 ClearanceLotRow cur = headers.get((String) args[0]);
-                long expected = (Long) args[30];
+                long expected = (Long) args[31];
                 if (cur == null || cur.version() != expected) {
                     yield 0;
                 }
@@ -635,7 +635,7 @@ class ChildTableDiffUpdateUnitTest {
     }
 
     private static ClearanceLotRow buildLotRow(Object[] args, boolean isUpdate) {
-        long version = isUpdate ? ((Long) args[30]) + 1 : (Long) args[1];
+        long version = isUpdate ? ((Long) args[31]) + 1 : (Long) args[1];
         String merchantId = isUpdate ? "m_1" : (String) args[2];
         int shift = isUpdate ? 0 : 2;
         return new ClearanceLotRow(
@@ -657,20 +657,21 @@ class ChildTableDiffUpdateUnitTest {
                 (String) args[13 + shift],
                 (String) args[14 + shift],
                 (String) args[15 + shift],
-                ((Integer) args[16 + shift]) != 0,
+                (String) args[16 + shift],
                 ((Integer) args[17 + shift]) != 0,
-                (Long) args[18 + shift],
-                (LocalDateTime) args[19 + shift],
-                (String) args[20 + shift],
+                ((Integer) args[18 + shift]) != 0,
+                (Long) args[19 + shift],
+                (LocalDateTime) args[20 + shift],
                 (String) args[21 + shift],
                 (String) args[22 + shift],
-                (Long) args[23 + shift],
-                (String) args[24 + shift],
+                (String) args[23 + shift],
+                (Long) args[24 + shift],
                 (String) args[25 + shift],
-                (LocalDateTime) args[26 + shift],
-                (String) args[27 + shift],
-                (Integer) args[28 + shift],
-                (String) args[29 + shift]);
+                (String) args[26 + shift],
+                (LocalDateTime) args[27 + shift],
+                (String) args[28 + shift],
+                (Integer) args[29 + shift],
+                (String) args[30 + shift]);
     }
 
     private static FieldCryptoSupport newCryptoSupport() {

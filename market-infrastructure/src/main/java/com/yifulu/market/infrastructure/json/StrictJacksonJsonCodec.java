@@ -59,6 +59,7 @@ import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.CodedEnum;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCode;
+import com.yifulu.market.types.OmitIfEmpty;
 import com.yifulu.market.types.OmitIfNull;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -627,6 +628,8 @@ public final class StrictJacksonJsonCodec implements Codec {
                 BeanPropertyWriter writer = beanProperties.get(i);
                 if (writer.getMember() != null && writer.getMember().hasAnnotation(OmitIfNull.class)) {
                     beanProperties.set(i, new OmitNullBeanPropertyWriter(writer));
+                } else if (writer.getMember() != null && writer.getMember().hasAnnotation(OmitIfEmpty.class)) {
+                    beanProperties.set(i, new OmitEmptyBeanPropertyWriter(writer));
                 }
             }
             return beanProperties;
@@ -671,6 +674,24 @@ public final class StrictJacksonJsonCodec implements Codec {
         @Override
         public void serializeAsField(Object bean, JsonGenerator gen, SerializerProvider prov) throws Exception {
             if (get(bean) == null) {
+                return;
+            }
+            super.serializeAsField(bean, gen, prov);
+        }
+    }
+
+    private static final class OmitEmptyBeanPropertyWriter extends BeanPropertyWriter {
+        private OmitEmptyBeanPropertyWriter(BeanPropertyWriter base) {
+            super(base);
+        }
+
+        @Override
+        public void serializeAsField(Object bean, JsonGenerator gen, SerializerProvider prov) throws Exception {
+            Object value = get(bean);
+            if (value == null
+                    || (value instanceof Collection<?> c && c.isEmpty())
+                    || (value instanceof Map<?, ?> m && m.isEmpty())
+                    || (value instanceof String s && s.isEmpty())) {
                 return;
             }
             super.serializeAsField(bean, gen, prov);
