@@ -139,7 +139,7 @@
       <view class="jf-card co-card">
         <view class="co-shop-head flex-row" style="gap: 10rpx;">
           <text class="co-shop-name">{{shopName || shopLegalName || '聚方自营仓'}}</text>
-          <seller-badge source="{{{ sellerType: sellerType }}}" />
+          <seller-badge source="{{ { sellerType: sellerType } }}" />
         </view>
         <view wx:for="{{previewItems}}" wx:key="listingId" class="co-item-row flex-row">
           <image class="co-item-img" src="{{item.thumb}}" mode="aspectFill" />

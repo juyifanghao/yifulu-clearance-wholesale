@@ -22,7 +22,7 @@
           binderror="onLogoError"
         />
         <view wx:elif="{{!shopLogoSrc}}" class="shop-logo shop-logo-fallback">
-          {{(shop.shopName || '店')[0]}}
+          {{shop.shopName ? shop.shopName[0] : '店'}}
         </view>
         <view class="flex-1">
           <view class="shop-title-row">

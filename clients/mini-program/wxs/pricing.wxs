@@ -1,9 +1,9 @@
 function toInt(val) {
-  var n = Math.floor(Number(val));
-  if (isNaN(n) || !isFinite(n)) {
+  var num = parseFloat(val);
+  if (isNaN(num) || !isFinite(num)) {
     return 0;
   }
-  return n;
+  return Math.floor(num);
 }
 
 function formatYuan(cents) {

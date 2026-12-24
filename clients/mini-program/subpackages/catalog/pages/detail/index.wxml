@@ -362,7 +362,7 @@
     </view>
 
     <view class="jf-card detail-card shop-entry-card" bindtap="openShop">
-      <view class="shop-avatar">{{(item.merchantName || '店')[0]}}</view>
+      <view class="shop-avatar">{{item.merchantName ? item.merchantName[0] : '店'}}</view>
       <view class="flex-1">
         <view class="flex-row" style="gap: 10rpx;">
           <text class="shop-name ellipsis-1">{{item.merchantName || '源头旗舰店'}}</text>
