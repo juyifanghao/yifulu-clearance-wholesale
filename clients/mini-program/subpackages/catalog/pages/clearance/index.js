@@ -193,6 +193,24 @@ Page({
     ui.go(ui.routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(String(id)));
   },
 
+  onCoverError(e) {
+    const idx = Number(
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.index
+        : -1,
+    );
+    const items = Array.isArray(this.data.items) ? this.data.items : [];
+    if (idx < 0 || idx >= items.length) return;
+    const it = items[idx];
+    if (!it || it._coverFallback) return;
+    const fb = ui.resolveFallbackProductImage(it, "CLEARANCE");
+    if (it.cover === fb) return;
+    const patch = {};
+    patch["items[" + idx + "].cover"] = fb;
+    patch["items[" + idx + "]._coverFallback"] = true;
+    this.setData(patch);
+  },
+
   retryLoad() {
     this.load("");
   },

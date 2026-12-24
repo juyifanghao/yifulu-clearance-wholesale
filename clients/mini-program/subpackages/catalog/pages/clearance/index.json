@@ -4,6 +4,7 @@
   "navigationBarTextStyle": "white",
   "enablePullDownRefresh": true,
   "usingComponents": {
+    "jf-price": "/components/jf-price/index",
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index",
     "seller-badge": "/components/seller-badge/index"

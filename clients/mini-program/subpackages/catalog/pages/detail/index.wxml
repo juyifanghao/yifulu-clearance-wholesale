@@ -42,6 +42,7 @@
               mode="aspectFill"
               data-index="{{index}}"
               bindtap="previewGallery"
+              binderror="onGalleryImgError"
             />
           </swiper-item>
         </swiper>
@@ -57,11 +58,16 @@
         <view class="flex-between">
           <view class="ws-price-main tnum">
             <text class="ws-sym">¥</text>
-            <text class="ws-num">{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).unitPriceText}}</text>
+            <text class="ws-num {{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).unitPriceText.length >= 8 ? 'ws-num-long' : ''}}">{{pricing.calcTierSummary(tierList, sliderQty, item.priceCents, unitText).unitPriceText}}</text>
             <text class="ws-unit">/{{unitText}}</text>
           </view>
-          <button class="btn-reset fav-btn {{isFavorite ? 'fav-btn-active' : ''}}" bindtap="toggleFavorite">
-            <text class="fav-icon">{{isFavorite ? '★' : '☆'}}</text>
+          <button
+            class="btn-reset fav-btn {{isFavorite ? 'fav-btn-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            bindtap="toggleFavorite"
+          >
+            <t-icon name="{{isFavorite ? 'star-filled' : 'star'}}" size="28rpx" color="{{isFavorite ? '#B45309' : '#FFFFFF'}}" />
             <text class="fav-text">{{isFavorite ? '已收藏' : '收藏'}}</text>
           </button>
         </view>
@@ -97,6 +103,8 @@
             wx:for="{{tierList}}"
             wx:key="threshold"
             class="tier-box {{pricing.matchTierIndex(tierList, sliderQty) === index ? 'tier-box-active' : ''}}"
+            hover-class="tap-scale"
+            hover-stay-time="70"
             data-qty="{{item.threshold}}"
             bindtap="pickTierBox"
           >
@@ -158,6 +166,8 @@
             wx:for="{{quickChips}}"
             wx:key="kind"
             class="quick-chip tnum {{sliderQty === item.qty ? 'quick-chip-active' : ''}}"
+            hover-class="tap-scale"
+            hover-stay-time="70"
             data-qty="{{item.qty}}"
             bindtap="pickQuickChip"
           >{{item.label}}</view>
@@ -182,6 +192,8 @@
             wx:for="{{siblingList}}"
             wx:key="listingId"
             class="sku-chip {{item.selected ? 'sku-chip-active' : ''}} {{item.soldOut ? 'sku-chip-soldout' : ''}}"
+            hover-class="tap-scale"
+            hover-stay-time="70"
             data-id="{{item.listingId}}"
             bindtap="switchSku"
           >
@@ -205,13 +217,16 @@
           mode="aspectFill"
           data-index="{{swiperIndex}}"
           bindtap="previewGallery"
+          binderror="onGalleryImgError"
         />
         <block wx:if="{{hasHotspots}}">
           <view
             wx:for="{{hotspots}}"
             wx:key="id"
             class="flaw-pin {{activeHotspotIndex === index ? 'flaw-pin-active' : ''}}"
-            style="left: {{item.xPct}}%; top: {{item.yPct}}%;"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            style="left: {{item.displayXPct}}%; top: {{item.displayYPct}}%;"
             data-index="{{index}}"
             catchtap="selectHotspot"
           >{{item.displayNum}}</view>
@@ -234,6 +249,7 @@
             mode="aspectFill"
             data-index="{{index}}"
             bindtap="onThumbTap"
+            binderror="onGalleryImgError"
           />
         </view>
       </scroll-view>
@@ -259,14 +275,16 @@
       <!-- 清仓核心信息卡 -->
       <view class="jf-card detail-card cl-info-card">
         <view class="flex-between">
-          <view class="cl-price-row tnum">
-            <text class="cl-sym">¥</text>
-            <text class="cl-num">{{item.priceInt}}</text>
-            <text class="cl-dec">{{item.priceDec}}</text>
-            <text class="cl-unit">/{{unitText}}</text>
+          <view class="cl-price-slot">
+            <jf-price intText="{{item.priceInt}}" decText="{{item.priceDec}}" unit="{{unitText}}" size="hero" />
           </view>
-          <button class="btn-reset fav-btn fav-btn-light {{isFavorite ? 'fav-btn-light-active' : ''}}" bindtap="toggleFavorite">
-            <text class="fav-icon">{{isFavorite ? '★' : '☆'}}</text>
+          <button
+            class="btn-reset fav-btn fav-btn-light {{isFavorite ? 'fav-btn-light-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            bindtap="toggleFavorite"
+          >
+            <t-icon name="{{isFavorite ? 'star-filled' : 'star'}}" size="28rpx" color="{{isFavorite ? '#D94608' : '#59606C'}}" />
             <text class="fav-text">{{isFavorite ? '已收藏' : '收藏'}}</text>
           </button>
         </view>
@@ -299,11 +317,15 @@
         <view class="cl-action-pills">
           <button
             class="btn-reset cl-action-pill cl-pill-bid"
+            hover-class="tap-scale"
+            hover-stay-time="70"
             data-tab="bid"
             bindtap="openClearanceSheet"
           >发起整批议价</button>
           <button
             class="btn-reset cl-action-pill cl-pill-visit"
+            hover-class="tap-scale"
+            hover-stay-time="70"
             data-tab="visit"
             bindtap="openClearanceSheet"
           >预约到仓看货</button>
@@ -361,7 +383,7 @@
       </view>
     </view>
 
-    <view class="jf-card detail-card shop-entry-card" bindtap="openShop">
+    <view class="jf-card detail-card shop-entry-card" hover-class="tap-fade" hover-stay-time="70" bindtap="openShop">
       <view class="shop-avatar">{{item.merchantName ? item.merchantName[0] : '店'}}</view>
       <view class="flex-1">
         <view class="flex-row" style="gap: 10rpx;">
@@ -371,7 +393,10 @@
         <view wx:if="{{taxPolicySummary}}" class="shop-sub">税票政策：{{taxPolicySummary}}</view>
         <view wx:elif="{{!taxPolicySummary}}" class="shop-sub">点击进店逛全店好货 · 13% 增值税合规开票</view>
       </view>
-      <text class="shop-arrow">进店 ›</text>
+      <view class="shop-arrow-wrap">
+        <text class="shop-arrow">进店</text>
+        <t-icon name="chevron-right" size="30rpx" color="#F35B14" />
+      </view>
     </view>
 
     <view class="bottom-spacer"></view>
@@ -379,18 +404,18 @@
     <!-- ============ 吸底转化栏 ============ -->
     <view wx:if="{{isWholesale}}" class="fixed-bottom-bar detail-bottom-bar">
       <view class="bar-icons">
-        <view class="bar-icon-btn" bindtap="openShop">
-          <text class="bar-ico">店</text>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="openShop">
+          <t-icon name="shop" size="40rpx" color="#59606C" />
           <text class="bar-txt">店铺</text>
         </view>
-        <view class="bar-icon-btn bar-cart-btn" bindtap="goCart">
-          <text class="bar-ico">车</text>
+        <view class="bar-icon-btn bar-cart-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="goCart">
+          <t-icon name="cart" size="40rpx" color="#59606C" />
           <text class="bar-txt">购物车</text>
           <view wx:if="{{cartCount > 0}}" class="bar-badge tnum">{{cartCount > 99 ? '99+' : cartCount}}</view>
         </view>
-        <view class="bar-icon-btn" bindtap="toggleFavorite">
-          <text class="bar-ico {{isFavorite ? 'text-orange' : ''}}">{{isFavorite ? '★' : '☆'}}</text>
-          <text class="bar-txt">{{isFavorite ? '已藏' : '收藏'}}</text>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="toggleFavorite">
+          <t-icon name="{{isFavorite ? 'star-filled' : 'star'}}" size="40rpx" color="{{isFavorite ? '#F35B14' : '#59606C'}}" />
+          <text class="bar-txt {{isFavorite ? 'text-orange' : ''}}">{{isFavorite ? '已藏' : '收藏'}}</text>
         </view>
       </view>
       <view class="bar-actions">
@@ -409,16 +434,16 @@
 
     <view wx:elif="{{isClearance}}" class="fixed-bottom-bar detail-bottom-bar">
       <view class="bar-icons">
-        <view class="bar-icon-btn" bindtap="openShop">
-          <text class="bar-ico">店</text>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" bindtap="openShop">
+          <t-icon name="shop" size="40rpx" color="#59606C" />
           <text class="bar-txt">店铺</text>
         </view>
-        <view class="bar-icon-btn" data-tab="bid" bindtap="openClearanceSheet">
-          <text class="bar-ico">议</text>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" data-tab="bid" bindtap="openClearanceSheet">
+          <t-icon name="chat-bubble" size="40rpx" color="#4B44E0" />
           <text class="bar-txt">议价</text>
         </view>
-        <view class="bar-icon-btn" data-tab="visit" bindtap="openClearanceSheet">
-          <text class="bar-ico">约</text>
+        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" data-tab="visit" bindtap="openClearanceSheet">
+          <t-icon name="calendar" size="40rpx" color="#059669" />
           <text class="bar-txt">看货</text>
         </view>
       </view>
@@ -431,25 +456,41 @@
       </view>
     </view>
 
-    <!-- ============ 清仓议价 & 到仓看货双 Tab 抽屉 ============ -->
-    <view wx:if="{{clearanceSheetOpen}}" class="sheet-mask" bindtap="closeClearanceSheet">
-      <view class="sheet-panel cl-sheet-panel" catchtap="noop">
+    <!-- ============ 清仓议价 & 到仓看货双 Tab 抽屉 (TDesign t-popup) ============ -->
+    <t-popup
+      visible="{{clearanceSheetOpen}}"
+      placement="bottom"
+      prevent-scroll-through="{{true}}"
+      bindvisible-change="onClearancePopupVisibleChange"
+    >
+      <view class="cl-sheet-panel">
         <view class="flex-between" style="margin-bottom: 18rpx;">
           <view class="flex-1">
             <view class="sheet-title">{{clearanceTab === 'bid' ? '在线整批议价' : '预约到仓看货'}}</view>
             <view class="sheet-sub ellipsis-1">{{item.title}}</view>
           </view>
-          <button class="btn-reset sheet-close-btn" bindtap="closeClearanceSheet">✕</button>
+          <button
+            class="btn-reset sheet-close-btn"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            bindtap="closeClearanceSheet"
+          >
+            <t-icon name="close" size="34rpx" color="#59606C" />
+          </button>
         </view>
 
         <view class="seg-tabs">
           <view
             class="seg-tab {{clearanceTab === 'bid' ? 'seg-tab-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
             data-tab="bid"
             bindtap="switchClearanceTab"
           >在线整批议价</view>
           <view
             class="seg-tab {{clearanceTab === 'visit' ? 'seg-tab-active' : ''}}"
+            hover-class="tap-fade"
+            hover-stay-time="70"
             data-tab="visit"
             bindtap="switchClearanceTab"
           >预约到仓看货</view>
@@ -496,6 +537,8 @@
                 wx:for="{{bidPills}}"
                 wx:key="*this"
                 class="note-pill"
+                hover-class="tap-scale"
+                hover-stay-time="70"
                 data-text="{{item}}"
                 bindtap="pickBidPill"
               >{{item}}</view>
@@ -561,6 +604,8 @@
                 wx:for="{{visitPills}}"
                 wx:key="*this"
                 class="note-pill"
+                hover-class="tap-scale"
+                hover-stay-time="70"
                 data-text="{{item}}"
                 bindtap="pickVisitPill"
               >{{item}}</view>
@@ -582,7 +627,7 @@
           </block>
         </block>
       </view>
-    </view>
+    </t-popup>
 
     <fly-cart-orb id="flyCartOrb" />
   </block>
