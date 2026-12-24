@@ -1,6 +1,165 @@
-<view class="page-shell page-pad">
-  <view class="jf-card">
-    <text class="jf-section-title">{{title}}</text>
-    <view class="text-2" style="margin-top: 12rpx; font-size: 26rpx;">{{subtitle}}</view>
+<view class="cat-page">
+  <!-- 顶部搜索 + 场景切换 -->
+  <view class="cat-top-bar">
+    <view class="cat-search-pill">
+      <image class="cat-search-icon" src="/assets/icons/search.png" mode="aspectFit" />
+      <input
+        class="cat-search-input"
+        type="text"
+        value="{{q}}"
+        confirm-type="search"
+        placeholder="搜索商品、品牌、货号"
+        placeholder-class="cat-search-placeholder"
+        bindinput="onSearchInput"
+        bindconfirm="onSearchSubmit"
+      />
+      <button
+        wx:if="{{q}}"
+        class="btn-reset cat-clear-btn"
+        catchtap="onClearSearch"
+        aria-label="清除搜索"
+      >×</button>
+      <button class="btn-reset cat-search-btn" catchtap="onSearchSubmit">搜索</button>
+    </view>
+
+    <view class="cat-scene-row">
+      <button
+        wx:for="{{sceneTabs}}"
+        wx:key="key"
+        class="btn-reset cat-scene-pill {{scene === item.key ? 'cat-scene-active' : ''}}"
+        data-scene="{{item.key}}"
+        bindtap="onPickScene"
+      >{{item.label}}</button>
+    </view>
   </view>
+
+  <!-- 双栏独立滚动主体 -->
+  <view class="cat-body">
+    <!-- 左侧一级类目竖栏 -->
+    <scroll-view
+      class="cat-sidebar"
+      scroll-y="true"
+      scroll-into-view="{{activeSideScrollId}}"
+      show-scrollbar="false"
+    >
+      <view
+        wx:for="{{categories}}"
+        wx:key="domId"
+        id="{{item.domId}}"
+        class="cat-side-item {{activeCategoryCode === item.code && activeCategoryName === item.name ? 'cat-side-active' : ''}}"
+        data-code="{{item.code}}"
+        data-name="{{item.name}}"
+        data-dom-id="{{item.domId}}"
+        bindtap="onPickCategory"
+      >
+        <text class="cat-side-name ellipsis-1">{{item.name}}</text>
+        <text wx:if="{{item.count > 0}}" class="cat-side-badge tnum">{{item.count > 99 ? '99+' : item.count}}</text>
+      </view>
+    </scroll-view>
+
+    <!-- 右侧商品矩阵 -->
+    <view class="cat-main">
+      <view class="cat-sort-bar">
+        <view class="cat-sort-tabs">
+          <button
+            wx:for="{{sortTabs}}"
+            wx:key="key"
+            class="btn-reset cat-sort-btn {{sortBy === item.key ? 'cat-sort-active' : ''}}"
+            data-sort="{{item.key}}"
+            bindtap="onPickSort"
+          >{{item.label}}</button>
+        </view>
+        <text class="cat-current-label ellipsis-1">{{activeCategoryName}}</text>
+      </view>
+
+      <scroll-view
+        class="cat-list-scroll"
+        scroll-y="true"
+        refresher-enabled="true"
+        refresher-triggered="{{refreshing}}"
+        lower-threshold="120"
+        bindrefresherrefresh="onScrollRefresh"
+        bindscrolltolower="onScrollBottom"
+      >
+        <view wx:if="{{loading && !loaded}}" class="cat-pad">
+          <page-skeleton variant="list" />
+        </view>
+
+        <view wx:if="{{!loading && !loaded && error}}" class="cat-pad">
+          <state-panel
+            icon="/assets/icons/empty-box.png"
+            title="商品加载失败"
+            desc="{{error}}"
+            actionText="重新加载"
+            bindaction="onRetry"
+          />
+        </view>
+
+        <view wx:if="{{error && loaded}}" class="jf-error-banner cat-inline-err">{{error}}</view>
+
+        <view wx:if="{{loaded && !loading && items.length === 0 && !error}}" class="cat-pad">
+          <state-panel
+            icon="/assets/icons/empty-box.png"
+            title="当前类目暂无货源"
+            desc="试试切换场景或查看全部好货"
+            actionText="查看全部"
+            bindaction="resetAllFilters"
+          />
+        </view>
+
+        <view wx:if="{{items.length > 0}}" class="cat-list-wrap">
+          <view
+            wx:for="{{items}}"
+            wx:key="id"
+            class="cat-row-card"
+            data-id="{{item.id}}"
+            bindtap="onOpenDetail"
+          >
+            <view class="cat-row-thumb">
+              <text class="cat-scene-tag {{item.isClearance ? 'cat-scene-tag-cl' : ''}}">{{item.sceneBadgeText}}</text>
+              <image class="cat-row-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
+            </view>
+
+            <view class="cat-row-info">
+              <text class="cat-row-title ellipsis-2">{{item.title}}</text>
+              <view class="cat-row-tags">
+                <text wx:if="{{item.isClearance}}" class="cat-tag cat-tag-indigo">实拍验货</text>
+                <text wx:if="{{item.isClearance}}" class="cat-tag cat-tag-green">可议价</text>
+                <text wx:if="{{!item.isClearance}}" class="cat-tag cat-tag-orange">{{item.minOrderQty || 1}}{{item.unitText}}起批</text>
+                <text wx:if="{{!item.isClearance && item.supportsSampleBuy}}" class="cat-tag cat-tag-green">支持拿样</text>
+                <text wx:if="{{!item.isClearance && !item.supportsSampleBuy && item.supportsMixedBatch}}" class="cat-tag cat-tag-orange">混批</text>
+              </view>
+              <text class="cat-row-stock {{item.soldOut ? 'cat-stock-out' : 'cat-stock-ok'}} ellipsis-1">{{item.stockText}}</text>
+              <view class="cat-row-bottom">
+                <view class="jf-price tnum">
+                  <text class="jf-price-sym">¥</text>
+                  <text class="jf-price-int cat-price-int">{{item.priceInt}}</text>
+                  <text class="jf-price-dec">{{item.priceDec}}</text>
+                  <text class="jf-price-unit">/{{item.unitText}}</text>
+                </view>
+                <button
+                  wx:if="{{item.isClearance}}"
+                  class="btn-reset cat-bid-btn"
+                  data-id="{{item.id}}"
+                  catchtap="onOpenDetail"
+                >议价</button>
+                <button
+                  wx:if="{{!item.isClearance}}"
+                  class="btn-reset cat-add-btn"
+                  data-id="{{item.id}}"
+                  catchtap="onQuickAdd"
+                  aria-label="加入购物车"
+                >+</button>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <view wx:if="{{loadingMore}}" class="cat-footer-tip">正在加载更多...</view>
+        <view wx:elif="{{loaded && items.length > 0 && !cursor}}" class="cat-footer-tip">已展示全部商品</view>
+      </scroll-view>
+    </view>
+  </view>
+
+  <fly-cart-orb id="flyOrb" />
 </view>

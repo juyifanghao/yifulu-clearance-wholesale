@@ -1,8 +1,440 @@
+const ui = require("../../utils/ui");
+
+const FLAGSHIP_CATEGORIES = Object.freeze([
+  { code: "OFFICE", name: "办公耗材", keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"] },
+  { code: "DIGITAL", name: "数码设备", keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "设备", "复合机"] },
+  { code: "SAFETY", name: "劳保安防", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
+  { code: "HARDWARE", name: "五金机电", keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承"] },
+  { code: "CLEAN", name: "清洁用品", keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"] },
+  { code: "LOGISTICS", name: "仓储物流", keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"] },
+  { code: "PACKAGING", name: "包装材料", keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
+  { code: "FURNITURE", name: "办公家具", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
+  { code: "APPLIANCE", name: "家用电器", keywords: ["家电", "饮水", "空调", "微波", "日用", "电器"] },
+]);
+
+const SCENE_TABS = Object.freeze([
+  { key: "", label: "全部" },
+  { key: "WHOLESALE", label: "源头批发" },
+  { key: "CLEARANCE", label: "企业清仓" },
+]);
+
+const SORT_TABS = Object.freeze([
+  { key: "DEFAULT", label: "综合" },
+  { key: "PRICE_ASC", label: "价格升序" },
+  { key: "MOQ_ASC", label: "起批最少" },
+]);
+
+function buildSidebarCategories(serverList) {
+  const backend = Array.isArray(serverList) ? serverList : [];
+  const usedCodes = new Set();
+  const totalCount = backend.reduce(
+    (sum, s) => sum + Math.max(0, Number((s && s.listingCount) || 0)),
+    0,
+  );
+
+  const items = [
+    {
+      domId: "cat_side_ALL",
+      code: "",
+      canonicalCode: "ALL",
+      name: "全部好货",
+      count: totalCount,
+      keywords: [],
+    },
+  ];
+
+  for (const slot of FLAGSHIP_CATEGORIES) {
+    let matched = backend.find(
+      (s) => s && String(s.code || "").toUpperCase() === slot.code && !usedCodes.has(s.code),
+    );
+    if (!matched) {
+      matched = backend.find((s) => {
+        if (!s || !s.code || usedCodes.has(s.code)) return false;
+        const name = String(s.name || "");
+        return slot.keywords.some((kw) => name.includes(kw));
+      });
+    }
+    if (matched) {
+      usedCodes.add(matched.code);
+    }
+    items.push({
+      domId: "cat_side_" + slot.code,
+      code: matched ? String(matched.code) : slot.code,
+      canonicalCode: slot.code,
+      name: slot.name,
+      count: matched ? Math.max(0, Number(matched.listingCount) || 0) : 0,
+      keywords: slot.keywords,
+    });
+  }
+
+  for (const extra of backend) {
+    if (!extra || !extra.code || usedCodes.has(extra.code)) continue;
+    items.push({
+      domId: "cat_side_" + String(extra.code).replace(/[^A-Za-z0-9_-]/g, "_"),
+      code: String(extra.code),
+      canonicalCode: String(extra.code),
+      name: String(extra.name || extra.code),
+      count: Math.max(0, Number(extra.listingCount) || 0),
+      keywords: [],
+    });
+  }
+
+  return items;
+}
+
+function resolveCategoryCode(sidebar, targetCode, targetName) {
+  const codeRaw = String(targetCode || "").trim();
+  const nameRaw = String(targetName || "").trim();
+  if (!codeRaw || codeRaw.toUpperCase() === "ALL" || nameRaw === "全部分类") {
+    return { code: "", name: "全部好货", domId: "cat_side_ALL" };
+  }
+  const byExact = sidebar.find(
+    (s) =>
+      String(s.code || "").toUpperCase() === codeRaw.toUpperCase() ||
+      String(s.canonicalCode || "").toUpperCase() === codeRaw.toUpperCase(),
+  );
+  if (byExact) {
+    return { code: byExact.code, name: byExact.name, domId: byExact.domId };
+  }
+  if (nameRaw) {
+    const byName = sidebar.find(
+      (s) => s.name === nameRaw || (s.keywords && s.keywords.some((kw) => nameRaw.includes(kw))),
+    );
+    if (byName) {
+      return { code: byName.code, name: byName.name, domId: byName.domId };
+    }
+  }
+  return { code: codeRaw, name: nameRaw || codeRaw, domId: "cat_side_ALL" };
+}
+
+function decorateCategoryItem(raw, categoryMap) {
+  const d = ui.decorateListing(raw, categoryMap);
+  const image = d.thumb || ui.resolveFallbackProductImage(d, d.scene);
+  return Object.assign({}, d, {
+    image,
+    isClearance: d.scene === "CLEARANCE",
+    sceneBadgeText: d.scene === "CLEARANCE" ? "清仓" : "批发",
+  });
+}
+
+function sortCategoryItems(list, sortBy) {
+  const copy = Array.isArray(list) ? list.slice() : [];
+  if (sortBy === "PRICE_ASC") {
+    copy.sort((a, b) => Number(a.priceCents || 0) - Number(b.priceCents || 0));
+  } else if (sortBy === "MOQ_ASC") {
+    copy.sort((a, b) => {
+      const ma = Math.max(1, Number(a.minOrderQty) || 1);
+      const mb = Math.max(1, Number(b.minOrderQty) || 1);
+      if (ma !== mb) return ma - mb;
+      return Number(a.priceCents || 0) - Number(b.priceCents || 0);
+    });
+  }
+  return copy;
+}
+
+function extractTouchPoint(e) {
+  if (e && e.touches && e.touches[0]) {
+    return { x: Number(e.touches[0].clientX) || 0, y: Number(e.touches[0].clientY) || 0 };
+  }
+  if (e && e.changedTouches && e.changedTouches[0]) {
+    return { x: Number(e.changedTouches[0].clientX) || 0, y: Number(e.changedTouches[0].clientY) || 0 };
+  }
+  if (e && e.detail && typeof e.detail.x === "number") {
+    return { x: Number(e.detail.x) || 0, y: Number(e.detail.y) || 0 };
+  }
+  return { x: 300, y: 380 };
+}
+
 Page({
   data: {
-    loading: false,
-    title: "商品分类",
-    subtitle: "按类目快速选品",
+    loading: true,
+    loaded: false,
+    loadingMore: false,
+    refreshing: false,
+    busy: false,
+    error: "",
+    errorRef: "",
+    authState: "",
+
+    q: "",
+    scene: "",
+    sceneTabs: SCENE_TABS,
+    sortBy: "DEFAULT",
+    sortTabs: SORT_TABS,
+
+    categories: buildSidebarCategories([]),
+    activeCategoryCode: "",
+    activeCategoryName: "全部好货",
+    activeSideScrollId: "cat_side_ALL",
+    names: {},
+
+    rawItems: [],
+    items: [],
+    cursor: "",
   },
-  onLoad() {},
+
+  /** @type {boolean} */
+  _metaLoaded: false,
+
+  onLoad(options) {
+    const opts = options || {};
+    const initialIntent = ui.consumeTabIntent("/pages/category/index");
+    const initCat = (initialIntent && (initialIntent.categoryCode || initialIntent.category)) || opts.category || "";
+    const initCatName = (initialIntent && initialIntent.categoryName) || opts.categoryName || "";
+    const initScene = (initialIntent && initialIntent.scene) || opts.scene || "";
+    const initQ = (initialIntent && initialIntent.q) || opts.q || "";
+
+    const sidebar = buildSidebarCategories([]);
+    const resolved = resolveCategoryCode(sidebar, initCat, initCatName);
+
+    this.setData({
+      categories: sidebar,
+      activeCategoryCode: resolved.code,
+      activeCategoryName: resolved.name,
+      activeSideScrollId: resolved.domId,
+      scene: initScene,
+      q: initQ,
+    });
+
+    this.loadMetaAndCatalog(initCat, initCatName);
+  },
+
+  onShow() {
+    ui.refreshCartBadge();
+    const intent = ui.consumeTabIntent("/pages/category/index");
+    if (intent) {
+      const targetCode = intent.categoryCode || intent.category || "";
+      const targetName = intent.categoryName || "";
+      const resolved = resolveCategoryCode(this.data.categories, targetCode, targetName);
+      /** @type {Record<string, any>} */
+      const patch = {
+        activeCategoryCode: resolved.code,
+        activeCategoryName: resolved.name,
+        activeSideScrollId: resolved.domId,
+        rawItems: [],
+        items: [],
+        cursor: "",
+      };
+      if (intent.scene !== undefined) {
+        patch.scene = intent.scene || "";
+      }
+      if (intent.q !== undefined) {
+        patch.q = intent.q || "";
+      }
+      this.setData(patch);
+      this.loadCatalog("", false);
+    }
+  },
+
+  loadMetaAndCatalog(pendingCode, pendingName) {
+    this.setData({ loading: true, error: "" });
+    const homeMeta = ui.api.portalHome();
+    const catMeta = ui.api.request("/api/categories");
+
+    return Promise.allSettled([homeMeta, catMeta]).then((results) => {
+      const homeRes = results[0];
+      const catRes = results[1];
+      let sourceList = [];
+      if (
+        homeRes.status === "fulfilled" &&
+        homeRes.value &&
+        Array.isArray(homeRes.value.kingkongCategories) &&
+        homeRes.value.kingkongCategories.length > 0
+      ) {
+        sourceList = homeRes.value.kingkongCategories;
+      } else if (catRes.status === "fulfilled" && Array.isArray(catRes.value)) {
+        sourceList = catRes.value;
+      }
+
+      const sidebar = buildSidebarCategories(sourceList);
+      const names = ui.categoryNames(sourceList);
+      const targetCode = pendingCode || this.data.activeCategoryCode;
+      const targetName = pendingName || this.data.activeCategoryName;
+      const resolved = resolveCategoryCode(sidebar, targetCode, targetName);
+      this._metaLoaded = true;
+
+      this.setData({
+        categories: sidebar,
+        names,
+        activeCategoryCode: resolved.code,
+        activeCategoryName: resolved.name,
+        activeSideScrollId: resolved.domId,
+      });
+
+      return this.loadCatalog("", false);
+    });
+  },
+
+  loadCatalog(cursor, isRefresh) {
+    const isMore = Boolean(cursor);
+    if (isMore && this.data.loadingMore) return Promise.resolve();
+
+    /** @type {Record<string, any>} */
+    const params = { limit: 16 };
+    if (cursor) params.cursor = cursor;
+    if (this.data.activeCategoryCode) {
+      params.category = this.data.activeCategoryCode;
+    }
+    if (this.data.scene) {
+      params.scene = this.data.scene;
+    }
+    if (this.data.q && String(this.data.q).trim()) {
+      params.q = String(this.data.q).trim();
+    }
+    if (this.data.sortBy === "PRICE_ASC") {
+      params.sortBy = "PRICE_ASC";
+    }
+
+    if (isMore) {
+      this.setData({ loadingMore: true, error: "" });
+    } else if (isRefresh) {
+      this.setData({ refreshing: true, error: "" });
+    } else {
+      this.setData({ loading: true, error: "" });
+    }
+
+    return ui.api
+      .request("/api/catalog?" + ui.query(params))
+      .then((res) => {
+        const rows = (res && Array.isArray(res.items) ? res.items : []).map((row) =>
+          decorateCategoryItem(row, this.data.names),
+        );
+        const rawItems = isMore ? this.data.rawItems.concat(rows) : rows;
+        const items = sortCategoryItems(rawItems, this.data.sortBy);
+        this.setData({
+          rawItems,
+          items,
+          cursor: (res && res.nextCursor) || "",
+          loading: false,
+          loadingMore: false,
+          refreshing: false,
+          loaded: true,
+          error: "",
+        });
+      })
+      .catch((err) => {
+        this.setData({
+          loading: false,
+          loadingMore: false,
+          refreshing: false,
+          loaded: isMore ? this.data.loaded : false,
+          error: (err && err.message) || "分类商品加载失败，请重试",
+        });
+      });
+  },
+
+  /* ---------- Search & Scene & Sort ---------- */
+  onSearchInput(e) {
+    this.setData({ q: (e && e.detail && e.detail.value) || "" });
+  },
+
+  onSearchSubmit() {
+    const kw = String(this.data.q || "").trim();
+    if (kw) {
+      ui.saveSearchHistory(kw);
+    }
+    this.setData({ rawItems: [], items: [], cursor: "" });
+    return this.loadCatalog("", false);
+  },
+
+  onClearSearch() {
+    this.setData({ q: "", rawItems: [], items: [], cursor: "" });
+    return this.loadCatalog("", false);
+  },
+
+  onPickScene(e) {
+    const nextScene = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.scene) || "";
+    if (nextScene === this.data.scene) return;
+    this.setData({ scene: nextScene, rawItems: [], items: [], cursor: "" });
+    return this.loadCatalog("", false);
+  },
+
+  onPickCategory(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    const code = ds.code || "";
+    const name = ds.name || "全部好货";
+    const domId = ds.domId || "cat_side_ALL";
+    if (code === this.data.activeCategoryCode && name === this.data.activeCategoryName) return;
+    this.setData({
+      activeCategoryCode: code,
+      activeCategoryName: name,
+      activeSideScrollId: domId,
+      rawItems: [],
+      items: [],
+      cursor: "",
+    });
+    return this.loadCatalog("", false);
+  },
+
+  onPickSort(e) {
+    const sortBy = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.sort) || "DEFAULT";
+    if (sortBy === this.data.sortBy) return;
+    if (sortBy === "MOQ_ASC") {
+      this.setData({
+        sortBy,
+        items: sortCategoryItems(this.data.rawItems, sortBy),
+      });
+      return;
+    }
+    this.setData({ sortBy, rawItems: [], items: [], cursor: "" });
+    return this.loadCatalog("", false);
+  },
+
+  resetAllFilters() {
+    this.setData({
+      q: "",
+      scene: "",
+      sortBy: "DEFAULT",
+      activeCategoryCode: "",
+      activeCategoryName: "全部好货",
+      activeSideScrollId: "cat_side_ALL",
+      rawItems: [],
+      items: [],
+      cursor: "",
+    });
+    return this.loadCatalog("", false);
+  },
+
+  onScrollRefresh() {
+    return this.loadCatalog("", true);
+  },
+
+  onScrollBottom() {
+    if (this.data.cursor && !this.data.loadingMore && !this.data.loading) {
+      return this.loadCatalog(this.data.cursor, false);
+    }
+  },
+
+  onRetry() {
+    if (!this._metaLoaded) {
+      return this.loadMetaAndCatalog(this.data.activeCategoryCode, this.data.activeCategoryName);
+    }
+    return this.loadCatalog("", false);
+  },
+
+  onOpenDetail(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    if (!id) return;
+    ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+  },
+
+  onQuickAdd(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    const item = this.data.items.find((x) => x.id === id);
+    if (
+      item &&
+      item.scene === "WHOLESALE" &&
+      !item.soldOut &&
+      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      ui.api.session()
+    ) {
+      const self = /** @type {any} */ (this);
+      const orb = typeof self.selectComponent === "function" ? self.selectComponent("#flyOrb") : null;
+      if (orb && typeof orb.fly === "function") {
+        const pt = extractTouchPoint(e);
+        orb.fly(pt.x, pt.y);
+      }
+    }
+    return ui.quickAddToCart(this, e);
+  },
 });
