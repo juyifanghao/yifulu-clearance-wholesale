@@ -11,7 +11,7 @@
   </view>
 
   <view wx:elif="{{loading}}">
-    <page-skeleton rows="{{4}}" />
+    <page-skeleton variant="list" rows="{{4}}" />
   </view>
 
   <view wx:elif="{{loggedIn}}">
@@ -42,8 +42,18 @@
           <view class="cart-promo-fill {{primaryMixedBanner.satisfied ? 'cart-promo-fill-done' : ''}}" style="width: {{primaryMixedBanner.percent}}%;"></view>
         </view>
         <view class="flex-between cart-promo-foot">
-          <text class="text-2" style="font-size: 22rpx;">{{primaryMixedBanner.descText}}</text>
-          <text wx:if="{{primaryMixedBanner.satisfied}}" class="text-emerald font-bold" style="font-size: 22rpx;">已达标</text>
+          <text class="text-2 flex-1 ellipsis-1" style="font-size: 22rpx;">{{primaryMixedBanner.descText}}</text>
+          <text wx:if="{{primaryMixedBanner.satisfied}}" class="text-emerald font-bold shrink-0" style="font-size: 22rpx; margin-left: 12rpx;">已达标</text>
+          <view
+            wx:elif="{{primaryMixedBanner.merchantId}}"
+            class="cart-promo-go flex-row shrink-0"
+            hover-class="tap-fade"
+            data-merchant-id="{{primaryMixedBanner.merchantId}}"
+            bindtap="goShop"
+          >
+            <text>去凑单</text>
+            <t-icon name="chevron-right" size="24rpx" color="#F35B14" />
+          </view>
         </view>
       </view>
 
@@ -56,12 +66,13 @@
               data-merchant-id="{{group.merchantId}}"
               bindtap="toggleGroupSelect"
             >
-              <text wx:if="{{group.allSelected}}" class="chk-tick">✓</text>
+              <t-icon wx:if="{{group.allSelected}}" name="check" size="24rpx" color="#FFFFFF" />
             </view>
-            <view class="flex-row flex-1" style="gap: 10rpx;" data-merchant-id="{{group.merchantId}}" bindtap="goShop">
+            <view class="flex-row flex-1" style="gap: 10rpx;" hover-class="tap-fade" data-merchant-id="{{group.merchantId}}" bindtap="goShop">
+              <t-icon name="shop" size="30rpx" color="#F35B14" />
               <text class="cart-shop-name ellipsis-1">{{group.merchantName}}</text>
               <seller-badge source="{{group}}" />
-              <text class="text-3" style="font-size: 22rpx;">›</text>
+              <t-icon name="chevron-right" size="26rpx" color="#8F959E" />
             </view>
           </view>
           <text class="cart-group-sum tnum" wx:if="{{group.selectedCount > 0}}">已选 ¥{{group.selectedGoodsText}}</text>
@@ -74,57 +85,76 @@
           <text class="cart-group-mixed-txt flex-1 ellipsis-1">{{mp.descText}}</text>
         </view>
 
-        <!-- 商家内商品行 -->
-        <view wx:for="{{group.lines}}" wx:key="listingId" wx:for-item="line" class="cart-item-row">
-          <view
-            class="chk-circle {{line.selected ? 'chk-circle-checked' : ''}}"
-            data-id="{{line.listingId}}"
-            bindtap="toggleLineSelect"
+        <!-- 商家内商品行（左滑删除，防步进器误触） -->
+        <view class="cart-swipe-list">
+          <t-swipe-cell
+            wx:for="{{group.lines}}"
+            wx:key="listingId"
+            wx:for-item="line"
+            class="cart-swipe-cell"
           >
-            <text wx:if="{{line.selected}}" class="chk-tick">✓</text>
-          </view>
-          <image
-            class="cart-item-img"
-            src="{{line.thumb}}"
-            mode="aspectFill"
-            data-id="{{line.listingId}}"
-            bindtap="openDetail"
-          />
-          <view class="cart-item-info flex-1">
-            <view class="cart-item-title ellipsis-2" data-id="{{line.listingId}}" bindtap="openDetail">{{line.title}}</view>
-            <view class="cart-item-meta flex-row">
-              <text class="tag-outline" wx:if="{{line.specText}}">{{line.specText}}</text>
-              <text class="tag-orange">{{line.tierBadgeText}}</text>
-              <text class="cart-stock-warn" wx:if="{{line.lowStock}}">仅剩{{line.available}}{{line.unitText}}</text>
-            </view>
-            <view class="cart-status-warn" wx:if="{{line.statusText}}">{{line.statusText}}</view>
-            <view class="cart-item-foot flex-between">
-              <view class="jf-price">
-                <text class="jf-price-sym">¥</text>
-                <text class="jf-price-int cart-price-int">{{line.subtotalInt}}</text>
-                <text class="jf-price-dec">{{line.subtotalDec}}</text>
-              </view>
-              <view class="cart-item-ops flex-row">
-                <view class="qty-stepper">
-                  <view
-                    class="qty-btn {{line.qtyMinusDisabled ? 'qty-btn-disabled' : ''}}"
-                    data-id="{{line.listingId}}"
-                    data-dir="-1"
-                    bindtap="stepLineQty"
-                  >-</view>
-                  <text class="qty-num tnum">{{line.quantity}}</text>
-                  <view
-                    class="qty-btn"
-                    data-id="{{line.listingId}}"
-                    data-dir="1"
-                    bindtap="stepLineQty"
-                  >+</view>
+            <view class="cart-item-row">
+              <view
+                class="cart-chk-hit"
+                data-id="{{line.listingId}}"
+                bindtap="toggleLineSelect"
+              >
+                <view class="chk-circle {{line.selected ? 'chk-circle-checked' : ''}}">
+                  <t-icon wx:if="{{line.selected}}" name="check" size="24rpx" color="#FFFFFF" />
                 </view>
-                <view class="cart-del-btn" data-id="{{line.listingId}}" bindtap="removeLine">删</view>
+              </view>
+              <image
+                class="cart-item-img"
+                src="{{line.thumb}}"
+                mode="aspectFill"
+                data-id="{{line.listingId}}"
+                binderror="onLineImgError"
+                bindtap="openDetail"
+              />
+              <view class="cart-item-info flex-1">
+                <view class="cart-item-title ellipsis-2" hover-class="tap-fade" data-id="{{line.listingId}}" bindtap="openDetail">{{line.title}}</view>
+                <view class="cart-item-meta flex-row">
+                  <text class="tag-outline" wx:if="{{line.specText}}">{{line.specText}}</text>
+                  <text class="tag-orange">{{line.tierBadgeText}}</text>
+                  <text class="cart-stock-warn" wx:if="{{line.lowStock}}">仅剩{{line.available}}{{line.unitText}}</text>
+                </view>
+                <view class="cart-status-warn" wx:if="{{line.statusText}}">{{line.statusText}}</view>
+                <view class="cart-item-foot flex-between">
+                  <jf-price intText="{{line.subtotalInt}}" decText="{{line.subtotalDec}}" size="md" />
+                  <view class="cart-item-ops flex-row">
+                    <view class="qty-stepper">
+                      <view
+                        class="qty-btn {{line.qtyMinusDisabled ? 'qty-btn-disabled' : ''}}"
+                        hover-class="tap-scale"
+                        data-id="{{line.listingId}}"
+                        data-dir="-1"
+                        bindtap="stepLineQty"
+                      >-</view>
+                      <text class="qty-num tnum">{{line.quantity}}</text>
+                      <view
+                        class="qty-btn"
+                        hover-class="tap-scale"
+                        data-id="{{line.listingId}}"
+                        data-dir="1"
+                        bindtap="stepLineQty"
+                      >+</view>
+                    </view>
+                  </view>
+                </view>
+                <view class="cart-unit-sub tnum">单价 ¥{{line.unitPriceText}}/{{line.unitText}} · 每次加减 {{line.stepQty}}{{line.unitText}}</view>
               </view>
             </view>
-            <view class="cart-unit-sub tnum">单价 ¥{{line.unitPriceText}}/{{line.unitText}} · 每次加减 {{line.stepQty}}{{line.unitText}}</view>
-          </view>
+            <view
+              slot="right"
+              class="cart-swipe-del"
+              hover-class="tap-fade"
+              data-id="{{line.listingId}}"
+              bindtap="removeLine"
+            >
+              <t-icon name="delete" size="34rpx" color="#FFFFFF" />
+              <text>删除</text>
+            </view>
+          </t-swipe-cell>
         </view>
       </view>
 
@@ -136,7 +166,13 @@
         </view>
         <view wx:for="{{invalidLines}}" wx:key="listingId" wx:for-item="item" class="cart-item-row cart-item-invalid">
           <text class="tag-outline">失效</text>
-          <image class="cart-item-img cart-item-img-dim" src="{{item.thumb}}" mode="aspectFill" />
+          <image
+            class="cart-item-img cart-item-img-dim"
+            src="{{item.thumb}}"
+            mode="aspectFill"
+            data-id="{{item.listingId}}"
+            binderror="onLineImgError"
+          />
           <view class="cart-item-info flex-1">
             <view class="cart-item-title text-3 ellipsis-2">{{item.title}}</view>
             <view class="flex-between" style="margin-top: 10rpx;">
@@ -166,27 +202,24 @@
       </view>
 
       <view class="cart-bar flex-between">
-        <view class="flex-row" style="gap: 12rpx;" bindtap="toggleAllSelect">
+        <view class="flex-row" style="gap: 12rpx;" hover-class="tap-fade" bindtap="toggleAllSelect">
           <view class="chk-circle {{allChecked ? 'chk-circle-checked' : ''}}">
-            <text wx:if="{{allChecked}}" class="chk-tick">✓</text>
+            <t-icon wx:if="{{allChecked}}" name="check" size="24rpx" color="#FFFFFF" />
           </view>
           <text class="text-1 font-medium" style="font-size: 26rpx;">全选</text>
         </view>
 
         <view class="flex-row" style="gap: 18rpx;">
           <view class="flex-col" style="align-items: flex-end;">
-            <view class="flex-row" style="gap: 4rpx;">
+            <view class="flex-row" style="gap: 6rpx;">
               <text class="text-2" style="font-size: 22rpx;">合计:</text>
-              <view class="jf-price">
-                <text class="jf-price-sym">¥</text>
-                <text class="jf-price-int cart-total-int">{{selectedGoodsInt}}</text>
-                <text class="jf-price-dec">{{selectedGoodsDec}}</text>
-              </view>
+              <jf-price intText="{{selectedGoodsInt}}" decText="{{selectedGoodsDec}}" size="lg" />
             </view>
             <text class="text-3" style="font-size: 20rpx;">不含运费，以结算页试算为准</text>
           </view>
           <button
             class="btn-primary-orange cart-submit-btn"
+            hover-class="tap-scale"
             disabled="{{busy || !canSubmitCheckout}}"
             bindtap="goCheckout"
           >去结算({{selectedCount}})</button>

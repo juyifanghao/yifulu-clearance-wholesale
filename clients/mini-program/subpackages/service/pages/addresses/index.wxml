@@ -7,11 +7,12 @@
 
   <view class="addr-body">
     <view class="addr-toolbar">
-      <button class="btn-soft-orange flex-1 addr-tb-btn" disabled="{{busy}}" bindtap="onImportWechatAddress">
+      <button class="btn-soft-orange flex-1 addr-tb-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onImportWechatAddress">
         微信一键导入地址
       </button>
-      <button class="btn-primary-orange flex-1 addr-tb-btn" disabled="{{busy}}" bindtap="onOpenNew">
-        + 新增收货地址
+      <button class="btn-primary-orange flex-1 addr-tb-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onOpenNew">
+        <t-icon name="add" size="28rpx" color="#FFFFFF" />
+        <text>新增收货地址</text>
       </button>
     </view>
 
@@ -22,24 +23,29 @@
     />
 
     <view wx:for="{{addresses}}" wx:key="id" class="jf-card addr-card {{item.isDefault ? 'addr-card-default' : ''}}">
-      <view data-id="{{item.id}}" bindtap="onSelectAddress">
+      <view data-id="{{item.id}}" hover-class="tap-fade" bindtap="onSelectAddress">
         <view class="flex-row addr-head">
           <text class="addr-name">{{item.receiver}}</text>
           <text class="addr-phone tnum">{{item.phoneMasked || item.phone}}</text>
           <text wx:if="{{item.isDefault}}" class="tag-orange">默认</text>
-          <text wx:if="{{selectMode}}" class="addr-pick-hint">点击选用 ›</text>
+          <view wx:if="{{selectMode}}" class="addr-pick-hint flex-row">
+            <text>点击选用</text>
+            <t-icon name="chevron-right" size="24rpx" color="#D94608" />
+          </view>
         </view>
         <view class="addr-detail">{{item.address}}</view>
       </view>
 
       <view class="addr-actions">
-        <view class="flex-row" style="gap: 10rpx;" data-id="{{item.id}}" catchtap="onSetDefault">
-          <view class="addr-radio {{item.isDefault ? 'addr-radio-on' : ''}}">{{item.isDefault ? '✓' : ''}}</view>
+        <view class="flex-row" style="gap: 10rpx;" hover-class="tap-fade" data-id="{{item.id}}" catchtap="onSetDefault">
+          <view class="addr-radio {{item.isDefault ? 'addr-radio-on' : ''}}">
+            <t-icon wx:if="{{item.isDefault}}" name="check" size="22rpx" color="#FFFFFF" />
+          </view>
           <text class="text-2" style="font-size: 24rpx;">{{item.isDefault ? '默认地址' : '设为默认'}}</text>
         </view>
         <view class="flex-row" style="gap: 12rpx;">
-          <button class="btn-ghost btn-sm addr-act-btn" data-id="{{item.id}}" catchtap="onEdit">编辑</button>
-          <button class="btn-ghost btn-sm addr-act-btn addr-del-btn" data-id="{{item.id}}" catchtap="onDelete">删除</button>
+          <button class="btn-ghost btn-sm addr-act-btn" hover-class="tap-scale" data-id="{{item.id}}" catchtap="onEdit">编辑</button>
+          <button class="btn-ghost btn-sm addr-act-btn addr-del-btn" hover-class="tap-scale" data-id="{{item.id}}" catchtap="onDelete">删除</button>
         </view>
       </view>
     </view>
@@ -50,7 +56,9 @@
     <view class="sheet-panel" catchtap="onStopProp">
       <view class="flex-between addr-sheet-head">
         <text class="jf-section-title">{{editingId ? '编辑收货地址' : '新增收货地址'}}</text>
-        <button class="addr-sheet-close" bindtap="onCloseSheet">×</button>
+        <view class="addr-sheet-close flex-center" hover-class="tap-fade" bindtap="onCloseSheet">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
       </view>
 
       <view class="jf-form-row">

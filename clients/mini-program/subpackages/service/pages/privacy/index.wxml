@@ -31,25 +31,28 @@
       <text class="pv-phone">{{supportPhoneDisplay}}</text>
     </view>
 
-    <view class="pv-official-link" bindtap="onOpenOfficialContract">
-      查看微信官方《用户隐私保护指引》全文 ›
+    <view class="pv-official-link flex-center" hover-class="tap-fade" bindtap="onOpenOfficialContract">
+      <text>查看微信官方《用户隐私保护指引》全文</text>
+      <t-icon name="chevron-right" size="28rpx" color="#D94608" />
     </view>
   </view>
 
   <view wx:if="{{pending}}" class="pv-actions">
     <button
       class="btn-ghost pv-btn-half"
+      hover-class="tap-scale"
       bindtap="onDisagree"
     >暂不同意</button>
     <button
       id="agree-privacy-btn"
       class="btn-primary-orange pv-btn-half"
+      hover-class="tap-scale"
       open-type="agreePrivacyAuthorization"
       bindagreeprivacyauthorization="onAgree"
     >同意并继续</button>
   </view>
 
   <view wx:elif="{{!pending}}" class="pv-actions-single">
-    <button class="btn-soft-orange btn-block pv-btn-full" bindtap="navigateOut">我已知晓并返回</button>
+    <button class="btn-soft-orange btn-block pv-btn-full" hover-class="tap-scale" bindtap="navigateOut">我已知晓并返回</button>
   </view>
 </view>

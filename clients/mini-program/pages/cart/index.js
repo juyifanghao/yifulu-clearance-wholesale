@@ -94,6 +94,7 @@ function buildCartViewState(cart) {
         { title: line.title, category: line.skuCode },
         "WHOLESALE",
       );
+      const fallbackThumb = "/assets/flagship/prod-box.webp";
       const unitPriceCents = Number(line.unitPriceCents || 0);
       const subtotalCents =
         line.lineSubtotalCents !== undefined && line.lineSubtotalCents !== null
@@ -115,6 +116,7 @@ function buildCartViewState(cart) {
         merchantId: g.merchantId || line.merchantId || "",
         merchantName: g.merchantName || "",
         thumb,
+        fallbackThumb,
         specText,
         unitText: line.unit || "件",
         minQty,
@@ -159,7 +161,10 @@ function buildCartViewState(cart) {
 
     const mixedProgress = decorateMixedBanner(g.mixedProgress);
     if (!primaryMixedBanner && mixedProgress.length > 0) {
-      primaryMixedBanner = Object.assign({ merchantName: g.merchantName || "" }, mixedProgress[0]);
+      primaryMixedBanner = Object.assign(
+        { merchantName: g.merchantName || "", merchantId: g.merchantId || "" },
+        mixedProgress[0],
+      );
     }
     const groupSelectedCount = activeLines.filter((l) => l.selected).length;
     const allSelected = groupSelectedCount > 0 && groupSelectedCount === activeLines.length;
@@ -328,6 +333,26 @@ Page({
     const id = e.currentTarget.dataset.id || "";
     if (!id) return;
     ui.go(routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(id));
+  },
+
+  onLineImgError(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
+    if (!id) return;
+    const defaultFallback = "/assets/flagship/prod-box.webp";
+    const groups = (this.data.groups || []).map((g) => ({
+      ...g,
+      lines: (g.lines || []).map((ln) =>
+        ln.listingId === id && ln.thumb !== (ln.fallbackThumb || defaultFallback)
+          ? Object.assign({}, ln, { thumb: ln.fallbackThumb || defaultFallback })
+          : ln,
+      ),
+    }));
+    const invalidLines = (this.data.invalidLines || []).map((ln) =>
+      ln.listingId === id && ln.thumb !== (ln.fallbackThumb || defaultFallback)
+        ? Object.assign({}, ln, { thumb: ln.fallbackThumb || defaultFallback })
+        : ln,
+    );
+    this.setData({ groups, invalidLines });
   },
 
   findLineById(listingId) {

@@ -9,7 +9,7 @@
   </view>
 
   <view wx:elif="{{loading}}">
-    <page-skeleton rows="{{4}}" />
+    <page-skeleton variant="list" rows="{{4}}" />
   </view>
 
   <view wx:elif="{{loggedIn}}" class="ap-body">
@@ -126,11 +126,7 @@
         </view>
         <view class="ap-total-row flex-between">
           <text class="font-bold text-1">申请批复含税总额</text>
-          <view class="jf-price">
-            <text class="jf-price-sym">¥</text>
-            <text class="jf-price-int">{{sheet.payableInt}}</text>
-            <text class="jf-price-dec">{{sheet.payableDec}}</text>
-          </view>
+          <jf-price intText="{{sheet.payableInt}}" decText="{{sheet.payableDec}}" size="lg" />
         </view>
       </view>
 
@@ -150,8 +146,8 @@
 
     <!-- 吸底双按钮 -->
     <view wx:if="{{sheet}}" class="fixed-bottom-bar flex-between">
-      <button class="btn-soft-orange flex-1" bindtap="copySummary">一键复制报批摘要</button>
-      <button class="btn-primary-orange flex-1" open-type="share">转发微信给老板签批</button>
+      <button class="btn-soft-orange flex-1" hover-class="tap-scale" bindtap="copySummary">一键复制报批摘要</button>
+      <button class="btn-primary-orange flex-1" hover-class="tap-scale" open-type="share">转发微信给老板签批</button>
     </view>
   </view>
 </view>

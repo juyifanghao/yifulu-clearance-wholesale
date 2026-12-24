@@ -3,6 +3,8 @@
   "enablePullDownRefresh": true,
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
-    "page-skeleton": "/components/page-skeleton/index"
+    "page-skeleton": "/components/page-skeleton/index",
+    "jf-price": "/components/jf-price/index",
+    "t-icon": "tdesign-miniprogram/icon/icon"
   }
 }

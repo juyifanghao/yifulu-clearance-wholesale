@@ -58,11 +58,12 @@
       <view wx:if="{{item.redFlushReasonText}}" class="inv-warn-line">红冲说明：{{item.redFlushReasonText}}</view>
 
       <view class="inv-card-actions">
-        <button class="btn-ghost btn-sm inv-btn" data-order-id="{{item.orderId}}" bindtap="onGoOrderDetail">查看订单</button>
-        <button class="btn-soft-orange btn-sm inv-btn" data-id="{{item.id}}" bindtap="onOpenPreview">数电票面预览</button>
+        <button class="btn-ghost btn-sm inv-btn" hover-class="tap-scale" data-order-id="{{item.orderId}}" bindtap="onGoOrderDetail">查看订单</button>
+        <button class="btn-soft-orange btn-sm inv-btn" hover-class="tap-scale" data-id="{{item.id}}" bindtap="onOpenPreview">数电票面预览</button>
         <button
           wx:if="{{item.evidenceId}}"
           class="btn-emerald btn-sm inv-btn"
+          hover-class="tap-scale"
           data-evidence-id="{{item.evidenceId}}"
           bindtap="onDownloadPdf"
         >下载 PDF</button>
@@ -111,12 +112,20 @@
     </view>
   </view>
 
-  <!-- 旗舰 13% 数电增值税专用发票高保真预览抽屉 -->
-  <view wx:if="{{previewOpen && preview}}" class="sheet-mask" bindtap="onClosePreview">
-    <view class="sheet-panel inv-sheet" catchtap="onStopProp">
+  <!-- 旗舰 13% 数电增值税专用发票高保真预览抽屉（TDesign t-popup） -->
+  <t-popup
+    visible="{{previewOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onPreviewVisibleChange"
+  >
+    <view wx:if="{{preview}}" class="inv-popup-sheet">
       <view class="flex-between inv-sheet-head">
         <text class="jf-section-title">13% 数电发票高保真预览</text>
-        <button class="inv-sheet-close" bindtap="onClosePreview">×</button>
+        <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onClosePreview">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
       </view>
 
       <view class="vat-ticket tnum">
@@ -160,6 +169,7 @@
       <button
         wx:if="{{preview.evidenceId}}"
         class="btn-primary-orange btn-block inv-modal-submit"
+        hover-class="tap-scale"
         disabled="{{busy}}"
         data-evidence-id="{{preview.evidenceId}}"
         bindtap="onDownloadPdf"
@@ -168,14 +178,22 @@
         发票核发完成后将在此提供 PDF 原件预览与下载
       </view>
     </view>
-  </view>
+  </t-popup>
 
-  <!-- 新增/编辑开票抬头抽屉 -->
-  <view wx:if="{{profileSheetOpen}}" class="sheet-mask" bindtap="onCloseProfileSheet">
-    <scroll-view scroll-y="true" class="sheet-panel inv-sheet" catchtap="onStopProp">
+  <!-- 新增/编辑开票抬头抽屉（TDesign t-popup） -->
+  <t-popup
+    visible="{{profileSheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onProfileSheetVisibleChange"
+  >
+    <scroll-view scroll-y="true" class="inv-popup-sheet">
       <view class="flex-between inv-sheet-head">
         <text class="jf-section-title">{{editingProfileId ? '编辑开票抬头' : '新增开票抬头'}}</text>
-        <button class="inv-sheet-close" bindtap="onCloseProfileSheet">×</button>
+        <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onCloseProfileSheet">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
       </view>
 
       <view class="inv-chip-row">
@@ -219,16 +237,24 @@
       </view>
 
       <view wx:if="{{formError}}" class="inv-inline-err">{{formError}}</view>
-      <button class="btn-primary-orange btn-block inv-modal-submit" disabled="{{busy}}" bindtap="onSaveProfile">保存开票抬头</button>
+      <button class="btn-primary-orange btn-block inv-modal-submit" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSaveProfile">保存开票抬头</button>
     </scroll-view>
-  </view>
+  </t-popup>
 
-  <!-- 发起订单开票抽屉 -->
-  <view wx:if="{{requestSheetOpen}}" class="sheet-mask" bindtap="onCloseRequestSheet">
-    <scroll-view scroll-y="true" class="sheet-panel inv-sheet" catchtap="onStopProp">
+  <!-- 发起订单开票抽屉（TDesign t-popup） -->
+  <t-popup
+    visible="{{requestSheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onRequestSheetVisibleChange"
+  >
+    <scroll-view scroll-y="true" class="inv-popup-sheet">
       <view class="flex-between inv-sheet-head">
         <text class="jf-section-title">申请开具电子发票</text>
-        <button class="inv-sheet-close" bindtap="onCloseRequestSheet">×</button>
+        <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onCloseRequestSheet">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
       </view>
 
       <view class="inv-profile-pick">
@@ -275,7 +301,7 @@
 
       <view wx:if="{{sheetError}}" class="inv-inline-err">{{sheetError}}</view>
       <view wx:if="{{requestError}}" class="inv-inline-err">{{requestError}}</view>
-      <button class="btn-primary-orange btn-block inv-modal-submit" disabled="{{busy}}" bindtap="onSubmitInvoiceRequest">提交开票申请</button>
+      <button class="btn-primary-orange btn-block inv-modal-submit" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitInvoiceRequest">提交开票申请</button>
     </scroll-view>
-  </view>
+  </t-popup>
 </view>

@@ -15,9 +15,9 @@ const {
 const ORDER_TABS = [
   { key: "ALL", code: "", label: "全部", stateFilter: "" },
   { key: "PENDING_PAYMENT", code: "PENDING_PAYMENT", label: "待付款", stateFilter: "PENDING_PAYMENT" },
-  { key: "ACTIVE", code: "ACTIVE", label: "待自提·收货", stateFilter: "ACTIVE" },
-  { key: "COMPLETED", code: "COMPLETED", label: "已完成·开票", stateFilter: "COMPLETED" },
-  { key: "QUOTES", code: "QUOTES", label: "议价·看货", stateFilter: "" },
+  { key: "ACTIVE", code: "ACTIVE", label: "待收提", stateFilter: "ACTIVE" },
+  { key: "COMPLETED", code: "COMPLETED", label: "已完成", stateFilter: "COMPLETED" },
+  { key: "QUOTES", code: "QUOTES", label: "议价", stateFilter: "" },
 ];
 
 /** @type {WeakMap<object, ReturnType<typeof ordersHub.createOrdersLoadGuard>>} */

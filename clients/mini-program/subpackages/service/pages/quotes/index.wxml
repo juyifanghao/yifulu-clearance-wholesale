@@ -66,12 +66,14 @@
         <button
           wx:if="{{item.orderId}}"
           class="btn-ghost btn-sm qt-btn"
+          hover-class="tap-scale"
           data-order-id="{{item.orderId}}"
           bindtap="onOpenOrder"
         >查看关联订单</button>
         <button
           wx:if="{{item.canWithdraw}}"
           class="btn-ghost btn-sm qt-btn"
+          hover-class="tap-scale"
           disabled="{{busy}}"
           data-id="{{item.id}}"
           bindtap="onWithdrawQuote"
@@ -79,6 +81,7 @@
         <button
           wx:if="{{item.canAcceptAndBuy || item.canBuy}}"
           class="btn-indigo btn-sm qt-btn"
+          hover-class="tap-scale"
           disabled="{{busy}}"
           data-id="{{item.id}}"
           bindtap="onAcceptQuote"
@@ -126,12 +129,14 @@
       <view class="qt-actions">
         <button
           class="btn-soft-orange btn-sm qt-btn"
+          hover-class="tap-scale"
           data-phone="{{item.contactPhone}}"
           bindtap="onCallWarehouse"
         >联系仓管</button>
         <button
           wx:if="{{item.canCancel}}"
           class="btn-ghost btn-sm qt-btn"
+          hover-class="tap-scale"
           disabled="{{busy}}"
           data-id="{{item.id}}"
           bindtap="onCancelAppointment"

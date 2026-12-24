@@ -9,7 +9,7 @@
   </view>
 
   <view wx:elif="{{loading}}">
-    <page-skeleton rows="{{5}}" />
+    <page-skeleton variant="list" rows="{{5}}" />
   </view>
 
   <view wx:elif="{{loggedIn}}">
@@ -205,7 +205,7 @@
         </view>
         <view class="od-sum-total flex-between">
           <text class="font-bold">可开票实付净额</text>
-          <text class="text-price font-bold" style="font-size: 36rpx;">¥{{order.netInvoiceableText}}</text>
+          <jf-price cents="{{order.netInvoiceableCents}}" size="lg" />
         </view>
         <view class="od-meta-rows">
           <view class="text-3" style="font-size: 22rpx;">下单时间：{{order.createdText}}</view>
@@ -221,17 +221,20 @@
       <button
         wx:if="{{order.state === 'PENDING_PAYMENT'}}"
         class="btn-ghost"
+        hover-class="tap-scale"
         disabled="{{busy}}"
         bindtap="cancelOrder"
       >取消订单</button>
       <button
         wx:if="{{canApplyAfterSales}}"
         class="btn-soft-orange flex-1"
+        hover-class="tap-scale"
         bindtap="goAfterSales"
       >申请售后 / 子资产退差</button>
       <button
         wx:if="{{order.paymentState === 'PAID'}}"
         class="btn-emerald flex-1"
+        hover-class="tap-scale"
         bindtap="goInvoices"
       >{{invoice && invoice.state === 'ISSUED' ? '查看13%专票' : '开具13%净额专票'}}</button>
     </view>
