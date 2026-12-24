@@ -1,1 +1,252 @@
-/* 尾货清仓 页面样式（待 Wave B 全量替换） */
+.cl-page {
+  padding-bottom: 48rpx;
+}
+
+.cl-hero {
+  background: linear-gradient(135deg, #1E2452 0%, #252E62 55%, #3B369E 100%);
+  color: #FFFFFF;
+  padding: 32rpx 28rpx 34rpx;
+}
+
+.cl-hero-badge {
+  display: inline-block;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background-color: rgba(255, 255, 255, 0.16);
+  font-size: 20rpx;
+  font-weight: 700;
+  letter-spacing: 1rpx;
+}
+
+.cl-hero-title {
+  margin-top: 14rpx;
+  font-size: 38rpx;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.cl-hero-sub {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.cl-sell-row {
+  margin-top: 22rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 20rpx;
+  border-radius: var(--radius-md);
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.cl-sell-item {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #EEF2FF;
+}
+
+.cl-sell-dot {
+  color: #34D399;
+  font-size: 14rpx;
+}
+
+.cl-filter-wrap {
+  background-color: #FFFFFF;
+  border-bottom: 1rpx solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.cl-filter-scroll {
+  white-space: nowrap;
+  padding: 18rpx 20rpx 12rpx;
+}
+
+.cl-filter-row {
+  display: inline-flex;
+  gap: 12rpx;
+}
+
+.cl-chip {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background-color: var(--bg-input);
+  color: var(--text-2);
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.cl-chip-active {
+  background-color: var(--indigo-cl);
+  color: #FFFFFF;
+}
+
+.cl-sort-row {
+  display: flex;
+  align-items: center;
+  gap: 36rpx;
+  padding: 10rpx 24rpx 16rpx;
+}
+
+.cl-sort-item {
+  font-size: 24rpx;
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.cl-sort-active {
+  color: var(--indigo-btn);
+  font-weight: 700;
+}
+
+.cl-empty {
+  padding: 100rpx 32rpx;
+}
+
+.cl-list {
+  padding: 20rpx 20rpx 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+}
+
+.cl-card {
+  background-color: #FFFFFF;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.cl-card-media {
+  position: relative;
+  width: 100%;
+  height: 360rpx;
+  background-color: #F1F5F9;
+}
+
+.cl-card-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cl-card-badges {
+  position: absolute;
+  top: 16rpx;
+  left: 16rpx;
+  display: flex;
+  gap: 10rpx;
+}
+
+.cl-badge-mode {
+  padding: 6rpx 14rpx;
+  border-radius: 8rpx;
+  background-color: rgba(37, 46, 98, 0.92);
+  color: #FFFFFF;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.cl-badge-cond {
+  padding: 6rpx 14rpx;
+  border-radius: 8rpx;
+  background-color: rgba(243, 91, 20, 0.92);
+  color: #FFFFFF;
+  font-size: 20rpx;
+  font-weight: 700;
+}
+
+.cl-soldout-mask {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.55);
+  color: #FFFFFF;
+  font-size: 30rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cl-card-body {
+  padding: 20rpx 22rpx 22rpx;
+}
+
+.cl-card-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: var(--text-1);
+  line-height: 1.4;
+}
+
+.cl-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 12rpx;
+}
+
+.cl-card-loc {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: var(--text-3);
+}
+
+.cl-card-foot {
+  margin-top: 16rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cl-price-box {
+  display: flex;
+  align-items: baseline;
+  color: var(--red-price);
+}
+
+.cl-price-sym {
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.cl-price-int {
+  font-size: 40rpx;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.cl-price-dec {
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.cl-price-unit {
+  font-size: 22rpx;
+  color: var(--text-3);
+  margin-left: 4rpx;
+}
+
+.cl-cta-btn {
+  padding: 14rpx 26rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #5B54EE 0%, var(--indigo-btn) 100%);
+  color: #FFFFFF;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.cl-footer-hint {
+  text-align: center;
+  padding: 20rpx 0 12rpx;
+  font-size: 22rpx;
+  color: var(--text-3);
+}
