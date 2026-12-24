@@ -1,1 +1,148 @@
-/* 收货地址 页面样式（待 Wave B 全量替换） */
+.addr-page {
+  padding-bottom: calc(56rpx + env(safe-area-inset-bottom));
+}
+
+.addr-select-tip {
+  padding: 16rpx 24rpx;
+  background: var(--orange-light);
+  color: var(--orange-deep);
+  font-size: 24rpx;
+  font-weight: 600;
+  text-align: center;
+}
+
+.addr-body {
+  padding: 20rpx 24rpx;
+}
+
+.addr-toolbar {
+  display: flex;
+  gap: 14rpx;
+  margin-bottom: 20rpx;
+}
+
+button.addr-tb-btn {
+  width: auto;
+  margin: 0;
+  padding: 0 20rpx;
+  font-size: 26rpx;
+}
+
+.addr-card {
+  margin-bottom: 18rpx;
+  border: 2rpx solid transparent;
+}
+
+.addr-card-default {
+  border-color: var(--orange-border);
+}
+
+.addr-head {
+  gap: 14rpx;
+  align-items: center;
+}
+
+.addr-name {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.addr-phone {
+  font-size: 26rpx;
+  color: var(--text-2);
+}
+
+.addr-pick-hint {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: var(--orange-deep);
+  font-weight: 600;
+}
+
+.addr-detail {
+  margin-top: 10rpx;
+  font-size: 26rpx;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.addr-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid var(--line);
+}
+
+.addr-radio {
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 999rpx;
+  border: 2rpx solid #CBD5E1;
+  background: #FFFFFF;
+  color: #FFFFFF;
+  font-size: 22rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.addr-radio-on {
+  background: var(--orange-main);
+  border-color: var(--orange-main);
+}
+
+button.addr-act-btn {
+  width: auto;
+  margin: 0;
+  padding: 0 22rpx;
+}
+
+button.addr-del-btn {
+  color: #DC2626;
+}
+
+.addr-sheet-head {
+  margin-bottom: 16rpx;
+}
+
+button.addr-sheet-close {
+  margin: 0;
+  padding: 0;
+  width: 56rpx;
+  height: 56rpx;
+  line-height: 52rpx;
+  border-radius: 999rpx;
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font-size: 36rpx;
+  border: none;
+}
+
+button.addr-sheet-close::after {
+  border: none;
+}
+
+.addr-region-val {
+  font-size: 26rpx;
+  color: var(--text-1);
+}
+
+.addr-def-row {
+  padding: 20rpx 0 8rpx;
+}
+
+.addr-inline-err {
+  margin: 12rpx 0;
+  font-size: 24rpx;
+  color: #B91C1C;
+}
+
+button.addr-save-btn {
+  width: 100%;
+  margin: 20rpx 0 0;
+}

@@ -1,5 +1,9 @@
 {
-  "navigationBarTitleText": "售后服务",
+  "navigationBarTitleText": "售后与子资产退差",
+  "navigationBarBackgroundColor": "#FFFFFF",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F5F6F8",
+  "enablePullDownRefresh": true,
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index"

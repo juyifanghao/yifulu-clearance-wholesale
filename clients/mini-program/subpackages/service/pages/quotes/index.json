@@ -1,5 +1,9 @@
 {
-  "navigationBarTitleText": "询价与预约",
+  "navigationBarTitleText": "清仓议价与看货预约",
+  "navigationBarBackgroundColor": "#FFFFFF",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F5F6F8",
+  "enablePullDownRefresh": true,
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index"
