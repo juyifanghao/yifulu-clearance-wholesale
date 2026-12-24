@@ -1,5 +1,5 @@
 {
-  "navigationBarTitleText": "采购审批单",
+  "navigationBarTitleText": "采购预算报批单",
   "usingComponents": {
     "state-panel": "/components/state-panel/index",
     "page-skeleton": "/components/page-skeleton/index"

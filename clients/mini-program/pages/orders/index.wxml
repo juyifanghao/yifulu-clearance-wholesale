@@ -1,6 +1,210 @@
-<view class="page-shell page-pad">
-  <view class="jf-card">
-    <text class="jf-section-title">{{title}}</text>
-    <view class="text-2" style="margin-top: 12rpx; font-size: 26rpx;">{{subtitle}}</view>
+<view class="page-shell orders-page">
+  <!-- 顶部 5 大筛选 Tab -->
+  <view class="order-tabs-bar">
+    <view
+      wx:for="{{tabs}}"
+      wx:key="key"
+      class="ord-tab-item {{activeTab === item.key ? 'ord-tab-active' : ''}}"
+      data-key="{{item.key}}"
+      bindtap="pickTab"
+    >
+      <text class="ord-tab-lbl">{{item.label}}</text>
+      <text wx:if="{{item.key === 'PENDING_PAYMENT' && tabCounts.PENDING_PAYMENT > 0}}" class="ord-tab-badge">{{tabCounts.PENDING_PAYMENT}}</text>
+      <text wx:if="{{item.key === 'ACTIVE' && tabCounts.ACTIVE > 0}}" class="ord-tab-badge">{{tabCounts.ACTIVE}}</text>
+      <text wx:if="{{item.key === 'QUOTES' && quoteBadge > 0}}" class="ord-tab-badge">{{quoteBadge}}</text>
+    </view>
+  </view>
+
+  <view wx:if="{{!loggedIn}}" class="orders-state-wrap">
+    <state-panel
+      title="登录后查看采购订单"
+      desc="实时跟踪支付倒计时、8位自提核销码、子资产退差与13%专票"
+      actionText="微信一键登录"
+      bindaction="goLogin"
+    />
+  </view>
+
+  <view wx:elif="{{loading}}">
+    <page-skeleton rows="{{4}}" />
+  </view>
+
+  <view wx:elif="{{loggedIn}}">
+    <view wx:if="{{error}}" class="jf-error-banner">
+      <text>{{error}}</text>
+    </view>
+
+    <!-- 前 4 个订单列表 Tab -->
+    <view wx:if="{{activeTab !== 'QUOTES'}}" class="orders-list">
+      <view wx:if="{{orders.length === 0}}" class="orders-state-wrap">
+        <state-panel
+          title="暂无相关订单"
+          desc="去首页挑选源头批发好货或企业清仓特价资产"
+          actionText="去首页逛逛"
+          bindaction="goHome"
+        />
+      </view>
+
+      <view wx:for="{{orders}}" wx:key="id" class="ord-card">
+        <view class="ord-card-head flex-between" data-id="{{item.id}}" bindtap="goOrderDetail">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="tag-indigo" wx:if="{{item.isClearance}}">清仓</text>
+            <text class="tag-orange" wx:if="{{!item.isClearance && item.sceneText}}">{{item.sceneText}}</text>
+            <text class="ord-no tnum">订单 {{item.shortNo}}</text>
+          </view>
+          <text class="ord-state">{{item.stateText}}</text>
+        </view>
+
+        <view class="ord-card-body flex-row" data-id="{{item.id}}" bindtap="goOrderDetail">
+          <view class="ord-thumbs flex-row">
+            <image
+              wx:for="{{item.thumbs}}"
+              wx:key="lineId"
+              wx:for-item="th"
+              class="ord-thumb"
+              src="{{th.thumb}}"
+              mode="aspectFill"
+            />
+          </view>
+          <view class="flex-1 ord-meta">
+            <view class="ord-title ellipsis-2">{{item.title}}</view>
+            <view class="ord-sub tnum">{{item.createdText}} · 共 {{item.totalQty}} 件</view>
+          </view>
+        </view>
+
+        <!-- 待自提 8 位核销码高亮条 -->
+        <view wx:if="{{item.pickupCode}}" class="ord-pickup-bar flex-between">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="tag-emerald">自提核销码</text>
+            <text class="ord-pickup-code tnum">{{item.pickupCodeDisplay}}</text>
+          </view>
+          <button
+            class="btn-reset ord-copy-btn"
+            data-code="{{item.pickupCode}}"
+            bindtap="copyPickupCode"
+          >复制</button>
+        </view>
+
+        <!-- 部分退款差价提示 -->
+        <view wx:if="{{item.refundedCents > 0}}" class="ord-refund-bar tnum">
+          已退差价 ¥{{item.refundedText}} · 可开票实付净额 ¥{{item.netText}}
+        </view>
+        <view wx:if="{{item.heldRefundCents > 0}}" class="ord-hold-bar tnum">
+          售后处理中（冻结退款 ¥{{item.heldRefundText}}）
+        </view>
+
+        <view class="ord-card-foot flex-between">
+          <view class="flex-row" style="gap: 6rpx;">
+            <text class="text-2" style="font-size: 22rpx;">{{item.refundedCents > 0 ? '实付净额' : '应付总额'}}</text>
+            <view class="jf-price">
+              <text class="jf-price-sym">¥</text>
+              <text class="jf-price-int ord-price-int">{{item.netInt}}</text>
+              <text class="jf-price-dec">{{item.netDec}}</text>
+            </view>
+          </view>
+
+          <view class="ord-actions flex-row">
+            <button
+              wx:if="{{item.isPendingPay && !item.payExpired}}"
+              class="btn-primary-orange btn-sm"
+              data-id="{{item.id}}"
+              bindtap="goOrderDetail"
+            >去支付</button>
+            <button
+              wx:if="{{item.isActive}}"
+              class="btn-primary-orange btn-sm"
+              data-id="{{item.id}}"
+              bindtap="goOrderDetail"
+            >{{item.isPickup ? '查看提货码' : '确认签收'}}</button>
+            <button
+              wx:if="{{item.canOpenPartialClaim}}"
+              class="btn-soft-orange btn-sm"
+              data-id="{{item.id}}"
+              bindtap="goAfterSales"
+            >子资产退差</button>
+            <button
+              wx:if="{{item.canOpenInvoice}}"
+              class="btn-emerald btn-sm"
+              data-id="{{item.id}}"
+              bindtap="goInvoices"
+            >{{item.hasIssuedInvoice ? '查看专票' : '开13%专票'}}</button>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{loadingMore}}" class="ord-more-tip">正在加载更多订单...</view>
+      <view wx:if="{{!hasMore && orders.length > 0}}" class="ord-more-tip">已展示全部订单</view>
+    </view>
+
+    <!-- 第 5 个 Tab：议价 · 看货 -->
+    <view wx:if="{{activeTab === 'QUOTES'}}" class="orders-list">
+      <view wx:if="{{quotesEmpty}}" class="orders-state-wrap">
+        <state-panel
+          title="暂无议价或看货预约"
+          desc="在清仓批次详情页可发起在线议价或预约到仓实地看货"
+          actionText="前往议价中心"
+          bindaction="goQuotesCenter"
+        />
+      </view>
+
+      <view wx:if="{{quotes.length > 0}}" class="ord-section-label">清仓议价单 ({{quotes.length}})</view>
+      <view wx:for="{{quotes}}" wx:key="id" class="ord-card">
+        <view class="ord-card-head flex-between">
+          <text class="ord-no tnum">议价单 {{item.shortNo}}</text>
+          <text class="ord-state">{{item.stateText}}</text>
+        </view>
+        <view class="ord-quote-body">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="tag-indigo">{{item.saleModeText}}</text>
+            <text class="text-2 tnum" style="font-size: 24rpx;">数量 {{item.quantity}}</text>
+          </view>
+          <view wx:if="{{item.message}}" class="ord-sub">{{item.message}}</view>
+          <view class="ord-sub tnum" wx:if="{{item.expiresText}}">有效期至 {{item.expiresText}}</view>
+        </view>
+        <view class="ord-card-foot flex-between">
+          <view class="flex-row" style="gap: 6rpx;">
+            <text class="text-2" style="font-size: 22rpx;">核准/出价</text>
+            <view class="jf-price">
+              <text class="jf-price-sym">¥</text>
+              <text class="jf-price-int ord-price-int">{{item.totalInt}}</text>
+              <text class="jf-price-dec">{{item.totalDec}}</text>
+            </view>
+          </view>
+          <view class="ord-actions flex-row">
+            <button
+              wx:if="{{item.canAccept}}"
+              class="btn-primary-orange btn-sm"
+              disabled="{{busy}}"
+              data-id="{{item.id}}"
+              bindtap="acceptQuoteToOrder"
+            >按核准价转订单</button>
+            <button
+              wx:if="{{item.orderId}}"
+              class="btn-soft-orange btn-sm"
+              data-id="{{item.orderId}}"
+              bindtap="goOrderDetail"
+            >查看订单</button>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{appointments.length > 0}}" class="ord-section-label">到仓看货预约 ({{appointments.length}})</view>
+      <view wx:for="{{appointments}}" wx:key="id" class="ord-card">
+        <view class="ord-card-head flex-between">
+          <text class="ord-no tnum">预约单 {{item.shortNo}}</text>
+          <text class="{{item.isAccepted ? 'ord-state-ok' : 'ord-state'}}">{{item.stateText}}</text>
+        </view>
+        <view class="ord-quote-body">
+          <view class="ord-sub tnum">预约时间：{{item.requestedText || '待协商'}}</view>
+          <view wx:if="{{item.message}}" class="ord-sub">留言：{{item.message}}</view>
+          <view wx:if="{{item.reply}}" class="ord-pickup-bar" style="margin-top: 12rpx;">
+            <text class="text-emerald font-bold" style="font-size: 22rpx;">仓库回复：{{item.reply}}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="ord-quotes-link" bindtap="goQuotesCenter">
+        <text class="text-orange font-bold" style="font-size: 26rpx;">进入完整议价与看货中心 ›</text>
+      </view>
+    </view>
   </view>
 </view>

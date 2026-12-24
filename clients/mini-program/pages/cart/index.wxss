@@ -1,1 +1,314 @@
-/* 购物车 页面样式（待 Wave B 全量替换） */
+.cart-page {
+  padding-bottom: 240rpx;
+}
+
+.cart-guest-wrap,
+.cart-empty-wrap {
+  padding: 60rpx 24rpx;
+}
+
+.cart-body {
+  padding: 18rpx 20rpx 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+/* 混批满减进度条卡 */
+.cart-promo-card {
+  background: linear-gradient(135deg, #FFF5EC 0%, #FFFFFF 100%);
+  border: 1rpx solid var(--orange-border);
+  border-radius: var(--radius-lg);
+  padding: 20rpx 22rpx;
+  box-shadow: var(--shadow-card);
+}
+
+.cart-promo-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--orange-deep);
+}
+
+.cart-promo-ratio {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: var(--orange-main);
+}
+
+.cart-promo-track {
+  margin-top: 14rpx;
+  height: 12rpx;
+  border-radius: var(--radius-pill);
+  background-color: #FFE4D4;
+  overflow: hidden;
+}
+
+.cart-promo-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #FF944D 0%, #F35B14 100%);
+  transition: width 0.25s ease;
+}
+
+.cart-promo-fill-done {
+  background: linear-gradient(90deg, #10B981 0%, #059669 100%);
+}
+
+.cart-promo-foot {
+  margin-top: 10rpx;
+}
+
+/* 商家分组卡 */
+.cart-group-card {
+  background-color: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 20rpx;
+  box-shadow: var(--shadow-card);
+}
+
+.cart-group-head {
+  padding-bottom: 16rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.cart-shop-name {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.cart-group-sum {
+  font-size: 22rpx;
+  color: var(--text-2);
+  flex-shrink: 0;
+  margin-left: 12rpx;
+}
+
+.cart-group-mixed {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-top: 14rpx;
+  padding: 10rpx 14rpx;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-muted);
+}
+
+.cart-group-mixed-txt {
+  font-size: 22rpx;
+  color: var(--text-2);
+}
+
+/* 商品行 */
+.cart-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.cart-item-row:last-child {
+  border-bottom: none;
+  padding-bottom: 4rpx;
+}
+
+.chk-circle {
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 50%;
+  border: 2rpx solid #C5CAD3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 44rpx;
+  background-color: #FFFFFF;
+}
+
+.cart-group-head .chk-circle,
+.cart-bar .chk-circle {
+  margin-top: 0;
+}
+
+.chk-circle-checked {
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-main) 100%);
+  border-color: var(--orange-main);
+}
+
+.chk-tick {
+  color: #FFFFFF;
+  font-size: 22rpx;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.cart-item-img {
+  width: 148rpx;
+  height: 148rpx;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-muted);
+  flex-shrink: 0;
+}
+
+.cart-item-img-dim {
+  opacity: 0.55;
+}
+
+.cart-item-info {
+  min-width: 0;
+}
+
+.cart-item-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-1);
+  line-height: 1.38;
+}
+
+.cart-item-meta {
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin-top: 8rpx;
+}
+
+.cart-stock-warn {
+  font-size: 20rpx;
+  color: var(--red-price);
+  font-weight: 600;
+}
+
+.cart-status-warn {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #B45309;
+  font-weight: 600;
+}
+
+.cart-item-foot {
+  margin-top: 14rpx;
+  gap: 12rpx;
+}
+
+.cart-price-int {
+  font-size: 34rpx;
+}
+
+.cart-item-ops {
+  gap: 10rpx;
+  flex-shrink: 0;
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1rpx solid #E2E5EC;
+  border-radius: 12rpx;
+  overflow: hidden;
+  background-color: #FFFFFF;
+}
+
+.qty-btn {
+  width: 48rpx;
+  height: 48rpx;
+  background-color: #F7F8FA;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.qty-btn-disabled {
+  color: #C5CAD3;
+}
+
+.qty-num {
+  min-width: 60rpx;
+  padding: 0 8rpx;
+  text-align: center;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.cart-del-btn {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 12rpx;
+  background-color: var(--bg-muted);
+  color: var(--text-3);
+  font-size: 22rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cart-unit-sub {
+  margin-top: 8rpx;
+  font-size: 20rpx;
+  color: var(--text-3);
+}
+
+.cart-invalid-card {
+  opacity: 0.92;
+}
+
+.cart-item-invalid {
+  align-items: center;
+}
+
+/* 底部结算与报批双操作栏 */
+.cart-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background-color: #FFFFFF;
+  box-shadow: 0 -6rpx 24rpx rgba(15, 23, 42, 0.06);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.cart-approval-strip {
+  padding: 14rpx 24rpx;
+  background-color: var(--indigo-light);
+  border-top: 1rpx solid var(--indigo-border);
+  border-bottom: 1rpx solid var(--indigo-border);
+}
+
+.cart-approval-txt {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: var(--indigo-cl);
+}
+
+.cart-share-link {
+  font-size: 22rpx;
+  color: var(--indigo-btn);
+  font-weight: 600;
+  padding: 0 8rpx;
+}
+
+.cart-hint-bar {
+  padding: 8rpx 24rpx;
+  background-color: #FFFBEB;
+  color: #B45309;
+  font-size: 22rpx;
+}
+
+.cart-bar {
+  padding: 16rpx 24rpx;
+}
+
+.cart-total-int {
+  font-size: 38rpx;
+}
+
+button.cart-submit-btn {
+  height: 78rpx;
+  padding: 0 34rpx;
+  font-size: 28rpx;
+  flex-shrink: 0;
+}

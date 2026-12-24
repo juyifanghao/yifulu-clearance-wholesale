@@ -1,6 +1,267 @@
-<view class="page-shell page-pad">
-  <view class="jf-card">
-    <text class="jf-section-title">{{title}}</text>
-    <view class="text-2" style="margin-top: 12rpx; font-size: 26rpx;">{{subtitle}}</view>
+<view class="page-shell od-page">
+  <view wx:if="{{!loggedIn}}" class="od-state-wrap">
+    <state-panel
+      title="登录后查看订单详情"
+      desc="查看支付状态、8位自提核销码、物流轨迹与电子采购单"
+      actionText="微信一键登录"
+      bindaction="goLogin"
+    />
+  </view>
+
+  <view wx:elif="{{loading}}">
+    <page-skeleton rows="{{5}}" />
+  </view>
+
+  <view wx:elif="{{loggedIn}}">
+    <view wx:if="{{error}}" class="jf-error-banner">
+      <text>{{error}}</text>
+    </view>
+
+    <view wx:if="{{!order && !loading}}" class="od-state-wrap">
+      <state-panel
+        title="未找到该订单"
+        desc="请检查订单编号或返回订单列表刷新"
+        actionText="重新加载"
+        bindaction="loadOrder"
+      />
+    </view>
+
+    <view wx:if="{{order}}" class="od-body">
+      <!-- 状态进度头 -->
+      <view class="od-hero-card">
+        <view class="flex-between">
+          <view class="flex-row" style="gap: 10rpx;">
+            <text class="od-hero-state">{{order.stateText}}</text>
+            <text class="od-hero-badge" wx:if="{{order.deliveryBadge}}">{{order.deliveryBadge}}</text>
+          </view>
+          <text class="od-hero-no tnum" bindtap="copyOrderNo">{{order.shortNo}} 复制</text>
+        </view>
+        <view wx:if="{{order.state === 'PENDING_PAYMENT' && countdownText}}" class="od-countdown tnum">
+          支付剩余时间：{{countdownText}}
+        </view>
+        <view wx:if="{{order.progressSteps.length > 0}}" class="od-steps">
+          <view
+            wx:for="{{order.progressSteps}}"
+            wx:key="label"
+            class="od-step {{item.status === 'done' ? 'od-step-done' : ''}} {{item.status === 'current' ? 'od-step-cur' : ''}}"
+          >
+            <view class="od-step-dot"></view>
+            <text class="od-step-lbl">{{item.label}}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 待自提 8 位核销码大字卡 -->
+      <view wx:if="{{primaryPickupCode}}" class="od-pickup-card">
+        <view class="flex-between">
+          <text class="tag-emerald">自营仓提货核销码</text>
+          <button class="btn-emerald btn-sm" data-code="{{primaryPickupCode}}" bindtap="copyPickupCode">一键复制</button>
+        </view>
+        <view class="od-pickup-big tnum">{{primaryPickupCodeDisplay}}</view>
+        <view class="od-pickup-meta" wx:if="{{order.pickupPointName}}">{{order.pickupPointName}}</view>
+        <view class="od-pickup-meta" wx:if="{{order.pickupAddress}}">{{order.pickupAddress}}</view>
+        <view class="od-pickup-meta tnum" wx:if="{{order.pickupPointHours || order.pickupPointPhone}}">
+          {{order.pickupPointHours}} {{order.pickupPointPhone}}
+        </view>
+      </view>
+
+      <!-- 收货 / 自提地址卡 -->
+      <view wx:if="{{!primaryPickupCode}}" class="jf-card od-card">
+        <view class="od-card-title">{{order.isPickup ? '自提门店信息' : '收货地址信息'}}</view>
+        <view class="flex-row" style="gap: 12rpx; margin-top: 10rpx;">
+          <text class="font-bold">{{order.delivery && order.delivery.receiver}}</text>
+          <text class="text-2 tnum">{{order.delivery && order.delivery.phone}}</text>
+        </view>
+        <view class="text-2" style="font-size: 24rpx; margin-top: 6rpx;">
+          {{order.isPickup ? (order.pickupPointName || order.pickupAddress) : (order.delivery && order.delivery.address)}}
+        </view>
+      </view>
+
+      <!-- 支付与 <¥2,000 分流护栏 -->
+      <view wx:if="{{order.state === 'PENDING_PAYMENT'}}" class="jf-card od-card">
+        <view class="od-card-title">选择支付方式</view>
+        <view class="od-pay-ops">
+          <button
+            wx:if="{{wechat || simulator}}"
+            class="btn-primary-orange btn-block"
+            disabled="{{busy}}"
+            bindtap="payWithWechat"
+          >{{simulator ? '模拟微信支付（沙箱演示）' : '微信支付 ¥' + order.totalText}}</button>
+
+          <view wx:if="{{bankFloorBlocked}}" class="od-bank-floor">
+            本单金额不足 ¥2,000.00，移动端已关闭对公转账通道，请使用微信支付极速付款。
+          </view>
+
+          <button
+            wx:if="{{bank && !bankFloorBlocked}}"
+            class="btn-soft-orange btn-block"
+            disabled="{{busy}}"
+            bindtap="toggleBankPanel"
+          >{{showBankPanel ? '收起对公转账信息' : '对公银行转账（上传回单）'}}</button>
+        </view>
+
+        <!-- 对公收款户与水单上传 -->
+        <view wx:if="{{showBankPanel && bank && !bankFloorBlocked}}" class="od-bank-box">
+          <view wx:if="{{bankPayee}}" class="od-payee-info tnum">
+            <view class="font-bold">户名：{{bankPayee.accountName}}</view>
+            <view class="text-2">开户行：{{bankPayee.bankBranch}}</view>
+            <view class="text-2">账号：{{bankPayee.accountNo}}</view>
+            <button class="btn-ghost btn-sm" style="margin-top: 10rpx;" bindtap="copyBankAccount">复制收款账户</button>
+          </view>
+          <input
+            class="od-bank-input"
+            placeholder="选填：付款户名或转账流水备注"
+            value="{{bankNote}}"
+            bindinput="onBankNoteInput"
+          />
+          <button class="btn-indigo btn-block" disabled="{{busy}}" bindtap="uploadBankVoucher">上传银行回单凭证</button>
+        </view>
+
+        <view wx:if="{{latestVoucher}}" class="od-voucher-tip">
+          <text class="font-bold">最新回单状态：{{latestVoucher.state}}</text>
+          <text class="text-2" wx:if="{{latestVoucher.submittedText}}">（{{latestVoucher.submittedText}}）</text>
+        </view>
+      </view>
+
+      <!-- 包裹物流与确认收货 -->
+      <view wx:if="{{shipments.length > 0}}" class="jf-card od-card">
+        <view class="od-card-title">履约包裹 ({{shipments.length}})</view>
+        <view wx:for="{{shipments}}" wx:key="id" class="od-parcel-item">
+          <view class="flex-between">
+            <text class="font-bold tnum">包裹 {{item.shortNo}} · {{item.methodText}}</text>
+            <text class="tag-emerald" wx:if="{{item.state === 'RECEIVED'}}">{{item.stateText}}</text>
+            <text class="tag-orange" wx:if="{{item.state !== 'RECEIVED'}}">{{item.stateText}}</text>
+          </view>
+          <view class="text-2 tnum" style="font-size: 22rpx; margin-top: 8rpx;" wx:if="{{item.trackingNo}}">
+            承运单号：{{item.carrier || '物流'}} {{item.trackingNo}}
+          </view>
+          <view class="od-parcel-ops flex-row">
+            <button
+              wx:if="{{item.trackingNo && !item.isPickup}}"
+              class="btn-ghost btn-sm"
+              data-id="{{item.id}}"
+              bindtap="queryTracking"
+            >查看物流轨迹</button>
+            <button
+              wx:if="{{item.canReceive}}"
+              class="btn-emerald btn-sm"
+              disabled="{{busy}}"
+              data-id="{{item.id}}"
+              bindtap="confirmReceive"
+            >确认收货</button>
+          </view>
+
+          <view wx:if="{{trackingMap[item.id]}}" class="od-tracking-box">
+            <view wx:if="{{trackingMap[item.id].loading}}" class="text-3" style="font-size: 22rpx;">查询轨迹中...</view>
+            <view wx:if="{{trackingMap[item.id].error}}" class="text-price" style="font-size: 22rpx;">{{trackingMap[item.id].error}}</view>
+            <view wx:for="{{trackingMap[item.id].events}}" wx:key="timeText" wx:for-item="ev" class="od-track-ev">
+              <view class="text-1" style="font-size: 22rpx;">{{ev.description}}</view>
+              <view class="text-3 tnum" style="font-size: 20rpx;">{{ev.timeText}}</view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 商品明细 -->
+      <view class="jf-card od-card">
+        <view class="flex-between" style="margin-bottom: 12rpx;">
+          <text class="od-card-title">商品清单</text>
+          <button class="btn-ghost btn-sm" bindtap="openDocumentDrawer">采购单据预览</button>
+        </view>
+        <view wx:for="{{order.lines}}" wx:key="lineId" class="od-line-row flex-row">
+          <image class="od-line-img" src="{{item.thumb}}" mode="aspectFill" />
+          <view class="flex-1" style="min-width: 0;">
+            <view class="od-line-title ellipsis-2">{{item.title}}</view>
+            <view class="flex-between" style="margin-top: 8rpx;">
+              <text class="text-price font-bold tnum">¥{{item.goodsText}}</text>
+              <text class="text-2 tnum" style="font-size: 24rpx;">×{{item.quantity}}</text>
+            </view>
+            <view wx:if="{{item.progressText}}" class="text-emerald" style="font-size: 20rpx; margin-top: 4rpx;">{{item.progressText}}</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 金额明细与净额汇总 -->
+      <view class="jf-card od-card tnum">
+        <view class="od-sum-row flex-between">
+          <text class="text-2">商品货款</text>
+          <text>¥{{order.goodsText}}</text>
+        </view>
+        <view class="od-sum-row flex-between">
+          <text class="text-2">线上运费</text>
+          <text>+¥{{order.freightText}}</text>
+        </view>
+        <view class="od-sum-row flex-between">
+          <text class="text-2">订单总额</text>
+          <text class="font-bold">¥{{order.totalText}}</text>
+        </view>
+        <view wx:if="{{order.refundedCents > 0}}" class="od-sum-row flex-between">
+          <text class="text-price">已退金额 / 子资产退差</text>
+          <text class="text-price font-bold">-¥{{order.refundedText}}</text>
+        </view>
+        <view class="od-sum-total flex-between">
+          <text class="font-bold">可开票实付净额</text>
+          <text class="text-price font-bold" style="font-size: 36rpx;">¥{{order.netInvoiceableText}}</text>
+        </view>
+        <view class="od-meta-rows">
+          <view class="text-3" style="font-size: 22rpx;">下单时间：{{order.createdText}}</view>
+          <view class="text-3" style="font-size: 22rpx;" wx:if="{{order.purchasePurposeText}}">采购用途：{{order.purchasePurposeText}}</view>
+          <view class="text-3" style="font-size: 22rpx;" wx:if="{{taxPolicySummary}}">税票规则：{{taxPolicySummary}}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 吸底操作栏 -->
+    <view wx:if="{{order}}" class="fixed-bottom-bar flex-between">
+      <button
+        wx:if="{{order.state === 'PENDING_PAYMENT'}}"
+        class="btn-ghost"
+        disabled="{{busy}}"
+        bindtap="cancelOrder"
+      >取消订单</button>
+      <button
+        wx:if="{{order.paymentState === 'PAID'}}"
+        class="btn-soft-orange flex-1"
+        bindtap="goAfterSales"
+      >申请售后 / 子资产退差</button>
+      <button
+        wx:if="{{order.paymentState === 'PAID'}}"
+        class="btn-emerald flex-1"
+        bindtap="goInvoices"
+      >{{invoice && invoice.state === 'ISSUED' ? '查看13%专票' : '开具13%净额专票'}}</button>
+    </view>
+  </view>
+
+  <!-- 采购单据预览抽屉 -->
+  <view wx:if="{{docVisible}}" class="sheet-mask" bindtap="closeDocumentDrawer">
+    <view class="sheet-panel" catchtap="noop">
+      <view class="flex-between" style="margin-bottom: 18rpx;">
+        <text class="font-bold" style="font-size: 30rpx;">《采购订单确认单》</text>
+        <button class="btn-ghost btn-sm" bindtap="closeDocumentDrawer">关闭</button>
+      </view>
+      <view wx:if="{{docLoading}}" class="text-3" style="padding: 40rpx 0; text-align: center;">正在生成单据...</view>
+      <scroll-view wx:if="{{docData && !docLoading}}" scroll-y="true" class="od-doc-scroll tnum">
+        <view class="od-doc-meta">单号：{{docData.documentNo}}</view>
+        <view class="od-doc-meta">卖方：{{docData.sellerLegalName}}</view>
+        <view class="od-doc-meta">状态：{{docData.orderStateText}} / {{docData.paymentStateText}}</view>
+        <view class="od-doc-meta">交付：{{docData.deliveryMethodText}} · {{docData.freightSummaryText}}</view>
+        <view class="od-doc-meta">税票：{{docData.taxPromiseSummary}}</view>
+        <view class="divider" style="margin: 14rpx 0;"></view>
+        <view wx:for="{{docData.lines}}" wx:key="lineId" class="od-doc-line flex-between">
+          <text class="flex-1 ellipsis-1">{{item.title}} ×{{item.quantity}}</text>
+          <text class="font-bold">¥{{item.lineSubtotalText}}</text>
+        </view>
+        <view class="divider" style="margin: 14rpx 0;"></view>
+        <view class="flex-between">
+          <text class="font-bold">订单总额</text>
+          <text class="text-price font-bold">¥{{docData.totalText}}</text>
+        </view>
+        <view class="flex-between" style="margin-top: 6rpx;">
+          <text class="text-2">净实付（扣退款）</text>
+          <text class="text-emerald font-bold">¥{{docData.netPaidText}}</text>
+        </view>
+      </scroll-view>
+      <button wx:if="{{docData}}" class="btn-primary-orange btn-block" style="margin-top: 20rpx;" bindtap="copyDocumentText">一键复制确认单摘要</button>
+    </view>
   </view>
 </view>
