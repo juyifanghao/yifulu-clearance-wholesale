@@ -305,9 +305,11 @@ export function PaymentActionModals({
                   key: "ids",
                   label: "收款单 / 关联订单",
                   children: (
-                    <Space size={4}>
+                    <Space size={4} wrap>
+                      <span className="text-dense text-ink-muted">收款</span>
                       <CopyId id={closeModal.id} />
-                      <span>/</span>
+                      <span className="text-ink-muted">/</span>
+                      <span className="text-dense text-ink-muted">订单</span>
                       <CopyId id={closeModal.orderId} />
                     </Space>
                   ),
@@ -406,9 +408,11 @@ export function PaymentActionModals({
                   key: "ids",
                   label: "收款单 / 关联订单",
                   children: (
-                    <Space size={4}>
+                    <Space size={4} wrap>
+                      <span className="text-dense text-ink-muted">收款</span>
                       <CopyId id={wechatCloseModal.id} />
-                      <span>/</span>
+                      <span className="text-ink-muted">/</span>
+                      <span className="text-dense text-ink-muted">订单</span>
                       <CopyId id={wechatCloseModal.orderId} />
                     </Space>
                   ),
@@ -471,9 +475,11 @@ export function PaymentActionModals({
                   key: "ids",
                   label: "收款单 / 关联订单",
                   children: (
-                    <Space size={4}>
+                    <Space size={4} wrap>
+                      <span className="text-dense text-ink-muted">收款</span>
                       <CopyId id={reverseModal.id} />
-                      <span>/</span>
+                      <span className="text-ink-muted">/</span>
+                      <span className="text-dense text-ink-muted">订单</span>
                       <CopyId id={reverseModal.orderId} />
                     </Space>
                   ),

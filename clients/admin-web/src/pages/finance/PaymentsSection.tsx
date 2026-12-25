@@ -208,11 +208,13 @@ export function PaymentsSection({
       width: 190,
       render: (_, payment) => (
         <div className="space-y-1">
-          <div>
+          <div className="flex items-center gap-1 whitespace-nowrap text-dense text-ink-muted">
+            <span>收款</span>
             <CopyId id={payment.id} />
           </div>
-          <div className="text-dense text-ink-muted">
-            订单 <CopyId id={payment.orderId} />
+          <div className="flex items-center gap-1 whitespace-nowrap text-dense text-ink-muted">
+            <span>订单</span>
+            <CopyId id={payment.orderId} />
           </div>
         </div>
       ),
@@ -276,8 +278,8 @@ export function PaymentsSection({
         if (payment.providerTradeNo) {
           return (
             <div className="space-y-0.5">
-              <CopyId id={payment.providerTradeNo} />
-              <div className="text-dense text-ink-muted">
+              <CopyId id={payment.providerTradeNo} full />
+              <div className="whitespace-nowrap text-dense text-ink-muted tabular-nums">
                 {payment.paidAt
                   ? formatShanghaiDateTime(payment.paidAt)
                   : "已确认"}
@@ -289,7 +291,7 @@ export function PaymentsSection({
           return (
             <div className="space-y-0.5">
               <CopyId id={voucher.id} />
-              <div className="text-dense text-ink-muted">
+              <div className="whitespace-nowrap text-dense text-ink-muted tabular-nums">
                 {voucherStatusLabel(voucher.state)}
                 {voucher.submittedAt
                   ? ` · ${formatShanghaiDateTime(voucher.submittedAt)}`

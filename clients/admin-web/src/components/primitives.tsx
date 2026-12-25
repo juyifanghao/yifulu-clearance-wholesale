@@ -8,12 +8,14 @@ export function CopyId({
   id,
   label,
   len = 8,
+  full = false,
   className = "",
   onCopied,
 }: {
   id?: string | null;
   label?: string;
   len?: number;
+  full?: boolean;
   className?: string;
   onCopied?: (copiedValue: string) => void;
 }) {
@@ -33,7 +35,7 @@ export function CopyId({
   }, []);
 
   if (!id) return <span className="muted-inline text-ink-muted">—</span>;
-  const display = label ?? shortId(id, len);
+  const display = label ?? (full ? id.trim() : shortId(id, len));
   const stateClass = copied
     ? "is-copied border-status-success bg-status-success-soft text-status-success-ink"
     : copyFailed
@@ -69,7 +71,7 @@ export function CopyId({
   return (
     <button
       type="button"
-      className={`copy-id-pill inline-flex cursor-pointer items-center rounded border px-1.5 py-0.5 font-mono text-2xs leading-tight transition ${stateClass} ${className}`.trim()}
+      className={`copy-id-pill inline-flex cursor-pointer items-center rounded border px-1.5 py-0.5 font-mono text-2xs leading-tight transition ${full ? "max-w-full break-all text-left" : "whitespace-nowrap"} ${stateClass} ${className}`.trim()}
       title={`点击复制完整编号：${id}`}
       onClick={(event) => {
         void handleCopy(event);

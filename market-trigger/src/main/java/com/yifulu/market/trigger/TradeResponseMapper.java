@@ -11,6 +11,7 @@ import com.yifulu.market.api.dto.trade.LinePricingResponseDTO;
 import com.yifulu.market.api.dto.trade.RefundBudgetResponseDTO;
 import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.operations.ResourceMaskingPolicy;
 import com.yifulu.market.cases.trade.ClosedOrderDisclosure;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantTaxPolicy;
@@ -128,6 +129,22 @@ public final class TradeResponseMapper {
 
     public TradeOrderResponseDTO from(TradeOrder order) {
         return from(order, from(order.delivery()));
+    }
+
+    /** 按调用者可见性投影订单命令响应：买家本人与商家订单读权限可见原手机号，其余平台角色脱敏。 */
+    public TradeOrderResponseDTO fromForActor(
+            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, Actor actor, TradeOrder order) {
+        TradeOrder projected = runtime.readOnly(tx -> {
+            if (order.ownerId().equals(actor.userId())) {
+                return order;
+            }
+            var masking = new ResourceMaskingPolicy(authorization);
+            if (masking.isMerchantOrderReader(tx, actor, order.merchantId())) {
+                return order;
+            }
+            return masking.maskOrder(order, true, masking.canReadOrderOperations(tx, actor));
+        });
+        return from(projected);
     }
 
     private TradeOrderResponseDTO from(TradeOrder order, DeliveryResponseDTO delivery) {

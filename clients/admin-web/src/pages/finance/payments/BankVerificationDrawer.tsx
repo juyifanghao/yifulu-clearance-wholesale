@@ -189,7 +189,7 @@ export function BankVerificationDrawer({
               showIcon
               title={
                 isPreVerified
-                  ? `大额水单二次复核：初核人 ${target.voucher.preVerifiedBy ?? "财务初核员"} 已登记流水 ${target.voucher.bankReference ?? "—"} / 实收 ${target.voucher.preVerifiedAmountCents != null ? formatMoneyFromCents(target.voucher.preVerifiedAmountCents) : "—"}，请独立核对网银回单后盲输金额与流水号完成放行。`
+                  ? "大额水单二次复核：初核财务员已登记初核记录，请独立核对网银回单后手工盲输银行流水号与实收金额完成放行。"
                   : `大额水单双人复核（单笔满 ${formatMoneyFromCents(dualCheckThresholdCents)}）：本次提交仅完成初核登记，需由另一位独立财务二次复核后方可入账放行。`
               }
             />
@@ -222,9 +222,11 @@ export function BankVerificationDrawer({
                 key: "order",
                 label: "收款单 / 关联订单",
                 children: (
-                  <Space size={4}>
+                  <Space size={4} wrap>
+                    <span className="text-dense text-ink-muted">收款</span>
                     <CopyId id={target.payment.id} />
-                    <span>/</span>
+                    <span className="text-ink-muted">/</span>
+                    <span className="text-dense text-ink-muted">订单</span>
                     <CopyId id={target.payment.orderId} />
                   </Space>
                 ),

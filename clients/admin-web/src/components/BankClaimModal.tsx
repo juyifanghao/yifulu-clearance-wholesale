@@ -207,7 +207,7 @@ export function BankClaimModal({
             <Alert
               type="warning"
               showIcon
-              title={`大额无水单到账二次复核：初核人 ${preset.claimMakerBy} 已登记流水 ${preset.claimMakerRef ?? "—"} / 订单应收 ${formatMoneyFromCents(preset.amountCents)}，请独立核对网银回单后手工盲输相同流水号与实收金额放行订单。`}
+              title="大额无水单到账二次复核：初核财务员已登记初核记录，请独立核对网银回单后手工盲输银行流水号与实收金额完成放行。"
             />
           ) : preset &&
             dualCheckThresholdCents > 0 &&

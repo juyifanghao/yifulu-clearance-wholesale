@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""易富路混合 B2B（批发 + 清仓）演示数据一键种子脚本。
+"""聚方好货混合 B2B（批发 + 清仓）演示数据一键种子脚本。
 
 特点：
 1. 纯 Python 3 标准库实现，跨平台显式 UTF-8 输出，无第三方依赖（含纯 Python 240x240 PNG 生成）。
@@ -66,7 +66,7 @@ SUPPLIER_PARTNER_SPEC: dict[str, Any] = {
     "supplierName": "浙北塑业合作代发一厂",
     "contactName": "周厂长",
     "contactPhone": "13757106688",
-    "note": "易富路自营封箱胶带与塑业耗材合作产线，支持订单自动拆单推送与一件代发回传单号",
+    "note": "聚方好货自营封箱胶带与塑业耗材合作产线，支持订单自动拆单推送与一件代发回传单号",
 }
 
 SELLER_SPECS: list[dict[str, Any]] = [
@@ -74,29 +74,29 @@ SELLER_SPECS: list[dict[str, Any]] = [
         "key": "self",
         "login": "demo_seller_self",
         "label": "自营卖家主账号",
-        "legalName": "易富路自营供应链中心",
-        "shopName": "易富路自营供应链中心",
+        "legalName": "聚方好货自营供应链中心",
+        "shopName": "聚方好货自营供应链中心",
         "sellerType": "SELF_OPERATED",
         "payeeRef": "demo-payee-yifulu-self",
         "categories": ["GENERAL", "EQUIPMENT", "DISPLAY", "PACKAGING"],
         "intro": "公司自营中心仓直供，覆盖商超陈列设备、商用不锈钢设备与门店高频日用百货，支持快递及三大直营门店免运费自提。",
         "servicePhone": "0571-86801100",
-        "pickupAddress": "杭州市上城区解放路168号易富路一号总店自提区",
+        "pickupAddress": "杭州市上城区解放路168号聚方好货一号总店自提区",
         "pickupPoints": [
             {
-                "name": "易富路一号总店（城中自提点）",
-                "address": "杭州市上城区解放路168号易富路大厦一楼自提区",
+                "name": "聚方好货一号总店（城中自提点）",
+                "address": "杭州市上城区解放路168号聚方好货大厦一楼自提区",
                 "contactPhone": "0571-86801101",
                 "businessHours": "08:30-20:30",
             },
             {
-                "name": "易富路二号直营店（城东自提点）",
+                "name": "聚方好货二号直营店（城东自提点）",
                 "address": "杭州市上城区九堡商贸城B区28号城东直营仓店",
                 "contactPhone": "0571-86801102",
                 "businessHours": "08:30-20:30",
             },
             {
-                "name": "易富路三号直营店（高新自提点）",
+                "name": "聚方好货三号直营店（高新自提点）",
                 "address": "杭州市滨江区江南大道588号高新直营门市",
                 "contactPhone": "0571-86801103",
                 "businessHours": "08:30-20:30",
@@ -461,7 +461,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "sellerKey": "self",
         "spuId": "spu-storage-bin",
         "skuCode": "SKU-BIN-60L",
-        "title": "易富路自营加厚HDPE带盖物流周转收纳箱 60L（工业蓝）",
+        "title": "聚方好货自营加厚HDPE带盖物流周转收纳箱 60L（工业蓝）",
         "category": "GENERAL",
         "unit": "只",
         "minOrderQty": 10,
@@ -490,7 +490,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "sellerKey": "self",
         "spuId": "spu-boltless-shelf",
         "skuCode": "SKU-SHELF-4T",
-        "title": "易富路自营卡扣式轻型四层钢制仓储货架（单层承重200kg）",
+        "title": "聚方好货自营卡扣式轻型四层钢制仓储货架（单层承重200kg）",
         "category": "GENERAL",
         "unit": "组",
         "minOrderQty": 2,
@@ -664,7 +664,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "sellerKey": "self",
         "spuId": "spu-self-tape-drop",
         "skuCode": "SKU-TAPE-SELF-DROP",
-        "title": "易富路自营定制印字高粘BOPP封箱胶带 48mm×100y（合作产线直发）",
+        "title": "聚方好货自营定制印字高粘BOPP封箱胶带 48mm×100y（合作产线直发）",
         "category": "PACKAGING",
         "unit": "箱",
         "baseUnit": "卷",
@@ -679,7 +679,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "useMixed": False,
         "deliveryMethods": ["SHIP"],
         "deliveryFeeCents": 1200,
-        "description": "易富路自营品质监制，由浙北塑业合作产线整箱一件代发，支持自营统一开具电子发票。",
+        "description": "聚方好货自营品质监制，由浙北塑业合作产线整箱一件代发，支持自营统一开具电子发票。",
         "specs": {
             "材质工艺": "自营监制52μ印字BOPP膜",
             "规格尺寸": "48mm宽×100码足米",
@@ -1659,7 +1659,7 @@ def seed_demo(
     buyer_shop = buyers["demo_buyer_shop"]
     buyer_personal = buyers["demo_buyer_personal"]
     self_seller = sellers["self"]
-    store2 = self_seller["pickupPoints"]["易富路二号直营店（城东自提点）"]
+    store2 = self_seller["pickupPoints"]["聚方好货二号直营店（城东自提点）"]
     rack_lot = lots_by_code["LOT-SELF-RACK-12"]
     bin_offer = offers_by_sku["SKU-BIN-60L"]
     shelf_offer = offers_by_sku["SKU-SHELF-4T"]
@@ -2205,7 +2205,7 @@ def print_seed_report(doc: dict[str, Any], credentials_out: Path | None) -> None
     counts = doc["counts"]
     samples = doc["samples"]
     print("=" * 86)
-    print("易富路混合 B2B 双板块演示数据准备完成（真实 HTTP API 写入 · 幂等可重跑）")
+    print("聚方好货混合 B2B 双板块演示数据准备完成（真实 HTTP API 写入 · 幂等可重跑）")
     print("=" * 86)
     print(
         f"接口地址: {doc['baseUrl']}  |  模拟微信支付: {'已启用 (SIMULATOR)' if doc['wechatPaySimulator'] else '未启用 (回退TEST)'}"
@@ -2255,7 +2255,7 @@ def print_seed_report(doc: dict[str, Any], credentials_out: Path | None) -> None
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="通过真实 HTTP API 幂等灌入易富路混合 B2B 演示数据")
+    parser = argparse.ArgumentParser(description="通过真实 HTTP API 幂等灌入聚方好货混合 B2B 演示数据")
     parser.add_argument(
         "--base-url",
         default=os.environ.get("BASE_URL", "http://127.0.0.1:8080"),

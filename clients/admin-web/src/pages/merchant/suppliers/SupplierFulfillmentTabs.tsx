@@ -213,7 +213,7 @@ export function SupplierReconciliationTab({
       title: "供应商与代发商品",
       key: "supplier",
       render: (_, row) => (
-        <div className="max-w-xs space-y-0.5">
+        <div className="max-w-56 space-y-0.5">
           <div className="text-dense font-semibold text-ink-primary">
             {row.supplierName || "合作供应商"}
           </div>
@@ -229,12 +229,14 @@ export function SupplierReconciliationTab({
       key: "quantities",
       render: (_, row) => (
         <div className="space-y-0.5">
-          <div className="text-dense font-medium text-ink-primary">
-            {row.orderedQty} / {row.shippedQty} / {row.receivedQty} · 已付待核实{" "}
-            {row.pendingAttributionQty} · 安全可发 {row.shippableQty}
+          <div className="whitespace-nowrap text-dense font-medium text-ink-primary">
+            {row.orderedQty} / {row.shippedQty} / {row.receivedQty} ·{" "}
+            <span className="font-normal text-ink-muted">
+              {dispatchStateText[row.dispatchState] ?? row.dispatchState}
+            </span>
           </div>
-          <div className="text-caption text-ink-muted">
-            {dispatchStateText[row.dispatchState] ?? row.dispatchState}
+          <div className="whitespace-nowrap text-caption text-ink-muted">
+            已付待核实 {row.pendingAttributionQty} · 安全可发 {row.shippableQty}
           </div>
         </div>
       ),
@@ -243,7 +245,7 @@ export function SupplierReconciliationTab({
       title: "已发参考成本",
       key: "shippedCost",
       render: (_, row) => (
-        <strong className="text-dense text-ink-primary">
+        <strong className="whitespace-nowrap text-dense text-ink-primary">
           {row.shippedCostCents != null
             ? formatMoneyFromCents(row.shippedCostCents)
             : "未设底价"}
@@ -254,7 +256,7 @@ export function SupplierReconciliationTab({
       title: "签收参考成本",
       key: "receivedCost",
       render: (_, row) => (
-        <strong className="text-dense text-ink-primary">
+        <strong className="whitespace-nowrap text-dense text-ink-primary">
           {row.receivedCostCents != null
             ? formatMoneyFromCents(row.receivedCostCents)
             : "未设底价"}
@@ -264,6 +266,7 @@ export function SupplierReconciliationTab({
     {
       title: "物流单号与退款标注",
       key: "tracking",
+      width: 240,
       render: (_, row) => {
         const trackingEntries = parseTrackingSummaryEntries(
           row.trackingSummary,
@@ -276,13 +279,15 @@ export function SupplierReconciliationTab({
                   key={`${entry.trackingNo}-${idx}`}
                   className="flex flex-wrap items-center gap-1.5 text-dense"
                 >
-                  <strong className="font-mono text-ink-primary">
+                  <strong className="break-all font-mono text-ink-primary">
                     {entry.carrier && entry.trackingNo
                       ? `${entry.carrier} ${entry.trackingNo}`
                       : entry.carrier || entry.trackingNo || entry.displayText}
                   </strong>
                   {entry.sourceLabel && (
-                    <Tag className="m-0 text-2xs">{entry.sourceLabel}</Tag>
+                    <Tag className="m-0 shrink-0 whitespace-nowrap text-2xs">
+                      {entry.sourceLabel}
+                    </Tag>
                   )}
                 </div>
               ))

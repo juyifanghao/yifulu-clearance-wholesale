@@ -598,68 +598,103 @@ export function BuyerOrderCard({
             order.state !== "CLOSED" && (
               <>
                 {supportsOnlineInvoice &&
-                  (existingIssuedEvidenceId && existingInv ? (
-                    <button
-                      type="button"
-                      className={SF_BTN_OUTLINE_SM}
-                      disabled={downloadingInvoice}
-                      onClick={() => {
-                        if (downloadingInvoiceRef.current) return;
-                        downloadingInvoiceRef.current = true;
-                        setDownloadingInvoice(true);
-                        void (async () => {
-                          try {
-                            await storefrontApi.downloadEvidenceFile(
-                              existingIssuedEvidenceId,
-                              `电子发票-${existingInv.invoiceNo || shortDocNo(order.id)}.pdf`,
-                            );
-                          } catch (cause) {
-                            onNotify?.(
-                              translateStorefrontError(
-                                cause,
+                  (() => {
+                    const redFlushEvidenceId =
+                      existingInv?.state === "RED_FLUSHED" &&
+                      existingInv.redFlushEvidenceId
+                        ? existingInv.redFlushEvidenceId
+                        : undefined;
+                    const triggerEvidenceDownload = (
+                      evidenceId: string,
+                      filename: string,
+                      fallbackMessage: string,
+                    ) => {
+                      if (downloadingInvoiceRef.current) return;
+                      downloadingInvoiceRef.current = true;
+                      setDownloadingInvoice(true);
+                      void (async () => {
+                        try {
+                          await storefrontApi.downloadEvidenceFile(
+                            evidenceId,
+                            filename,
+                          );
+                        } catch (cause) {
+                          onNotify?.(
+                            translateStorefrontError(cause, fallbackMessage),
+                            "warning",
+                          );
+                        } finally {
+                          downloadingInvoiceRef.current = false;
+                          setDownloadingInvoice(false);
+                        }
+                      })();
+                    };
+                    return (
+                      <>
+                        {redFlushEvidenceId && existingInv && (
+                          <button
+                            type="button"
+                            className={SF_BTN_OUTLINE_SM}
+                            disabled={downloadingInvoice}
+                            onClick={() =>
+                              triggerEvidenceDownload(
+                                redFlushEvidenceId,
+                                `红字发票-${existingInv.redFlushInvoiceNo || order.id}.pdf`,
+                                "红字发票下载失败，请稍后重试",
+                              )
+                            }
+                          >
+                            {downloadingInvoice ? "下载中…" : "下载红字发票"}
+                          </button>
+                        )}
+                        {existingIssuedEvidenceId && existingInv ? (
+                          <button
+                            type="button"
+                            className={SF_BTN_OUTLINE_SM}
+                            disabled={downloadingInvoice}
+                            onClick={() =>
+                              triggerEvidenceDownload(
+                                existingIssuedEvidenceId,
+                                `电子发票-${existingInv.invoiceNo || shortDocNo(order.id)}.pdf`,
                                 "电子发票下载失败，请稍后重试",
-                              ),
-                              "warning",
-                            );
-                          } finally {
-                            downloadingInvoiceRef.current = false;
-                            setDownloadingInvoice(false);
-                          }
-                        })();
-                      }}
-                    >
-                      {downloadingInvoice ? "下载中…" : "下载电子发票"}
-                    </button>
-                  ) : canResubmitRedFlushed ? (
-                    <button
-                      type="button"
-                      className={SF_BTN_OUTLINE_SM}
-                      onClick={() =>
-                        onOpenInvoiceModal({
-                          order,
-                          existingInvoice: existingInv,
-                        })
-                      }
-                    >
-                      重新开票
-                    </button>
-                  ) : (!existingInv || existingInv.state === "REJECTED") &&
-                    invoiceableCents > 0 ? (
-                    <button
-                      type="button"
-                      className={SF_BTN_OUTLINE_SM}
-                      onClick={() =>
-                        onOpenInvoiceModal({
-                          order,
-                          existingInvoice: existingInv ?? null,
-                        })
-                      }
-                    >
-                      {existingInv?.state === "REJECTED"
-                        ? "重新申请开票"
-                        : "申请开票"}
-                    </button>
-                  ) : null)}
+                              )
+                            }
+                          >
+                            {downloadingInvoice ? "下载中…" : "下载电子发票"}
+                          </button>
+                        ) : canResubmitRedFlushed ? (
+                          <button
+                            type="button"
+                            className={SF_BTN_OUTLINE_SM}
+                            onClick={() =>
+                              onOpenInvoiceModal({
+                                order,
+                                existingInvoice: existingInv,
+                              })
+                            }
+                          >
+                            重新开票
+                          </button>
+                        ) : (!existingInv || existingInv.state === "REJECTED") &&
+                          invoiceableCents > 0 ? (
+                          <button
+                            type="button"
+                            className={SF_BTN_OUTLINE_SM}
+                            onClick={() =>
+                              onOpenInvoiceModal({
+                                order,
+                                existingInvoice: existingInv ?? null,
+                              })
+                            }
+                          >
+                            {existingInv?.state === "REJECTED"
+                              ? "重新申请开票"
+                              : "申请开票"}
+                          </button>
+                        ) : null}
+                      </>
+                    );
+                  })()}
 
                 {remainingRefundableQty > 0 && (
                   <button

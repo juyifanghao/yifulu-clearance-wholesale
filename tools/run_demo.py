@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""易富路混合 B2B（批发 + 清仓）一键本地演示启动器（Spring Boot + MySQL V2）。
+"""聚方好货混合 B2B（批发 + 清仓）一键本地演示启动器（Spring Boot + MySQL V2）。
 
 功能：
 1. 若缺失或过期管理端静态产物（static/console）自动运行 tools/build_console.py；若缺失或过期后端 fat-jar 自动运行 Maven package。
@@ -364,7 +364,7 @@ def print_demo_banner(host: str, port: int, data_dir: Path, cred_path: Path, see
     thin = "─" * 92
     print()
     print(f"╔{border}╗")
-    print(f"║  易富路混合 B2B（批发 + 清仓）本地演示环境已就绪（非生产模式 · 模拟微信支付不扣款）        ║")
+    print(f"║  聚方好货混合 B2B（批发 + 清仓）本地演示环境已就绪（非生产模式 · 模拟微信支付不扣款）      ║")
     print(f"╠{border}╣")
     print(f"║  【一、电脑浏览器直达入口（首推 PC 买家采购商城 · 免登录直逛）】                           ║")
     print(f"║    1. PC 买家采购商城（免登录直逛） : {base_url}/")
@@ -409,7 +409,7 @@ def print_demo_banner(host: str, port: int, data_dir: Path, cred_path: Path, see
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="一键启动并初始化易富路混合 B2B 本地演示环境")
+    parser = argparse.ArgumentParser(description="一键启动并初始化聚方好货混合 B2B 本地演示环境")
     parser.add_argument(
         "--host",
         default=os.environ.get("BIND_HOST", "127.0.0.1"),

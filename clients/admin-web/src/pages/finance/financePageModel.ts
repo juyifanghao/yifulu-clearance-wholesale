@@ -3,6 +3,7 @@ import {
   resolveReconciliationMerchantSearchName,
 } from "../../domain/financeMerchant";
 import { shouldPreferVoucher } from "../../domain/voucherSelection";
+import { shortId } from "../../utils/format";
 import type {
   DashboardSummary,
   Order,
@@ -30,6 +31,39 @@ export interface FinanceTotalsSummary {
   confirmedPaymentCents?: number;
   refundedCents?: number;
   netPaidCents?: number;
+}
+
+const FINANCE_REFUND_REASON_RE =
+  /([^:：;；]+?)\s*[:：]\s*(refund_[A-Za-z0-9_-]+)/gi;
+
+/**
+ * 将后端拼接的内部红冲触发原因（如 `订单退款触发待红冲:refund_as_...`）
+ * 格式化为财务可读文案，同时保留人工说明文本并去重。
+ */
+export function formatFinanceRedFlushReason(reason?: string | null): string {
+  const raw = (reason ?? "").trim();
+  if (!raw) return "";
+  const parts = raw.split(/[;；]+/);
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const formatted = trimmed
+      .replace(
+        FINANCE_REFUND_REASON_RE,
+        (_, label: string, refundId: string) =>
+          `${label.trim()}（关联退款单 ${shortId(refundId, 8)}）`,
+      )
+      .replace(
+        /\b(refund_[A-Za-z0-9_-]+)\b/gi,
+        (refundId: string) => `退款单 ${shortId(refundId, 8)}`,
+      );
+    if (seen.has(formatted)) continue;
+    seen.add(formatted);
+    cleaned.push(formatted);
+  }
+  return cleaned.join("；");
 }
 
 /**

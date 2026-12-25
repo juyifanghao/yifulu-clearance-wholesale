@@ -120,6 +120,8 @@ export function InvoiceRequestModal({
 
   const submittingRef = useRef(false);
   const lastInitializedKeyRef = useRef("");
+  const userPickedProfileRef = useRef(false);
+  const initializedWithProfilesRef = useRef(false);
 
   const availableProfiles = useMemo(() => {
     const seen = new Set(profiles.map((p) => p.id));
@@ -156,6 +158,7 @@ export function InvoiceRequestModal({
     field: K,
     value: InvoiceProfileDraft[K],
   ) => {
+    userPickedProfileRef.current = true;
     setModalError("");
     setDraft((prev) => applyInvoiceDraftPatch(prev, field, value));
   };
@@ -163,6 +166,8 @@ export function InvoiceRequestModal({
   useEffect(() => {
     if (!order) {
       lastInitializedKeyRef.current = "";
+      userPickedProfileRef.current = false;
+      initializedWithProfilesRef.current = false;
       submittingRef.current = false;
       setSubmitting(false);
       setModalError("");
@@ -170,30 +175,56 @@ export function InvoiceRequestModal({
       setDraft(INITIAL_INVOICE_DRAFT);
       return;
     }
-    const typesKey = supportedInvoiceTypes.join(",");
-    const nextKey = `${order.id}:${existingInvoice?.id ?? ""}:${typesKey}`;
-    if (lastInitializedKeyRef.current === nextKey) return;
-    lastInitializedKeyRef.current = nextKey;
-    setModalError("");
-    setLocalCreatedProfiles([]);
-
-    const defaultDraft: InvoiceProfileDraft =
-      defaultInvoiceType === "SPECIAL"
-        ? applyInvoiceDraftPatch(INITIAL_INVOICE_DRAFT, "invoiceType", "SPECIAL")
-        : INITIAL_INVOICE_DRAFT;
     const isProfileSupported = (p: InvoiceProfileItem) =>
       supportedInvoiceTypes.includes(
         p.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL",
       );
+    const defaultDraft: InvoiceProfileDraft =
+      defaultInvoiceType === "SPECIAL"
+        ? applyInvoiceDraftPatch(INITIAL_INVOICE_DRAFT, "invoiceType", "SPECIAL")
+        : INITIAL_INVOICE_DRAFT;
+    const findMatchedProfile = () =>
+      existingInvoice
+        ? profiles.find(
+            (p) =>
+              p.title === existingInvoice.title &&
+              p.invoiceType === existingInvoice.invoiceType &&
+              isProfileSupported(p),
+          )
+        : undefined;
 
-    const matchedProfile = existingInvoice
-      ? profiles.find(
-          (p) =>
-            p.title === existingInvoice.title &&
-            p.invoiceType === existingInvoice.invoiceType &&
-            isProfileSupported(p),
-        )
-      : undefined;
+    const typesKey = supportedInvoiceTypes.join(",");
+    const nextKey = `${order.id}:${existingInvoice?.id ?? ""}:${typesKey}`;
+    if (lastInitializedKeyRef.current === nextKey) {
+      if (
+        !initializedWithProfilesRef.current &&
+        profiles.length > 0 &&
+        !userPickedProfileRef.current
+      ) {
+        initializedWithProfilesRef.current = true;
+        if (existingInvoice) {
+          const matchedProfile = findMatchedProfile();
+          if (matchedProfile) {
+            setSelectedProfileId(matchedProfile.id);
+            setDraft(defaultDraft);
+          }
+        } else {
+          const firstSupported = profiles.find(isProfileSupported);
+          if (firstSupported) {
+            setSelectedProfileId(firstSupported.id);
+            setDraft(defaultDraft);
+          }
+        }
+      }
+      return;
+    }
+    lastInitializedKeyRef.current = nextKey;
+    userPickedProfileRef.current = false;
+    initializedWithProfilesRef.current = profiles.length > 0;
+    setModalError("");
+    setLocalCreatedProfiles([]);
+
+    const matchedProfile = findMatchedProfile();
     if (matchedProfile) {
       setSelectedProfileId(matchedProfile.id);
       setDraft(defaultDraft);
@@ -264,6 +295,7 @@ export function InvoiceRequestModal({
             ? prev
             : [savedProfile, ...prev],
         );
+        userPickedProfileRef.current = true;
         setSelectedProfileId(savedProfile.id);
         void onSubmitted().catch(() => undefined);
       }
@@ -385,6 +417,7 @@ export function InvoiceRequestModal({
               value={selectedProfileId}
               disabled={submitting || noSupportedInvoiceTypes}
               onChange={(e) => {
+                userPickedProfileRef.current = true;
                 setModalError("");
                 setSelectedProfileId(e.target.value);
               }}

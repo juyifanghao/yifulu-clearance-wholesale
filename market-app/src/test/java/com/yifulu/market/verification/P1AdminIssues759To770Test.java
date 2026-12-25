@@ -12,6 +12,7 @@ import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderExtendDeadlineRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderUpdateAddressRequestDTO;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
@@ -316,6 +317,143 @@ class P1AdminIssues759To770Test {
                     "/api/query?view=orders&scope=merchant&merchantId=" + merchantId, sellerLogin.token());
             assertEquals(403, selfDisabledResp.status());
             assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), selfDisabledResp.code(f.json));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void orderUpdateShippingAddressAndExtendDeadlineMaskPhoneForPlatformStaff() {
+        try (var f = new MarketTestWorld()) {
+            var router = MockMvcApiDriver.of(f);
+
+            var adminLogin = f.identity.register("admin_mask_p1", "AdminPass#2026");
+            f.authorization.bind(
+                    ADMIN,
+                    f.key(),
+                    new RoleBindingChangeRequestDTO(adminLogin.userId(), Role.ADMIN.code(), "PLATFORM", "", true));
+
+            var financeLogin = f.identity.register("fin_mask_p1", "FinPass#2026");
+            f.identity.grant(ADMIN, f.key(), new RoleChangeRequestDTO(financeLogin.userId(), Set.of("FINANCE")));
+
+            var sellerLogin = f.identity.register("seller_mask_p1", "SellerPass#2026");
+            var sellerActor = new Actor(sellerLogin.userId());
+            var merchant = f.merchantCases.apply(
+                    sellerActor,
+                    f.key(),
+                    new MerchantApplyRequestDTO(
+                            "脱敏验证商行", f.proof(sellerActor, "QUALIFICATION").id(), Set.of("GENERAL")));
+            merchant = f.merchantCases.reviewMerchant(
+                    REVIEWER, f.key(),
+                    new Commands.MerchantReview(merchant.id(), true, "通过", "payee-mask-p1", "SELF_OPERATED"));
+
+            var offer = f.listings.wholesale(
+                    sellerActor,
+                    f.key(),
+                    new Commands.WholesaleCreate(
+                            merchant.id(),
+                            "spu-mask-p1",
+                            "sku-mask-p1",
+                            "收货手机脱敏测试品",
+                            "GENERAL",
+                            "件",
+                            1,
+                            1,
+                            List.of(new WholesaleOffer.Tier(1, 2000)),
+                            "",
+                            Set.of(DeliveryMethod.SHIP),
+                            0,
+                            "测试说明",
+                            List.of(f.proof(sellerActor, "PRODUCT").id()),
+                            20,
+                            Map.of("规格", "标准"),
+                            FulfillmentMode.COMPANY_WAREHOUSE,
+                            null,
+                            null,
+                            null));
+            f.listings.reviewListing(
+                    REVIEWER, f.key(), new ListingReviewRequestDTO(offer.id(), offer.version(), true, "通过"));
+
+            var buyerLogin = f.identity.register("buyer_mask_p1", "BuyerPass#2026");
+            var buyerActor = new Actor(buyerLogin.userId());
+            Delivery shipDelivery = new Delivery(DeliveryMethod.SHIP, "张采购", "13800138801", "上海市浦东新区旧地址1号");
+            var quote = f.checkout.preview(
+                    buyerActor, new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")), shipDelivery));
+            var order = f.checkout.place(
+                    buyerActor,
+                    f.key(),
+                    new Commands.PlaceOrder(
+                            List.of(new Commands.Selection(offer.id(), 2, "")),
+                            shipDelivery,
+                            null,
+                            false,
+                            quote.totalCents(),
+                            quote.id(),
+                            null,
+                            null,
+                            true));
+
+            // 1) Buyer (owner, unpaid) receives own unmasked phone from order.updateShippingAddress
+            var buyerUpdateResp = router.command(
+                    "order.updateShippingAddress",
+                    buyerLogin.token(),
+                    f.key(),
+                    new OrderUpdateAddressRequestDTO(
+                            order.id(), "张采购", "13811112222", "上海市浦东新区买家改址2号", "买家自助修改"));
+            assertEquals(200, buyerUpdateResp.status(), buyerUpdateResp::bodyText);
+            var buyerDelivery = (Map<String, Object>) buyerUpdateResp.dataMap(f.json).get("delivery");
+            assertEquals("13811112222", buyerDelivery.get("phone"));
+
+            // 2) Platform ADMIN gets masked phone from order.extendPaymentDeadline
+            var adminExtendResp = router.command(
+                    "order.extendPaymentDeadline",
+                    adminLogin.token(),
+                    f.key(),
+                    new OrderExtendDeadlineRequestDTO(order.id(), 12, "等待审批"));
+            assertEquals(200, adminExtendResp.status(), adminExtendResp::bodyText);
+            var extendDelivery = (Map<String, Object>) adminExtendResp.dataMap(f.json).get("delivery");
+            assertEquals("138****2222", extendDelivery.get("phone"));
+            assertFalse(adminExtendResp.bodyText().contains("13811112222"));
+
+            // 3) Platform ADMIN gets masked phone (keeps receiver/address) from order.updateShippingAddress
+            var adminUpdateResp = router.command(
+                    "order.updateShippingAddress",
+                    adminLogin.token(),
+                    f.key(),
+                    new OrderUpdateAddressRequestDTO(
+                            order.id(), "李收货", "13899990000", "上海市静安区运营改址3号", "客服代改"));
+            assertEquals(200, adminUpdateResp.status(), adminUpdateResp::bodyText);
+            var adminDelivery = (Map<String, Object>) adminUpdateResp.dataMap(f.json).get("delivery");
+            assertEquals("138****0000", adminDelivery.get("phone"));
+            assertEquals("李收货", adminDelivery.get("receiver"));
+            assertEquals("上海市静安区运营改址3号", adminDelivery.get("address"));
+            assertFalse(adminUpdateResp.bodyText().contains("13899990000"));
+            TradeOrder persisted = f.db.readOnly(tx -> tx.get(TradeOrder.class, order.id()));
+            assertEquals("13899990000", persisted.delivery().phone());
+
+            // 4) Platform FINANCE (payment verify only, no order.read) masks receiver/phone/address
+            var financeUpdateResp = router.command(
+                    "order.updateShippingAddress",
+                    financeLogin.token(),
+                    f.key(),
+                    new OrderUpdateAddressRequestDTO(
+                            order.id(), "李收货", null, "上海市静安区财务改址4号", "财务核对"));
+            assertEquals(200, financeUpdateResp.status(), financeUpdateResp::bodyText);
+            var financeDelivery = (Map<String, Object>) financeUpdateResp.dataMap(f.json).get("delivery");
+            assertEquals("138****0000", financeDelivery.get("phone"));
+            assertEquals("***", financeDelivery.get("receiver"));
+            assertEquals("***", financeDelivery.get("address"));
+            assertFalse(financeUpdateResp.bodyText().contains("13899990000"));
+
+            // 5) Merchant owner (has order read/ship) still receives unmasked phone
+            var merchantUpdateResp = router.command(
+                    "order.updateShippingAddress",
+                    sellerLogin.token(),
+                    f.key(),
+                    new OrderUpdateAddressRequestDTO(
+                            order.id(), "李收货", null, "上海市静安区商家改址5号", "商家发货前核实"));
+            assertEquals(200, merchantUpdateResp.status(), merchantUpdateResp::bodyText);
+            var merchantDelivery = (Map<String, Object>) merchantUpdateResp.dataMap(f.json).get("delivery");
+            assertEquals("13899990000", merchantDelivery.get("phone"));
         }
     }
 }

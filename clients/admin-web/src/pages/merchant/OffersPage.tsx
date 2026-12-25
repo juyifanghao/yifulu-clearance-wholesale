@@ -632,7 +632,7 @@ export function OffersPage({
       {
         title: "商品信息与货源",
         key: "product",
-        width: 260,
+        width: 224,
         render: (_, product) => {
           const detail = resolveDetail(product);
           const dropship = isDropshipOffer(product, detail);
@@ -655,7 +655,7 @@ export function OffersPage({
                       initialTab: "pricing",
                     })
                   }
-                  className="block max-w-52 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-console font-semibold text-ink-primary hover:text-brand-merchant"
+                  className="block max-w-40 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-console font-semibold text-ink-primary hover:text-brand-merchant"
                 >
                   {product.title}
                 </button>
@@ -684,7 +684,7 @@ export function OffersPage({
       {
         title: "货号 / 规格",
         key: "sku",
-        width: 148,
+        width: 128,
         render: (_, product) => {
           const catLabel =
             categoryLabelMap.get(product.category) ??
@@ -694,7 +694,7 @@ export function OffersPage({
               <div className="text-console font-medium text-ink-primary">
                 {product.skuCode || "标准款"}
               </div>
-              <div className="max-w-36 truncate text-caption text-ink-muted">
+              <div className="max-w-28 truncate text-caption text-ink-muted">
                 {product.specs || catLabel}
               </div>
             </div>
@@ -704,7 +704,7 @@ export function OffersPage({
       {
         title: "阶梯批发价",
         key: "price",
-        width: 132,
+        width: 116,
         render: (_, product) => (
           <div className="space-y-0.5">
             <strong className="text-console font-semibold text-ink-primary">
@@ -721,7 +721,7 @@ export function OffersPage({
       {
         title: "起批规则",
         key: "moq",
-        width: 112,
+        width: 96,
         render: (_, product) => (
           <div className="space-y-0.5">
             <div className="text-console font-medium text-ink-primary">
@@ -736,7 +736,7 @@ export function OffersPage({
       {
         title: "可售库存",
         key: "stock",
-        width: 112,
+        width: 96,
         render: (_, product) => {
           const showStock = hasOfferInventoryAccess(product, {
             canReadInventory,
@@ -767,14 +767,14 @@ export function OffersPage({
       {
         title: "状态",
         key: "status",
-        width: 118,
+        width: 148,
         render: (_, product) => {
           const displayReason = resolveOfferDisplayReason(product);
           return (
             <div className="space-y-1">
               <ConsoleStatusTag domain="product" code={product.status} />
               {displayReason && (
-                <div className="max-w-36 truncate text-caption text-ink-muted">
+                <div className="break-words leading-snug text-caption text-ink-muted">
                   {displayReason}
                 </div>
               )}
@@ -787,7 +787,7 @@ export function OffersPage({
         key: "actions",
         align: "right",
         fixed: "right",
-        width: 248,
+        width: 216,
         render: (_, product) => {
           const isArchived = product.status === "ARCHIVED";
           return (

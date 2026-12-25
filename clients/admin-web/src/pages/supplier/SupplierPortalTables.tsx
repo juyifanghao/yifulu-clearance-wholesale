@@ -282,6 +282,7 @@ export function SupplierPortalContentCard({
         allowClear
         prefix={<SearchOutlined className="text-ink-placeholder" />}
         value={view.query}
+        title={view.query || undefined}
         onChange={(e) => onPatchView({ query: e.target.value })}
         aria-label="搜索代发记录"
         placeholder={
@@ -289,7 +290,7 @@ export function SupplierPortalContentCard({
             ? "搜索派单号 / 订单号 / 收件人 / 商品 / 厂家货号"
             : "搜索包裹号 / 订单号 / 快递公司 / 运单号"
         }
-        className="w-80 max-w-full"
+        className="w-80 max-w-full [&_input]:text-ellipsis"
       />
       {view.tab === "dispatches" && (
         <Select<DispatchFilter>

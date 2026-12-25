@@ -9,7 +9,7 @@ import type {
   OrderProcurementDocumentResponseDTOProcurementLineDTO,
 } from "../generated/contracts";
 import { formatClientError, httpClient } from "../services/httpClient";
-import { money } from "../utils/format";
+import { money, shortId } from "../utils/format";
 
 export interface OrderProcurementDocumentModalProps {
   orderId: string | null;
@@ -71,6 +71,40 @@ function orderStateText(state?: string): string {
     default:
       return state || "处理中";
   }
+}
+
+function formatBuyerAccountLabel(buyerId?: string | null): string {
+  const raw = (buyerId ?? "").trim();
+  if (!raw) return "—";
+  return `采购账号 ${shortId(raw, 8)}`;
+}
+
+const OVER_MASKED_PAYEE_RE = /^[a-zA-Z0-9]{1,2}\*\*\*[a-zA-Z0-9]{0,2}$/;
+
+function formatPayeeAccountSummary(
+  payeeRefSummary?: string | null,
+  sellerType?: string,
+): string {
+  const raw = (payeeRefSummary ?? "").trim();
+  if (!raw) return "未绑定收款引用";
+  if (OVER_MASKED_PAYEE_RE.test(raw)) {
+    const lower = raw.toLowerCase();
+    if (lower === "de***lf") {
+      return sellerType === "SELF_OPERATED"
+        ? "平台自营结算户（默认收款户）"
+        : "平台默认托管结算户";
+    }
+    const tail = raw.slice(-2).replace(/\*/g, "").toUpperCase();
+    if (lower.startsWith("wx***")) {
+      return tail ? `微信商户结算户（尾号 ${tail}）` : "微信商户结算户";
+    }
+    return tail
+      ? `${sellerType === "SELF_OPERATED" ? "平台自营结算户" : "认证卖家结算户"}（尾号 ${tail}）`
+      : sellerType === "SELF_OPERATED"
+        ? "平台自营结算户"
+        : "认证卖家结算户";
+  }
+  return raw;
 }
 
 function paymentStateText(paymentState?: string): string {
@@ -177,7 +211,7 @@ export function OrderProcurementDocumentModal({
         ),
       },
       {
-        title: "数量",
+        title: <span className="whitespace-nowrap">数量</span>,
         dataIndex: "quantity",
         key: "quantity",
         align: "right",
@@ -187,7 +221,7 @@ export function OrderProcurementDocumentModal({
         ),
       },
       {
-        title: "单价",
+        title: <span className="whitespace-nowrap">单价</span>,
         dataIndex: "unitPriceCents",
         key: "unitPriceCents",
         align: "right",
@@ -199,7 +233,7 @@ export function OrderProcurementDocumentModal({
         ),
       },
       {
-        title: "行小计",
+        title: <span className="whitespace-nowrap">行小计</span>,
         dataIndex: "lineSubtotalCents",
         key: "lineSubtotalCents",
         align: "right",
@@ -263,24 +297,35 @@ export function OrderProcurementDocumentModal({
             </Tag>
           </div>
 
-          <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+          <Descriptions
+            bordered
+            size="small"
+            column={{ xs: 1, sm: 2 }}
+            styles={{ label: { whiteSpace: "nowrap", width: 148 } }}
+          >
             <Descriptions.Item label="卖方法定主体">
               {doc.sellerLegalName}
             </Descriptions.Item>
             <Descriptions.Item label="店铺名称">{doc.shopName}</Descriptions.Item>
             <Descriptions.Item label="买方账号标识">
-              <span className="font-mono">{doc.buyerId}</span>
+              <span className="whitespace-nowrap font-medium text-ink-primary">
+                {formatBuyerAccountLabel(doc.buyerId)}
+              </span>
             </Descriptions.Item>
             <Descriptions.Item label="收款账户引用">
-              <span className="font-mono">{doc.payeeRefSummary}</span>
+              <span className="text-ink-primary">
+                {formatPayeeAccountSummary(doc.payeeRefSummary, doc.sellerType)}
+              </span>
             </Descriptions.Item>
             <Descriptions.Item label="交付与履约方式">
               {deliveryMethodText(doc.deliveryMethod)} ·{" "}
               {fulfillmentSummaryText(doc.fulfillmentModesSummary)}
             </Descriptions.Item>
             <Descriptions.Item label="订单 / 资金状态">
-              {orderStateText(doc.orderState)} /{" "}
-              {paymentStateText(doc.paymentState)}
+              <span className="whitespace-nowrap">
+                {orderStateText(doc.orderState)} /{" "}
+                {paymentStateText(doc.paymentState)}
+              </span>
             </Descriptions.Item>
             <Descriptions.Item label="卖家税票承诺" span={2}>
               {doc.taxPromiseSummary}
@@ -303,32 +348,32 @@ export function OrderProcurementDocumentModal({
 
           <div className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-canvas-subtle px-4 py-3 text-dense sm:grid-cols-5">
             <div>
-              <div className="text-caption text-ink-muted">货款小计</div>
-              <div className="font-semibold">
+              <div className="whitespace-nowrap text-caption text-ink-muted">货款小计</div>
+              <div className="whitespace-nowrap font-semibold tabular-nums">
                 {money(centsToYuan(doc.goodsCents))}
               </div>
             </div>
             <div>
-              <div className="text-caption text-ink-muted">运费</div>
-              <div className="font-semibold">
+              <div className="whitespace-nowrap text-caption text-ink-muted">运费</div>
+              <div className="whitespace-nowrap font-semibold tabular-nums">
                 {money(centsToYuan(doc.freightCents))}
               </div>
             </div>
             <div>
-              <div className="text-caption text-ink-muted">订单总额</div>
-              <div className="font-semibold">
+              <div className="whitespace-nowrap text-caption text-ink-muted">订单总额</div>
+              <div className="whitespace-nowrap font-semibold tabular-nums">
                 {money(centsToYuan(doc.totalCents))}
               </div>
             </div>
             <div>
-              <div className="text-caption text-ink-muted">已退金额</div>
-              <div className="font-semibold">
+              <div className="whitespace-nowrap text-caption text-ink-muted">已退金额</div>
+              <div className="whitespace-nowrap font-semibold tabular-nums">
                 {money(centsToYuan(doc.refundedCents))}
               </div>
             </div>
             <div>
-              <div className="text-caption text-ink-muted">净实付金额</div>
-              <div className="font-bold text-ink-primary">
+              <div className="whitespace-nowrap text-caption text-ink-muted">净实付金额</div>
+              <div className="whitespace-nowrap font-bold tabular-nums text-ink-primary">
                 {money(centsToYuan(doc.netPaidCents))}
               </div>
             </div>
