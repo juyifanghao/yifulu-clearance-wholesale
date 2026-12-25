@@ -94,6 +94,9 @@ export function filterInventoryProducts(
 ): Product[] {
   const normalizedQuery = query.trim().toLowerCase();
   return products.filter((product) => {
+    if (product.status === "ARCHIVED") {
+      return false;
+    }
     if (modeTab !== "all" && product.mode !== modeTab) {
       return false;
     }

@@ -138,7 +138,7 @@ public class AuthorizationCases {
         RoleScopeType scope = RoleScopeType.parse(command.scopeType());
         var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
         if (command.enabled()) {
-            require(lockedUser.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
+            require(lockedUser.enabled(), IdentityErrorCode.TARGET_ACCOUNT_DISABLED);
         }
         Role role = Role.tryParse(command.roleId())
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));

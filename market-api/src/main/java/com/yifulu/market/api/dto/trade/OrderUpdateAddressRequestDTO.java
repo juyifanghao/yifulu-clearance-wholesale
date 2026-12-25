@@ -6,6 +6,6 @@ import jakarta.validation.constraints.NotBlank;
 public record OrderUpdateAddressRequestDTO(
         @NotBlank String orderId,
         @NotBlank String receiver,
-        @NotBlank String phone,
+        String phone,
         @NotBlank String address,
         String reason) {}

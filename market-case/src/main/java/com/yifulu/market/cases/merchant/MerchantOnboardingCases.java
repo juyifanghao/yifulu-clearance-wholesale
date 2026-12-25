@@ -673,7 +673,7 @@ public class MerchantOnboardingCases {
                     var targetUser = tx.getForUpdate(
                             com.yifulu.market.domain.identity.model.aggregate.UserAccount.class, command.userId());
                     if (!desiredRoles.isEmpty()) {
-                        require(targetUser.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
+                        require(targetUser.enabled(), IdentityErrorCode.TARGET_ACCOUNT_DISABLED);
                     }
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     if (!desiredRoles.isEmpty()) {

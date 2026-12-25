@@ -177,6 +177,8 @@ export interface Merchant {
   name: string;
   owner: string;
   ownerId?: string;
+  ownerLogin?: string | null;
+  ownerStatus?: "ACTIVE" | "DISABLED" | "DELETED" | null;
   category: string;
   categories?: string[];
   status: "ACTIVE" | "PENDING" | "SUSPENDED" | "REJECTED";

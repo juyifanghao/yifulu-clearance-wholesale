@@ -113,7 +113,10 @@ export function resolveBindingMemberDisplay(
 export function buildMemberAccountIndex(
   liveUser: Pick<LiveUser, "id" | "login"> | null | undefined,
   bindings: readonly RoleBindingMemberItem[],
-  merchants: readonly Pick<Merchant, "ownerId" | "name">[] = [],
+  merchants: readonly Pick<
+    Merchant,
+    "ownerId" | "name" | "ownerLogin" | "ownerStatus"
+  >[] = [],
 ): Map<string, MemberAccountMeta> {
   const index = new Map<string, MemberAccountMeta>();
 
@@ -140,15 +143,20 @@ export function buildMemberAccountIndex(
 
   for (const m of merchants) {
     if (!m.ownerId) continue;
+    const ownerStatus = normalizeOwnerStatus(m.ownerStatus);
+    const ownerLogin = normalizeOwnerLogin(m.ownerLogin, ownerStatus);
     const prev = index.get(m.ownerId);
     if (prev) {
-      if (!prev.merchantName && m.name) {
-        index.set(m.ownerId, { ...prev, merchantName: m.name });
-      }
+      index.set(m.ownerId, {
+        ...prev,
+        login: prev.login ?? ownerLogin,
+        status: prev.status ?? ownerStatus,
+        merchantName: prev.merchantName ?? (m.name || undefined),
+      });
     } else {
       index.set(m.ownerId, {
-        login: null,
-        status: null,
+        login: ownerLogin,
+        status: ownerStatus,
         isSelf: Boolean(liveUser?.id && m.ownerId === liveUser.id),
         merchantName: m.name || undefined,
       });
@@ -220,7 +228,10 @@ export function buildQuickPickAccounts({
 }: {
   liveUser?: Pick<LiveUser, "id" | "login"> | null;
   bindings: readonly RoleBindingMemberItem[];
-  merchants?: readonly Pick<Merchant, "ownerId" | "name">[];
+  merchants?: readonly Pick<
+    Merchant,
+    "ownerId" | "name" | "ownerLogin" | "ownerStatus"
+  >[];
   excludeSelf?: boolean;
   excludeDeleted?: boolean;
   limit?: number;
@@ -261,7 +272,24 @@ export function buildQuickPickAccounts({
   for (const m of merchants) {
     if (!m.ownerId || map.has(m.ownerId)) continue;
     if (excludeSelf && m.ownerId === selfId) continue;
-    map.set(m.ownerId, `${m.name}主账号（${shortId(m.ownerId, 6)}）`);
+    const ownerStatus = normalizeOwnerStatus(m.ownerStatus);
+    if (excludeDeleted && ownerStatus === "DELETED") continue;
+    const ownerLogin = normalizeOwnerLogin(m.ownerLogin, ownerStatus);
+    const suffix = shortId(m.ownerId, 6);
+    if (ownerStatus === "DISABLED") {
+      map.set(
+        m.ownerId,
+        ownerLogin
+          ? `${ownerLogin}（已停用 · ${suffix}）`
+          : `${m.name}主账号（已停用 · ${suffix}）`,
+      );
+    } else if (ownerStatus === "DELETED") {
+      map.set(m.ownerId, `已注销账号（${suffix}）`);
+    } else if (ownerLogin) {
+      map.set(m.ownerId, `${ownerLogin}（${m.name} · ${suffix}）`);
+    } else {
+      map.set(m.ownerId, `${m.name}主账号（${suffix}）`);
+    }
   }
 
   return Array.from(map.entries()).slice(0, limit);

@@ -138,7 +138,8 @@ export const formatBuyerContact = (
   phone?: string | null,
   fallbackLabel = "采购客户",
 ): string => {
-  const rec = receiver && receiver !== "—" ? receiver.trim() : "";
+  const trimmedReceiver = receiver && receiver !== "—" ? receiver.trim() : "";
+  const rec = trimmedReceiver && !/^\*+$/.test(trimmedReceiver) ? trimmedReceiver : "";
   const masked = maskPhone(phone);
   if (rec && masked) return `${rec} · ${masked}`;
   if (rec) return rec;

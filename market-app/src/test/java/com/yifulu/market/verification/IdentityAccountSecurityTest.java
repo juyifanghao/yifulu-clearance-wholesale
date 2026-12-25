@@ -425,8 +425,8 @@ class IdentityAccountSecurityTest {
                             "userId", disabledUserId,
                             "newPassword", userNewPass,
                             "reason", "尝试重置已停用账号")));
-            assertEquals(403, disabledReset.status());
-            assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), disabledReset.code(codec));
+            assertEquals(422, disabledReset.status());
+            assertEquals(IdentityErrorCode.TARGET_ACCOUNT_DISABLED.code(), disabledReset.code(codec));
 
             UserAccount disabledAfter = db.readOnly(tx -> tx.get(UserAccount.class, disabledUserId));
             assertEquals(disabledBefore.version(), disabledAfter.version());

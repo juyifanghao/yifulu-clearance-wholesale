@@ -252,12 +252,17 @@ export const usePlatformUserStatusMutation = (
     CommandPayloads["platform.userStatus"]
   >,
 ) =>
-  useRbacTypedCommand(
-    userId,
-    "platform.userStatus",
-    { isPlatform: true },
-    options,
-  );
+  useCommandMutation<"platform.userStatus", CommandResultMap["platform.userStatus"]>({
+    command: "platform.userStatus",
+    surface: "platform",
+    invalidateKeys: [
+      platformQueryKeys.rolesPrefix(userId, true),
+      platformQueryKeys.merchantsPrefix(userId),
+      platformQueryKeys.auditLogsPrefix(userId),
+    ],
+    onSuccess: options?.onSuccess,
+    onError: options?.onError,
+  });
 
 export function useRunSystemJobsMutation(
   userId: string | null | undefined,

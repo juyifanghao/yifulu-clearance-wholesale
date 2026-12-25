@@ -27,8 +27,9 @@ const accentFor = (scene: string, index: number) =>
     ? ["ice", "steel", "blue", "wood"][index % 4]
     : ["mint", "dark", "orange", "purple"][index % 4];
 
-const statusOf = (state: string): ProductStatus =>
-  state === "PUBLISHED"
+export const normalizeListingStatus = (rawState: unknown): ProductStatus => {
+  const state = String(rawState ?? "");
+  return state === "PUBLISHED"
     ? "PUBLISHED"
     : state === "REJECTED"
       ? "REJECTED"
@@ -37,6 +38,9 @@ const statusOf = (state: string): ProductStatus =>
         : state === "ARCHIVED"
           ? "ARCHIVED"
           : "PENDING_REVIEW";
+};
+
+const statusOf = normalizeListingStatus;
 
 type ListingDetail = EnrichedLISTINGSStaff["_detail"];
 

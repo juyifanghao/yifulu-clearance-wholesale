@@ -77,12 +77,15 @@ export function getInventoryAdjustDisableReason(
     Partial<
       Pick<
         Product,
-        "stock" | "replenishable" | "expired" | "effectiveState" | "expiresAtIso"
+        "status" | "stock" | "replenishable" | "expired" | "effectiveState" | "expiresAtIso"
       >
     >,
   canAdjust: boolean,
   readOnlyReason?: string | null,
 ): string | undefined {
+  if (product.status === "ARCHIVED") {
+    return "该商品已归档清理，暂不可调整库存";
+  }
   if (product.stockRestricted) {
     return "当前账号无库存读取与盘点权限";
   }
@@ -320,9 +323,10 @@ export function buildInventoryKpiSummary({
   wholesaleEnabled?: boolean;
   clearanceEnabled?: boolean;
 }): InventoryKpiSummary {
-  const wholesaleCount = products.filter((p) => p.mode === "wholesale").length;
-  const clearanceCount = products.filter((p) => p.mode === "clearance").length;
-  const scopedProducts = products.filter(
+  const activeProducts = products.filter((p) => p.status !== "ARCHIVED");
+  const wholesaleCount = activeProducts.filter((p) => p.mode === "wholesale").length;
+  const clearanceCount = activeProducts.filter((p) => p.mode === "clearance").length;
+  const scopedProducts = activeProducts.filter(
     (item) => modeTab === "all" || item.mode === modeTab,
   );
   const readableProducts = scopedProducts.filter((p) => !p.stockRestricted);
@@ -340,7 +344,7 @@ export function buildInventoryKpiSummary({
     isProductLowStock(product, warningLine, nowMs),
   ).length;
   const isPartial = Boolean(hasMoreProducts);
-  const loadedTotalCount = products.length;
+  const loadedTotalCount = activeProducts.length;
   const scopedCount = scopedProducts.length;
   const readableCount = readableProducts.length;
 

@@ -61,6 +61,21 @@ export function RoleBindingsSection({
   onManageUserStatus: (userId: string, enableAccount: boolean) => void;
   onToggleBinding: (binding: RoleBindingMemberItem) => void | Promise<void>;
 }) {
+  const activeAdminCount = useMemo(() => {
+    const activeAdminOwners = new Set<string>();
+    for (const binding of bindings) {
+      if (binding.scopeType !== "PLATFORM" || !binding.enabled) continue;
+      if (binding.ownerStatus === "DISABLED" || binding.ownerStatus === "DELETED") {
+        continue;
+      }
+      const role = roleById.get(binding.roleId);
+      if ((role?.code ?? binding.roleId) === "ADMIN") {
+        activeAdminOwners.add(binding.ownerId);
+      }
+    }
+    return activeAdminOwners.size;
+  }, [bindings, roleById]);
+
   const filteredBindings = useMemo(() => {
     if (!keyword.trim()) return bindings;
     return bindings.filter((binding) => {
@@ -191,13 +206,25 @@ export function RoleBindingsSection({
         const roleLabel = role
           ? (ROLE_CODE_LABEL[role.code] ?? role.name)
           : shortId(binding.roleId, 8);
-        const isAdminRole = role?.code === "ADMIN";
+        const isAdminRole = (role?.code ?? binding.roleId) === "ADMIN";
         const isSelfAccount = Boolean(
           liveUser?.id && binding.ownerId === liveUser.id,
         );
         const isDeletedAccount = binding.ownerStatus === "DELETED";
         const isDisabledAccount = binding.ownerStatus === "DISABLED";
         const member = resolveBindingMemberDisplay(binding, liveUser);
+        const adminUnbindBlocked =
+          isAdminRole &&
+          (isSelfAccount || activeAdminCount <= 1 || !binding.enabled);
+        const unbindDisabledTitle = !isAdminRole
+          ? undefined
+          : isSelfAccount
+            ? "不可在此处解除当前登录本人的系统管理员绑定"
+            : activeAdminCount <= 1
+              ? "系统至少需保留一名启用中的系统管理员，不可解除最后一位管理员绑定"
+              : !binding.enabled
+                ? "该系统管理员绑定已停用"
+                : undefined;
 
         return (
           <Space size={4} wrap>
@@ -210,7 +237,7 @@ export function RoleBindingsSection({
                   isSelfAccount
                     ? "不能停用当前正在登录的本人账号"
                     : isAdminRole
-                      ? "系统管理员账号受保护，不可在此处停用"
+                      ? "系统管理员账号受保护，请先解除其管理员角色绑定后再管控账号"
                       : isDeletedAccount
                         ? "该账号已自主注销，不可再启停"
                         : isDisabledAccount
@@ -226,23 +253,23 @@ export function RoleBindingsSection({
             )}
             <Popconfirm
               title={`确认解除「${member.confirmTargetLabel}」的角色绑定？`}
-              description={`解除后将立即收回「${member.confirmTargetLabel}」的「${roleLabel}」权限。`}
+              description={
+                isAdminRole
+                  ? `解除后将立即收回「${member.confirmTargetLabel}」的系统管理员全平台权限，请确认系统内仍有其他可用管理员。`
+                  : `解除后将立即收回「${member.confirmTargetLabel}」的「${roleLabel}」权限。`
+              }
               okText="确认解除"
               cancelText="取消"
               okButtonProps={{ danger: true, loading: bindingBusy }}
-              disabled={isAdminRole || bindingBusy}
+              disabled={adminUnbindBlocked || bindingBusy}
               onConfirm={() => onToggleBinding(binding)}
             >
               <Button
                 type="link"
                 size="small"
                 danger
-                disabled={isAdminRole || bindingBusy}
-                title={
-                  isAdminRole
-                    ? "系统管理员账号受保护，不可在此处解绑"
-                    : undefined
-                }
+                disabled={adminUnbindBlocked || bindingBusy}
+                title={unbindDisabledTitle}
               >
                 解除绑定
               </Button>

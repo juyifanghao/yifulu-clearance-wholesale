@@ -250,31 +250,39 @@ public final class ResourceListEnricher {
         for (Object raw : page.items()) {
             var binding = (UserRoleBinding) raw;
             var row = recordToMap(binding);
-            var user = users.get(binding.ownerId());
-            boolean deleted = user != null && user.login() != null && user.login().startsWith("deleted_");
-            String ownerLogin = (user != null && !deleted && user.login() != null && !user.login().isBlank())
-                    ? user.login()
-                    : null;
-            String ownerStatus = user == null
-                    ? null
-                    : (deleted ? "DELETED" : (user.enabled() ? "ACTIVE" : "DISABLED"));
-            row.put("_ownerLogin", ownerLogin);
-            row.put("_ownerStatus", ownerStatus);
+            populateOwnerAccountMeta(row, users.get(binding.ownerId()));
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
     }
 
+    private static void populateOwnerAccountMeta(Map<String, Object> row, UserAccount user) {
+        boolean deleted = user != null && user.login() != null && user.login().startsWith("deleted_");
+        String ownerLogin = (user != null && !deleted && user.login() != null && !user.login().isBlank())
+                ? user.login()
+                : null;
+        String ownerStatus = user == null
+                ? null
+                : (deleted ? "DELETED" : (user.enabled() ? "ACTIVE" : "DISABLED"));
+        row.put("_ownerLogin", ownerLogin);
+        row.put("_ownerStatus", ownerStatus);
+    }
+
     public ReadPage enrichMerchants(ReadRepository tx, ReadPage page) {
         var merchants = new ArrayList<Merchant>(page.items().size());
         var merchantIds = new LinkedHashSet<String>();
+        var ownerIds = new LinkedHashSet<String>();
         for (Object raw : page.items()) {
             var merchant = (Merchant) raw;
             merchants.add(merchant);
             merchantIds.add(merchant.id());
+            if (merchant.ownerId() != null && !merchant.ownerId().isBlank()) {
+                ownerIds.add(merchant.ownerId());
+            }
         }
         var storefronts = tx.findAll(Storefront.class, merchantIds);
         var pickupCounts = tx.countByMerchant(PickupPoint.class, merchantIds, "ACTIVE");
+        var owners = ownerIds.isEmpty() ? Map.<String, UserAccount>of() : tx.findAll(UserAccount.class, ownerIds);
 
         var enriched = new ArrayList<Object>(merchants.size());
         for (var merchant : merchants) {
@@ -290,6 +298,7 @@ public final class ResourceListEnricher {
             row.put("_pickupAddress", storefront != null ? storefront.pickupAddress() : "");
             row.put("_logoRef", storefront != null ? storefront.logoRef() : "");
             row.put("_pickupPointCount", Math.toIntExact(pickupCounts.getOrDefault(merchant.id(), 0L)));
+            populateOwnerAccountMeta(row, owners.get(merchant.ownerId()));
             var readiness = MerchantReadinessEvaluator.evaluate(merchant, runtime.settings(), wechatPayPort);
             row.put("readinessState", readiness.state().name());
             row.put("readinessMissingItems", readiness.missingItems());
@@ -669,6 +678,8 @@ public final class ResourceListEnricher {
                 ? tx.findAll(Storefront.class, merchantIds)
                 : Map.<String, Storefront>of();
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
+        Boolean platformCanSeeCost = null;
+        Boolean platformOrderOps = null;
         var enriched = new ArrayList<Object>(cases.size());
         for (var afterSales : cases) {
             var row = recordToMap(afterSales);
@@ -678,7 +689,16 @@ public final class ResourceListEnricher {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(
                         order.merchantId(),
                         merchantId -> maskingPolicy.isMerchantOrderReader(tx, actor, merchantId));
-                visibleOrder = maskingPolicy.maskOrderForAfterSales(order, actor, merchantReader);
+                if (!merchantReader && !order.ownerId().equals(actor.userId())) {
+                    if (platformCanSeeCost == null) {
+                        platformCanSeeCost = maskingPolicy.isPlatformAdminOrReconciler(tx, actor);
+                        platformOrderOps = maskingPolicy.canReadOrderOperations(tx, actor);
+                    }
+                    visibleOrder = maskingPolicy.maskOrderForAfterSales(
+                            order, actor, false, platformCanSeeCost, platformOrderOps);
+                } else {
+                    visibleOrder = maskingPolicy.maskOrderForAfterSales(order, actor, merchantReader, false, false);
+                }
             }
             row.put("_order", visibleOrder);
             row.put("_refund", refunds.get("refund_" + afterSales.id()));

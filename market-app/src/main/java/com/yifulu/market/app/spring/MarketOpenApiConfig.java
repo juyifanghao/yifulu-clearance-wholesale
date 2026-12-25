@@ -478,8 +478,10 @@ public class MarketOpenApiConfig {
                 Set.of("pickupPointId", "fromCart", "expectedPreviewId", "purchasePurpose", "disclosureAcknowledged",
                         "confirmDuplicate").contains(field);
             case "AppointmentCreateRequestDTO" -> "contactPhone".equals(field);
-            case "ListingArchiveRequestDTO", "OrderExtendDeadlineRequestDTO", "OrderUpdateAddressRequestDTO" ->
+            case "ListingArchiveRequestDTO", "OrderExtendDeadlineRequestDTO" ->
                 "reason".equals(field);
+            case "OrderUpdateAddressRequestDTO" ->
+                "reason".equals(field) || "phone".equals(field);
             case "StorefrontFreightPolicySaveRequestDTO" ->
                 Set.of("defaultPolicy", "listingPolicies", "listingId", "policy", "removeListingPolicy")
                         .contains(field);

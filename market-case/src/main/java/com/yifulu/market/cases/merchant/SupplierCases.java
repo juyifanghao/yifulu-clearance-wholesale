@@ -12,6 +12,7 @@ import com.yifulu.market.api.dto.merchant.SupplierIdRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierUpdateRequestDTO;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.AuditAction;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
@@ -157,7 +158,7 @@ public class SupplierCases {
                     for (String uid : sortedMembers) {
                         var account = tx.getForUpdate(UserAccount.class, uid);
                         if (!old.hasMember(uid)) {
-                            require(account.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
+                            require(account.enabled(), IdentityErrorCode.TARGET_ACCOUNT_DISABLED);
                         }
                     }
                     var next = old.withMembers(sortedMembers);

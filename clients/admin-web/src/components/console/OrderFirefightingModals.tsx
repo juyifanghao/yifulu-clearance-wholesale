@@ -52,19 +52,23 @@ export function OrderUpdateAddressModal({
 }) {
   const [receiver, setReceiver] = useState("");
   const [phone, setPhone] = useState("");
+  const [initialPhone, setInitialPhone] = useState("");
   const [address, setAddress] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const isMaskedInitialPhone = initialPhone.includes("*");
+
   useEffect(() => {
     if (!open || !order) return;
-    setReceiver(order.deliveryInfo?.receiver || order.buyer || "");
-    setPhone(
+    const rawPhone =
       order.deliveryInfo?.phone && order.deliveryInfo.phone !== "—"
-        ? order.deliveryInfo.phone
-        : "",
-    );
+        ? order.deliveryInfo.phone.trim()
+        : "";
+    setReceiver(order.deliveryInfo?.receiver || order.buyer || "");
+    setInitialPhone(rawPhone);
+    setPhone(rawPhone.includes("*") ? "" : rawPhone);
     setAddress(
       order.deliveryInfo?.address && order.deliveryInfo.address !== "—"
         ? order.deliveryInfo.address
@@ -79,11 +83,14 @@ export function OrderUpdateAddressModal({
     const nextReceiver = receiver.trim();
     const nextPhone = phone.trim();
     const nextAddress = address.trim();
+    const keepOriginalPhone =
+      Boolean(initialPhone) &&
+      (nextPhone === "" || (isMaskedInitialPhone && nextPhone === initialPhone));
     if (!nextReceiver) {
       setError("请填写收货人姓名");
       return;
     }
-    if (!PHONE_RE.test(nextPhone)) {
+    if (!keepOriginalPhone && !PHONE_RE.test(nextPhone)) {
       setError("请填写有效的 11 位收货人手机号");
       return;
     }
@@ -99,7 +106,7 @@ export function OrderUpdateAddressModal({
         {
           orderId: order.id,
           receiver: nextReceiver,
-          phone: nextPhone,
+          phone: keepOriginalPhone ? undefined : nextPhone,
           address: nextAddress,
           reason: reason.trim() || null,
         },
@@ -158,13 +165,24 @@ export function OrderUpdateAddressModal({
         </label>
         <label className="block space-y-1">
           <span className="text-dense font-medium text-ink-secondary">
-            收货人手机号 <em className="not-italic text-status-danger">*</em>
+            收货人手机号{" "}
+            {isMaskedInitialPhone ? (
+              <span className="font-normal text-ink-muted">
+                （留空保留原号码 {initialPhone}）
+              </span>
+            ) : (
+              <em className="not-italic text-status-danger">*</em>
+            )}
           </span>
           <Input
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             maxLength={20}
-            placeholder="11位手机号"
+            placeholder={
+              isMaskedInitialPhone
+                ? `留空保留原号码（${initialPhone}），如需更改请输入11位新手机号`
+                : "11位手机号"
+            }
             aria-label="新收货人手机号"
           />
         </label>
