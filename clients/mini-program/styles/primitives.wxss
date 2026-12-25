@@ -276,14 +276,18 @@ button.btn-sm {
   gap: 16rpx;
 }
 
-/* 抽屉浮层 */
+/* 抽屉浮层（外层 t-popup--bottom 已承担 env(safe-area-inset-bottom)，避免双倍留白与向下阴影带） */
+.t-popup--bottom {
+  bottom: 0;
+  background-color: var(--bg-card);
+}
+
 .sheet-panel {
   width: 100%;
   max-height: 82vh;
   background-color: var(--bg-card);
   border-radius: 32rpx 32rpx 0 0;
-  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  padding: 28rpx;
   display: flex;
   flex-direction: column;
-  box-shadow: var(--shadow-float);
 }

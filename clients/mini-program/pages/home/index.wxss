@@ -760,12 +760,12 @@ button.add-cart-round {
   color: var(--text-3);
 }
 
-/* TDesign Bottom Popup 内容容器 */
+/* TDesign Bottom Popup 内容容器（外层 t-popup--bottom 已承担 env(safe-area-inset-bottom)） */
 .jf-popup-body {
   max-height: 82vh;
   background-color: var(--bg-card);
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
-  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  padding: 28rpx;
   display: flex;
   flex-direction: column;
 }

@@ -1149,3 +1149,52 @@ test("jf-product-card flash mode binds unit prop to jf-price", () => {
   const flashBlock = cardWxml.split('mode === \'row\'')[0];
   assert.match(flashBlock, /<jf-price[\s\S]*unit="\{\{item\.unitText\}\}"[\s\S]*size="sm"/);
 });
+
+test("bottom popup panels avoid double safe-area padding and downward shadow bleed, and detail orb targets .bar-cart-btn", () => {
+  const primitivesWxss = fs.readFileSync(path.join(mpRoot, "styles/primitives.wxss"), "utf8");
+  const homeWxss = fs.readFileSync(path.join(mpRoot, "pages/home/index.wxss"), "utf8");
+  const sheetBlock = primitivesWxss.match(/\.sheet-panel\s*\{[\s\S]*?\}/);
+  const homePopupBlock = homeWxss.match(/\.jf-popup-body\s*\{[\s\S]*?\}/);
+  assert.ok(sheetBlock && homePopupBlock);
+  assert.ok(!sheetBlock[0].includes("env(safe-area-inset-bottom)"));
+  assert.ok(!sheetBlock[0].includes("--shadow-float"));
+  assert.ok(!homePopupBlock[0].includes("env(safe-area-inset-bottom)"));
+  assert.match(primitivesWxss, /\.t-popup--bottom\s*\{[\s\S]*bottom:\s*0;[\s\S]*background-color:\s*var\(--bg-card\);/);
+
+  const calls = [];
+  const { page, restore } = loadPageModule("subpackages/catalog/pages/detail/index.js", {
+    getWindowInfo: () => ({ windowWidth: 390, windowHeight: 753 }),
+    createSelectorQuery: () => {
+      let cb = null;
+      const q = {
+        in() {
+          return q;
+        },
+        select(sel) {
+          assert.equal(sel, ".bar-cart-btn");
+          return {
+            boundingClientRect(fn) {
+              cb = fn;
+            },
+          };
+        },
+        exec() {
+          if (cb) cb({ left: 60, top: 668, width: 46, height: 46 });
+        },
+      };
+      return q;
+    },
+  });
+  try {
+    page.selectComponent = (sel) => {
+      assert.equal(sel, "#flyCartOrb");
+      return {
+        fly: (...args) => calls.push(args),
+      };
+    };
+    page.launchOrbToCart(220, 690);
+    assert.deepEqual(calls, [[220, 690, 83, 691]]);
+  } finally {
+    restore();
+  }
+});
