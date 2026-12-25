@@ -308,7 +308,7 @@ class ReceiptRecoveryAuthorizationTest {
             long receipts = f.count(CommandReceipt.class);
             long audit = f.count(AuditEntry.class);
             assertEquals(committed.get(), request.call());
-            reject("ACCOUNT_DISABLED", () -> f.authorization.bind(ADMIN, f.key(), bind));
+            reject("TARGET_ACCOUNT_DISABLED", () -> f.authorization.bind(ADMIN, f.key(), bind));
             reject("FORBIDDEN", () -> f.authorization.bind(SELLER, key, bind));
             assertEquals(receipts, f.count(CommandReceipt.class));
             assertEquals(audit, f.count(AuditEntry.class));

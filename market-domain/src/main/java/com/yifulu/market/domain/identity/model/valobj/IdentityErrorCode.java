@@ -12,7 +12,7 @@ public enum IdentityErrorCode implements ErrorCode {
                     true), LOGIN_ALREADY_EXISTS, PHONE_ALREADY_BOUND(ErrorCategory.CONFLICT,
                             true), PRESET_ROLE_IMMUTABLE, RESERVED_LOGIN, ROLE_CODE_CONFLICT(
                                     ErrorCategory.CONFLICT,
-                                    true), ROLE_DISABLED, ROLE_PERMISSION_SCOPE_MISMATCH, ROLE_SCOPE_MISMATCH, TIMESTAMP_REQUIRED, UNKNOWN_PERMISSION_CODE, WECHAT_LOGIN_NOT_CONFIGURED(
+                                    true), ROLE_DISABLED, ROLE_PERMISSION_SCOPE_MISMATCH, ROLE_SCOPE_MISMATCH, TARGET_ACCOUNT_DISABLED, TIMESTAMP_REQUIRED, UNKNOWN_PERMISSION_CODE, WECHAT_LOGIN_NOT_CONFIGURED(
                                             ErrorCategory.SERVICE_UNAVAILABLE, true);
 
     static {

@@ -1132,6 +1132,8 @@ export interface EnrichedLISTINGSStaff {
 
 export interface EnrichedMERCHANTSBuyer {
   _logoRef?: string;
+  _ownerLogin?: string | null;
+  _ownerStatus?: string | null;
   _pickupAddress?: string;
   _pickupPointCount?: number;
   _servicePhone?: string;
@@ -1156,6 +1158,8 @@ export interface EnrichedMERCHANTSBuyer {
 
 export interface EnrichedMERCHANTSStaff {
   _logoRef?: string;
+  _ownerLogin?: string | null;
+  _ownerStatus?: string | null;
   _pickupAddress?: string;
   _pickupPointCount?: number;
   _servicePhone?: string;
@@ -1947,7 +1951,7 @@ export interface OrderQuoteFreightRequestDTO {
 export interface OrderUpdateAddressRequestDTO {
   address: string;
   orderId: string;
-  phone: string;
+  phone?: string | null;
   reason?: string | null;
   receiver: string;
 }

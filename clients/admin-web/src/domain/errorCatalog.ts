@@ -6,6 +6,7 @@ type Dictionary = Readonly<Record<string, string>>;
 
 export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   ACCOUNT_DISABLED: "当前账号已被停用，请联系平台管理员",
+  TARGET_ACCOUNT_DISABLED: "目标成员账号已停用或已注销，无法执行该操作",
   ACCOUNT_HAS_ACTIVE_OBLIGATIONS: "当前账号存在未完结的订单、售后退款或开票申请，完结后方可注销账号",
   ADMIN_CANNOT_BE_CHANGED_HERE: "系统管理员角色受保护，不可在此处变更",
   AFTERSALES_BLOCKS_HANDOVER: "当前订单存在处理中的售后申请，暂不可核销提货",

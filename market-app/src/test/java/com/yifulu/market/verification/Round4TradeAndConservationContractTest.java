@@ -383,12 +383,12 @@ class Round4TradeAndConservationContractTest {
             f.identity.changeStatus(ADMIN, f.key(),
                     new UserStatusChangeRequestDTO(staffReg.userId(), false, "离职停用"));
 
-            assertBizError("ACCOUNT_DISABLED", () -> f.merchantCases.member(SELLER, f.key(),
+            assertBizError("TARGET_ACCOUNT_DISABLED", () -> f.merchantCases.member(SELLER, f.key(),
                     new MemberChangeRequestDTO(f.merchant.id(), staffReg.userId(), Set.of("CATALOG"))));
-            assertBizError("ACCOUNT_DISABLED", () -> f.authorization.bind(SELLER, f.key(),
+            assertBizError("TARGET_ACCOUNT_DISABLED", () -> f.authorization.bind(SELLER, f.key(),
                     new RoleBindingChangeRequestDTO(staffReg.userId(), Role.CATALOG.code(), "MERCHANT",
                             f.merchant.id(), true)));
-            assertBizError("ACCOUNT_DISABLED", () -> f.identity.grant(ADMIN, f.key(),
+            assertBizError("TARGET_ACCOUNT_DISABLED", () -> f.identity.grant(ADMIN, f.key(),
                     new RoleChangeRequestDTO(staffReg.userId(), Set.of("FINANCE"))));
 
             txLocks.clear();

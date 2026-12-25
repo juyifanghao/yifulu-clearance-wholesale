@@ -100,14 +100,35 @@ public final class ResourceMaskingPolicy {
         return canSeeCost ? dispatch : dispatch.forSupplierView();
     }
 
-    public TradeOrder maskOrderForAfterSales(TradeOrder order, Actor actor, boolean merchantReader) {
+    public TradeOrder maskOrderForAfterSales(
+            ReadRepository tx, TradeOrder order, Actor actor, boolean merchantReader) {
         if (order == null || merchantReader) {
             return order;
         }
         if (order.ownerId().equals(actor.userId())) {
             return maskOrderSupplierCost(order);
         }
-        return maskOrder(order);
+        return maskOrderForAfterSales(
+                order,
+                actor,
+                false,
+                isPlatformAdminOrReconciler(tx, actor),
+                canReadOrderOperations(tx, actor));
+    }
+
+    public TradeOrder maskOrderForAfterSales(
+            TradeOrder order,
+            Actor actor,
+            boolean merchantReader,
+            boolean canSeeSupplierCost,
+            boolean orderOperations) {
+        if (order == null || merchantReader) {
+            return order;
+        }
+        if (order.ownerId().equals(actor.userId())) {
+            return maskOrderSupplierCost(order);
+        }
+        return maskOrder(order, !canSeeSupplierCost, orderOperations);
     }
 
     public TradeOrder maskOrder(TradeOrder order) {

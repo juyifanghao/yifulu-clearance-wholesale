@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Alert, Button, Input, Modal, Select, Space, Tag } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Select, Space, Tag } from "antd";
 import { ROLE_CODE_LABEL } from "../../../constants/domainLabels";
 import {
   formatMemberTargetLabel,
@@ -59,16 +59,26 @@ export function RoleBindingModal({
   );
   const [bindScopeId, setBindScopeId] = useState("");
   const [bindRoleId, setBindRoleId] = useState("");
+  const [adminGrantConfirmed, setAdminGrantConfirmed] = useState(false);
   const [bindError, setBindError] = useState("");
 
   useEffect(() => {
     if (!request) return;
     setBindError("");
+    setAdminGrantConfirmed(false);
     setBindScopeType(isPlatform ? "PLATFORM" : "MERCHANT");
     setBindScopeId(isPlatform ? "" : request.defaultScopeId || merchantId || merchants[0]?.id || "");
     setBindRoleId(request.defaultRoleId);
     setBindUserId(request.prefillUserId);
   }, [request, isPlatform, merchantId, merchants]);
+
+  const selectedRole = useMemo(
+    () => roleById.get(bindRoleId.trim()),
+    [roleById, bindRoleId],
+  );
+  const isGrantingAdmin =
+    bindScopeType === "PLATFORM" &&
+    (selectedRole?.code === "ADMIN" || bindRoleId.trim() === "ADMIN");
 
   const bindSelectedHint = useMemo(
     () => formatSelectedAccountHint(bindUserId, memberAccountIndex),
@@ -117,6 +127,10 @@ export function RoleBindingModal({
       setBindError("商家范围授权请选择对应的所属店铺");
       return;
     }
+    if (isGrantingAdmin && !adminGrantConfirmed) {
+      setBindError("授予「系统管理员」属于高危提权操作，请先勾选下方二次确认");
+      return;
+    }
     setBindError("");
     bindingMutation.submit({
       userId: targetUser,
@@ -147,6 +161,7 @@ export function RoleBindingModal({
                   className="m-0 cursor-pointer"
                   onClick={() => {
                     setBindUserId(uid);
+                    setAdminGrantConfirmed(false);
                     setBindError("");
                   }}
                 >
@@ -165,6 +180,7 @@ export function RoleBindingModal({
             value={bindUserId}
             onChange={(e) => {
               setBindUserId(e.target.value);
+              setAdminGrantConfirmed(false);
               setBindError("");
             }}
             placeholder="点击上方快捷选择，或粘贴成员账号编号"
@@ -237,6 +253,7 @@ export function RoleBindingModal({
               placeholder="-- 请选择角色 --"
               onChange={(val) => {
                 setBindRoleId(val);
+                setAdminGrantConfirmed(false);
                 setBindError("");
               }}
               className="w-full"
@@ -250,12 +267,32 @@ export function RoleBindingModal({
               value={bindRoleId}
               onChange={(e) => {
                 setBindRoleId(e.target.value);
+                setAdminGrantConfirmed(false);
                 setBindError("");
               }}
               placeholder="请先新建角色"
             />
           )}
         </div>
+
+        {isGrantingAdmin && (
+          <div className="space-y-2">
+            <Alert
+              type="warning"
+              showIcon
+              title="高危提权警示：授予「系统管理员」将赋予目标账号全平台最高管理权限（含财务审批、角色授权与账号启停），请务必二次核对目标成员身份。"
+            />
+            <Checkbox
+              checked={adminGrantConfirmed}
+              onChange={(e) => {
+                setAdminGrantConfirmed(e.target.checked);
+                setBindError("");
+              }}
+            >
+              我已核对目标账号，确认授予系统管理员最高权限
+            </Checkbox>
+          </div>
+        )}
 
         {bindError && <Alert type="error" showIcon title={bindError} />}
 

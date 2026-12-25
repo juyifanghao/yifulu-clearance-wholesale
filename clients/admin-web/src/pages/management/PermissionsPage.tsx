@@ -139,7 +139,9 @@ export function PermissionsPage({
   );
 
   const merchants = useMemo<
-    ReadonlyArray<Pick<Merchant, "id" | "name" | "ownerId">>
+    ReadonlyArray<
+      Pick<Merchant, "id" | "name" | "ownerId" | "ownerLogin" | "ownerStatus">
+    >
   >(() => {
     if (propMerchants !== undefined) return propMerchants;
     if (isPlatform) return flattenInfinitePages(merchantsQuery.data?.pages);
@@ -356,7 +358,7 @@ export function PermissionsPage({
         defaultScopeType === "MERCHANT"
           ? merchantId || merchants[0]?.id || ""
           : "",
-      defaultRoleId: prefillRoleId || remoteRoles[0]?.id || "",
+      defaultRoleId: prefillRoleId || "",
       prefillUserId: prefillUserId || "",
     });
   };

@@ -36,6 +36,7 @@ import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import { api } from "../services/api";
 import { isRecord } from "../services/apiBoundary";
 import { getCachedOrderMediaUrl } from "../services/apiCore";
+import { normalizeListingStatus } from "../services/apiProductMapper";
 import {
   formatClientError,
   httpClient,
@@ -357,13 +358,7 @@ function isAbortSignalError(cause: unknown): boolean {
   );
 }
 
-function mapListingStatus(rawState: unknown): ProductStatus {
-  const value = String(rawState ?? "");
-  if (value === "PUBLISHED") return "PUBLISHED";
-  if (value === "REJECTED") return "REJECTED";
-  if (value === "SUSPENDED") return "SUSPENDED";
-  return "PENDING_REVIEW";
-}
+const mapListingStatus = normalizeListingStatus;
 
 export function normalizeMerchantSellerType(
   value: unknown,

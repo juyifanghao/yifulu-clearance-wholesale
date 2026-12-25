@@ -68,11 +68,29 @@ function formatMerchantSummary(raw: RawPlatformMerchantRecord): Merchant {
       : raw.pickupPointCount != null
         ? raw.pickupPointCount
         : undefined;
+  const rawOwnerStatus =
+    "_ownerStatus" in raw ? raw._ownerStatus : undefined;
+  const ownerStatus: Merchant["ownerStatus"] =
+    rawOwnerStatus === "ACTIVE" ||
+    rawOwnerStatus === "DISABLED" ||
+    rawOwnerStatus === "DELETED"
+      ? rawOwnerStatus
+      : null;
+  const rawOwnerLogin =
+    "_ownerLogin" in raw && typeof raw._ownerLogin === "string"
+      ? raw._ownerLogin.trim()
+      : "";
+  const ownerLogin =
+    rawOwnerLogin && ownerStatus !== "DELETED" && !rawOwnerLogin.startsWith("deleted_")
+      ? rawOwnerLogin
+      : null;
   return {
     id: raw.id ?? "",
     name: displayName,
-    owner: ownerId ? `账号 ${shortId(ownerId, 6)}` : "主账号",
+    owner: ownerLogin || (ownerId ? `账号 ${shortId(ownerId, 6)}` : "主账号"),
     ownerId,
+    ownerLogin,
+    ownerStatus,
     categories: rawCats,
     category: rawCats.length > 0 ? formatCategories(rawCats) : "综合百货",
     status,

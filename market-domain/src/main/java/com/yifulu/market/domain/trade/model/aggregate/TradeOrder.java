@@ -210,10 +210,11 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 || current == TradeOrderState.AWAITING_FREIGHT_QUOTE
                 || current == TradeOrderState.AWAITING_FREIGHT_CONFIRM
                 || current == TradeOrderState.ACTIVE, TradeErrorCode.INVALID_ORDER_STATE);
+        String resolvedPhone = (nextPhone == null || nextPhone.isBlank()) ? delivery.phone() : nextPhone;
         Delivery nextDelivery = new Delivery(
                 delivery.method(),
                 Checks.text(nextReceiver, "RECEIVER", 80),
-                Checks.text(nextPhone, "PHONE", 40),
+                Checks.text(resolvedPhone, "PHONE", 40),
                 Checks.text(nextAddress, "ADDRESS", 500));
         return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
                 nextDelivery, payeeRef, state, paymentState, shipped, received, refundBudget, createdAt,

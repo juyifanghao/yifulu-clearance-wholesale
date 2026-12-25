@@ -258,6 +258,7 @@ public final class ReadContracts {
     private static final ResponseShape ENRICHED_MERCHANT = fields()
             .add(TEXT,
                     "id ownerId legalName qualificationRef state reason payeeRef readinessState _shopName _servicePhone _pickupAddress _logoRef")
+            .add(TEXT.nullable(), "_ownerLogin _ownerStatus")
             .add(INTEGER, "version _pickupPointCount").add(TEXTS, "categories readinessMissingItems")
             .add(dictionary(TEXTS), "members")
             .add(FLAG, "selfOperated").add(ENUM, "sellerType").add(MERCHANT_TAX_POLICY, "taxPolicy")

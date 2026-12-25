@@ -465,7 +465,7 @@ public class IdentityCases {
             actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
             require(!actor.userId().equals(normalizedTargetUserId), CommonErrorCode.FORBIDDEN);
             var user = tx.getForUpdate(UserAccount.class, normalizedTargetUserId);
-            require(user.enabled() && !user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+            require(user.enabled() && !user.isAnonymizedDeleted(), IdentityErrorCode.TARGET_ACCOUNT_DISABLED);
             require(!actorAuthorization.platformRolesForUser(tx, normalizedTargetUserId)
                     .contains(PermissionCatalog.ROLE_ADMIN)
                     && !user.platformRoles().contains(PermissionCatalog.ROLE_ADMIN),
@@ -510,7 +510,7 @@ public class IdentityCases {
                             IdentityErrorCode.INVALID_PLATFORM_ROLES);
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
                     if (!cmd.roles().isEmpty()) {
-                        require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
+                        require(user.enabled(), IdentityErrorCode.TARGET_ACCOUNT_DISABLED);
                     }
                     require(!actorAuthorization.platformRolesForUser(tx, cmd.userId())
                             .contains(PermissionCatalog.ROLE_ADMIN),
@@ -528,7 +528,7 @@ public class IdentityCases {
                     Checks.text(cmd.reason(), "REASON", 500);
                     require(!actor.userId().equals(cmd.userId()), CommonErrorCode.SELF_DISABLE_FORBIDDEN);
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
-                    require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+                    require(!user.isAnonymizedDeleted(), IdentityErrorCode.TARGET_ACCOUNT_DISABLED);
                     require(!actorAuthorization.platformRolesForUser(tx, cmd.userId())
                             .contains(PermissionCatalog.ROLE_ADMIN),
                             IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);

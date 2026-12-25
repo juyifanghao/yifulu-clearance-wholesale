@@ -82,17 +82,18 @@ export function InventoryPage({
     [propProducts, inventoryQuery.data?.pages],
   );
 
-  const products = useMemo(
-    () =>
-      wholesaleEnabled && clearanceEnabled
-        ? rawProducts
-        : rawProducts.filter(
-            (item) =>
-              (item.mode === "wholesale" && wholesaleEnabled) ||
-              (item.mode === "clearance" && clearanceEnabled),
-          ),
-    [rawProducts, wholesaleEnabled, clearanceEnabled],
-  );
+  const products = useMemo(() => {
+    const activeProducts = rawProducts.filter(
+      (item) => item.status !== "ARCHIVED",
+    );
+    return wholesaleEnabled && clearanceEnabled
+      ? activeProducts
+      : activeProducts.filter(
+          (item) =>
+            (item.mode === "wholesale" && wholesaleEnabled) ||
+            (item.mode === "clearance" && clearanceEnabled),
+        );
+  }, [rawProducts, wholesaleEnabled, clearanceEnabled]);
 
   const actions = useInventoryPageActions({
     liveUserId,
