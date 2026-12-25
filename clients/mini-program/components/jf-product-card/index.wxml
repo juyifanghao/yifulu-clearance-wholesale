@@ -22,6 +22,7 @@
       intText="{{item.priceInt}}"
       decText="{{item.priceDec}}"
       cents="{{item.unitPriceCents || item.priceCents || -1}}"
+      unit="{{item.unitText}}"
       size="sm"
     />
   </view>

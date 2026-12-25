@@ -25,7 +25,35 @@ function addTimer(instance, id) {
   timerMap.set(instance, list);
 }
 
+const TAB_BAR_PAGES = new Set([
+  "pages/home/index",
+  "pages/category/index",
+  "pages/cart/index",
+  "pages/orders/index",
+  "pages/mine/index",
+]);
+
+function isOnTabBarPage(instance) {
+  if (instance && instance.properties && instance.properties.hasTabBar) {
+    return true;
+  }
+  try {
+    const pages = typeof getCurrentPages === "function" ? getCurrentPages() : [];
+    const cur = pages && pages.length ? pages[pages.length - 1] : null;
+    const route = String((cur && cur.route) || "").replace(/^\/+/, "");
+    return TAB_BAR_PAGES.has(route);
+  } catch (ignored) {
+    return false;
+  }
+}
+
 Component({
+  properties: {
+    hasTabBar: {
+      type: Boolean,
+      value: false,
+    },
+  },
   data: {
     visible: false,
     flying: false,
@@ -66,8 +94,10 @@ Component({
           ? screenH - safeBottom
           : 0;
       const maxBottomOffset = Math.max(0, winH - 24);
-      // 注：原生 tabBar 页的 windowHeight 若已扣除底栏安全区，可能存在重复扣减差异，待真机核验。
-      const bottomInset = Math.max(0, Math.min(rawInset, maxBottomOffset));
+      // 原生 tabBar 页的 windowHeight 已扣除底栏与底部安全区，避免重复扣减 rawInset 导致悬空遮挡内容。
+      const bottomInset = isOnTabBarPage(this)
+        ? 0
+        : Math.max(0, Math.min(rawInset, maxBottomOffset));
       const defaultTargetY = Math.max(
         0,
         Math.min(maxBottomOffset, Math.round(winH - 24 - bottomInset)),

@@ -139,5 +139,5 @@
     </view>
   </view>
 
-  <fly-cart-orb id="flyOrb" />
+  <fly-cart-orb id="flyOrb" has-tab-bar="{{true}}" />
 </view>

@@ -678,6 +678,40 @@ Page({
     return true;
   },
 
+  launchOrbToCart(startX, startY) {
+    const self = /** @type {any} */ (this);
+    const orb =
+      typeof self.selectComponent === "function"
+        ? self.selectComponent("#flyCartOrb")
+        : null;
+    if (!orb || typeof orb.fly !== "function") return;
+    const fallbackTargetX = () => {
+      const winInfo =
+        typeof wx !== "undefined" && typeof wx.getWindowInfo === "function"
+          ? wx.getWindowInfo()
+          : typeof wx !== "undefined" && typeof wx.getSystemInfoSync === "function"
+            ? wx.getSystemInfoSync()
+            : { windowWidth: 375 };
+      return Math.round(Number((winInfo && winInfo.windowWidth) || 375) * 0.21);
+    };
+    const wxAny = typeof wx !== "undefined" ? /** @type {any} */ (wx) : null;
+    if (wxAny && typeof wxAny.createSelectorQuery === "function") {
+      const query = wxAny.createSelectorQuery().in(this);
+      query.select(".bar-cart-btn").boundingClientRect((rect) => {
+        if (rect && Number.isFinite(rect.left) && Number.isFinite(rect.top)) {
+          const targetX = Math.round(rect.left + (Number(rect.width) || 0) / 2);
+          const targetY = Math.round(rect.top + (Number(rect.height) || 0) / 2);
+          orb.fly(startX, startY, targetX, targetY);
+        } else {
+          orb.fly(startX, startY, fallbackTargetX());
+        }
+      });
+      query.exec();
+      return;
+    }
+    orb.fly(startX, startY, fallbackTargetX());
+  },
+
   addToCart(e) {
     if (!this.data.item || !this.data.canAddToCart) {
       if (typeof wx.showToast === "function") {
@@ -699,14 +733,7 @@ Page({
       const res = await cartBadge.addDetailListingToCart(this.data.item, qtyNum);
       if (res && !res.maxStock) {
         this.setData({ cartCount: Number(res.cartCount || cartBadge.getCartBadgeCount()) });
-        const self = /** @type {any} */ (this);
-        const orb =
-          typeof self.selectComponent === "function"
-            ? self.selectComponent("#flyCartOrb")
-            : null;
-        if (orb && typeof orb.fly === "function") {
-          orb.fly(startX, startY);
-        }
+        this.launchOrbToCart(startX, startY);
       }
     });
   },
