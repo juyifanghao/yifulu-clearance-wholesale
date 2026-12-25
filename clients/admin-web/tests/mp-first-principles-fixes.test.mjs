@@ -558,7 +558,7 @@ test("#584 & #585: catalog.js and shop page never expose raw English codes; pull
     { rel: "pages/home/index.js", expectedPath: "/api/categories" },
     {
       rel: "pages/category/index.js",
-      expectedPath: "/api/categories?scene=WHOLESALE",
+      expectedPath: "/api/categories",
     },
     {
       rel: "subpackages/catalog/pages/clearance/index.js",
@@ -984,4 +984,168 @@ test("#611: nextExpiryDelayMs multi-hop cap and order/quotes expiry clocks recom
     api.all = origAll;
     restoreQuotes();
   }
+});
+
+test("category pull-down refresh preserves kingkongCategories, DISPLAY, EQUIPMENT->DIGITAL, and listingCount badges", async () => {
+  const api = require(path.join(mpRoot, "utils/api.js"));
+  const origRequest = api.request;
+  const origPortalHome = api.portalHome;
+  const { page, restore } = loadPageModule("pages/category/index.js");
+  const sampleKingkong = [
+    { code: "GENERAL", name: "日用百货", listingCount: 2 },
+    { code: "HARDWARE", name: "五金工具", listingCount: 2 },
+    { code: "EQUIPMENT", name: "商用设备", listingCount: 2 },
+    { code: "DISPLAY", name: "展示陈列", listingCount: 2 },
+  ];
+  let portalCalls = 0;
+  const requestedPaths = [];
+  try {
+    api.portalHome = async () => {
+      portalCalls += 1;
+      requestedPaths.push("/api/portal/home");
+      return { kingkongCategories: sampleKingkong };
+    };
+    api.request = async (reqPath) => {
+      requestedPaths.push(reqPath);
+      if (reqPath.startsWith("/api/catalog?")) {
+        return { items: [], nextCursor: "" };
+      }
+      return [];
+    };
+
+    page.onLoad({});
+    await flushPromises();
+    assert.equal(portalCalls, 1);
+    assert.equal(page.data.categories.length, 11);
+    const beforeAll = page.data.categories.find((c) => c.canonicalCode === "ALL");
+    const beforeDigital = page.data.categories.find((c) => c.canonicalCode === "DIGITAL");
+    const beforeDisplay = page.data.categories.find((c) => c.canonicalCode === "DISPLAY");
+    assert.equal(beforeAll.count, 8);
+    assert.equal(beforeDigital.code, "EQUIPMENT");
+    assert.equal(beforeDigital.count, 2);
+    assert.equal(beforeDisplay.count, 2);
+
+    page.setData({
+      activeCategoryCode: "HARDWARE",
+      activeCategoryName: "五金机电",
+      activeSideScrollId: "cat_side_HARDWARE",
+    });
+
+    await page.onPullDownRefresh();
+    await flushPromises();
+    assert.equal(portalCalls, 2);
+    assert.equal(page.data.categories.length, 11);
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "ALL").count, 8);
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "DIGITAL").code, "EQUIPMENT");
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "DISPLAY").count, 2);
+    assert.equal(page.data.activeCategoryCode, "HARDWARE");
+    assert.ok(!requestedPaths.some((p) => p.startsWith("/api/categories?scene=")));
+
+    // Switching scene to WHOLESALE and pulling to refresh keeps the same authoritative sidebar & counts
+    page.setData({ scene: "WHOLESALE" });
+    await page.onPullDownRefresh();
+    await flushPromises();
+    assert.equal(portalCalls, 3);
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "DISPLAY").count, 2);
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "DIGITAL").code, "EQUIPMENT");
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "HARDWARE").count, 2);
+  } finally {
+    api.request = origRequest;
+    api.portalHome = origPortalHome;
+    restore();
+  }
+});
+
+test("fly-cart-orb skips rawInset on TabBar pages and preserves it on non-TabBar pages", () => {
+  const orbPath = path.join(mpRoot, "components/fly-cart-orb/index.js");
+  const prevWx = Object.getOwnPropertyDescriptor(globalThis, "wx");
+  const prevComponent = Object.getOwnPropertyDescriptor(globalThis, "Component");
+  const prevGetCurrentPages = Object.getOwnPropertyDescriptor(globalThis, "getCurrentPages");
+  let def = null;
+  let currentRoute = "pages/home/index";
+
+  Object.defineProperty(globalThis, "Component", {
+    configurable: true,
+    writable: true,
+    value(d) {
+      def = d;
+    },
+  });
+  Object.defineProperty(globalThis, "getCurrentPages", {
+    configurable: true,
+    writable: true,
+    value() {
+      return [{ route: currentRoute }];
+    },
+  });
+  Object.defineProperty(globalThis, "wx", {
+    configurable: true,
+    writable: true,
+    value: {
+      getWindowInfo() {
+        return {
+          windowWidth: 390,
+          windowHeight: currentRoute.startsWith("pages/") ? 762 : 753,
+          screenHeight: 844,
+          safeArea: { bottom: 810 },
+        };
+      },
+      nextTick(fn) {
+        fn();
+      },
+      vibrateShort() {},
+    },
+  });
+
+  try {
+    delete require.cache[require.resolve(orbPath)];
+    require(orbPath);
+    assert.ok(def && def.methods && typeof def.methods.fly === "function");
+
+    const runFly = (hasTabBarProp) => {
+      const updates = [];
+      const inst = {
+        properties: { hasTabBar: hasTabBarProp },
+        data: {},
+        setData(patch) {
+          updates.push(patch);
+          Object.assign(this.data, patch);
+        },
+      };
+      def.methods.fly.call(inst, 100, 200);
+      def.lifetimes.detached.call(inst);
+      return updates.find((u) => u.flying === true);
+    };
+
+    // TabBar page via explicit prop
+    currentRoute = "pages/home/index";
+    const tabByProp = runFly(true);
+    assert.equal(tabByProp.dy, 762 - 24 - 200);
+
+    // TabBar page via getCurrentPages() fallback
+    const tabByRoute = runFly(false);
+    assert.equal(tabByRoute.dy, 762 - 24 - 200);
+
+    // Non-TabBar page keeps 34px bottom safe-area protection
+    currentRoute = "subpackages/catalog/pages/detail/index";
+    const nonTab = runFly(false);
+    assert.equal(nonTab.dy, 753 - 24 - 34 - 200);
+  } finally {
+    if (prevWx) Object.defineProperty(globalThis, "wx", prevWx);
+    else delete globalThis.wx;
+    if (prevComponent) Object.defineProperty(globalThis, "Component", prevComponent);
+    else delete globalThis.Component;
+    if (prevGetCurrentPages) Object.defineProperty(globalThis, "getCurrentPages", prevGetCurrentPages);
+    else delete globalThis.getCurrentPages;
+    delete require.cache[require.resolve(orbPath)];
+  }
+});
+
+test("jf-product-card flash mode binds unit prop to jf-price", () => {
+  const cardWxml = fs.readFileSync(
+    path.join(mpRoot, "components/jf-product-card/index.wxml"),
+    "utf8",
+  );
+  const flashBlock = cardWxml.split('mode === \'row\'')[0];
+  assert.match(flashBlock, /<jf-price[\s\S]*unit="\{\{item\.unitText\}\}"[\s\S]*size="sm"/);
 });

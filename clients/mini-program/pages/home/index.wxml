@@ -610,5 +610,5 @@
     </view>
   </t-popup>
 
-  <fly-cart-orb id="flyOrb" />
+  <fly-cart-orb id="flyOrb" has-tab-bar="{{true}}" />
 </view>

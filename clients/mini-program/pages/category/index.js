@@ -145,6 +145,31 @@ function extractTouchPoint(e) {
   return { x: 300, y: 380 };
 }
 
+function fetchCategorySourceList() {
+  // /api/categories?scene=... omits listingCount and onPickScene does not filter the sidebar;
+  // keep portalHome().kingkongCategories as the single authoritative source (fallback /api/categories).
+  return ui.api
+    .portalHome()
+    .then((home) => {
+      if (
+        home &&
+        Array.isArray(home.kingkongCategories) &&
+        home.kingkongCategories.length > 0
+      ) {
+        return home.kingkongCategories;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .then((list) => {
+      if (list) return list;
+      return ui.api
+        .request("/api/categories")
+        .then((cats) => (Array.isArray(cats) ? cats : null))
+        .catch(() => null);
+    });
+}
+
 Page({
   data: {
     loading: true,
@@ -237,16 +262,18 @@ Page({
   },
 
   refreshCategoriesAndCatalog() {
-    const targetScene = this.data.scene || "WHOLESALE";
-    const catUrl = targetScene
-      ? "/api/categories?scene=" + encodeURIComponent(targetScene)
-      : "/api/categories";
-    return ui.api
-      .request(catUrl)
-      .then((cats) => {
-        const list = Array.isArray(cats) ? cats : [];
+    return fetchCategorySourceList()
+      .then((list) => {
+        if (!Array.isArray(list)) return;
         const currentCategory = this.data.activeCategoryCode || "";
-        const stillExists = !currentCategory || list.some((c) => c && c.code === currentCategory);
+        const stillExists =
+          !currentCategory ||
+          list.some(
+            (c) =>
+              c &&
+              String(c.code || "").toUpperCase() ===
+                String(currentCategory).toUpperCase(),
+          );
         const sidebar = buildSidebarCategories(list);
         const names = ui.categoryNames(list);
         const resolved = stillExists
@@ -260,29 +287,14 @@ Page({
           activeSideScrollId: resolved.domId,
         });
       })
-      .catch(() => {})
       .then(() => this.loadCatalog("", true));
   },
 
   loadMetaAndCatalog(pendingCode, pendingName) {
     this.setData({ loading: true, error: "" });
-    const homeMeta = ui.api.portalHome();
-    const catMeta = ui.api.request("/api/categories?scene=WHOLESALE");
 
-    return Promise.allSettled([homeMeta, catMeta]).then((results) => {
-      const homeRes = results[0];
-      const catRes = results[1];
-      let sourceList = [];
-      if (
-        homeRes.status === "fulfilled" &&
-        homeRes.value &&
-        Array.isArray(homeRes.value.kingkongCategories) &&
-        homeRes.value.kingkongCategories.length > 0
-      ) {
-        sourceList = homeRes.value.kingkongCategories;
-      } else if (catRes.status === "fulfilled" && Array.isArray(catRes.value)) {
-        sourceList = catRes.value;
-      }
+    return fetchCategorySourceList().then((list) => {
+      const sourceList = Array.isArray(list) ? list : [];
 
       const sidebar = buildSidebarCategories(sourceList);
       const names = ui.categoryNames(sourceList);
