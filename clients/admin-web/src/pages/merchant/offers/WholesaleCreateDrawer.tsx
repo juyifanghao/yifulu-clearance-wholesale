@@ -630,7 +630,7 @@ export function WholesaleCreateDrawer({
               loading={submitting || createOfferMutation.isPending}
               onClick={() => void submitSingle()}
             >
-              确认发布并送审
+              {isSelfOperated ? "确认发布并直接上架" : "确认发布并送审"}
             </Button>
           ) : (
             <Button
@@ -641,7 +641,9 @@ export function WholesaleCreateDrawer({
             >
               {failedBatchCount > 0
                 ? `重试失败项 (${pendingBatchCount})`
-                : `批量发布 ${pendingBatchCount} 个规格并送审`}
+                : isSelfOperated
+                  ? `批量发布 ${pendingBatchCount} 个规格并直接上架`
+                  : `批量发布 ${pendingBatchCount} 个规格并送审`}
             </Button>
           )}
         </div>

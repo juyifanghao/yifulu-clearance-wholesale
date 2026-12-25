@@ -8,7 +8,10 @@ import { formatMoneyFromCents } from "../../../domain/money";
 import { fetchFinanceResource } from "../../../queries/financeQueries";
 import type { PlatformInvoiceItem } from "../../../types";
 import { copyTextToClipboard } from "../../../utils/clipboard";
-import { isSelfOperatedPlatformInvoice } from "../financePageModel";
+import {
+  formatFinanceRedFlushReason,
+  isSelfOperatedPlatformInvoice,
+} from "../financePageModel";
 
 function CopyTextButton({
   value,
@@ -289,7 +292,11 @@ export function InvoiceSummaryCards({
                       ? "历史红冲触发原因"
                       : "红冲触发原因",
                     span: 2,
-                    children: item.redFlushReason,
+                    children: (
+                      <span title={item.redFlushReason ?? undefined}>
+                        {formatFinanceRedFlushReason(item.redFlushReason)}
+                      </span>
+                    ),
                   },
                 ]
               : []),

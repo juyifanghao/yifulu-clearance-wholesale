@@ -435,7 +435,7 @@ public final class MockMvcApiDriver {
                 new SupplierCommandController(suppliers),
                 new ListingCommandController(listings, inventory),
                 new BulkCatalogImportController(bulkImport),
-                new CommerceCommandController(runtime, cart, quotations, appointments, checkout),
+                new CommerceCommandController(authorization, runtime, cart, quotations, appointments, checkout),
                 new PaymentCommandController(authorization, runtime, payments, afterSales),
                 new FulfillmentCommandController(fulfill, wechatShipping, rateLimiters),
                 new AfterSalesCommandController(afterSales),

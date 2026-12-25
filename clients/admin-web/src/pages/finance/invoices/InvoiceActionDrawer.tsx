@@ -23,6 +23,64 @@ export const INVOICE_REJECT_REASON_MAX_LENGTH = 500;
 
 const POSITIVE_YUAN_PATTERN = /^\d+(?:\.\d{1,2})?$/;
 
+interface OrderRefundBudgetLike {
+  held?: number;
+  freightHeld?: number;
+  heldCents?: Record<string, number>;
+  refunded?: number;
+  freightPaid?: number;
+  paidCents?: Record<string, number>;
+}
+
+function sumPositiveRecord(map?: Record<string, number>): number {
+  if (!map || typeof map !== "object") return 0;
+  return Object.values(map).reduce(
+    (sum, val) =>
+      sum + (typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 0),
+    0,
+  );
+}
+
+export function extractOrderRefundHeldCents(
+  refundBudget?: OrderRefundBudgetLike | null,
+): number {
+  if (!refundBudget) return 0;
+  if (
+    typeof refundBudget.held === "number" &&
+    Number.isFinite(refundBudget.held)
+  ) {
+    return Math.max(0, refundBudget.held);
+  }
+  const freightHeld =
+    typeof refundBudget.freightHeld === "number" &&
+    Number.isFinite(refundBudget.freightHeld)
+      ? Math.max(0, refundBudget.freightHeld)
+      : 0;
+  return sumPositiveRecord(refundBudget.heldCents) + freightHeld;
+}
+
+function extractOrderRefundPaidCents(
+  refundBudget?: OrderRefundBudgetLike | null,
+): number | null {
+  if (!refundBudget) return null;
+  if (
+    typeof refundBudget.refunded === "number" &&
+    Number.isFinite(refundBudget.refunded)
+  ) {
+    return Math.max(0, refundBudget.refunded);
+  }
+  const hasPaidFields =
+    typeof refundBudget.freightPaid === "number" ||
+    Boolean(refundBudget.paidCents && typeof refundBudget.paidCents === "object");
+  if (!hasPaidFields) return null;
+  const freightPaid =
+    typeof refundBudget.freightPaid === "number" &&
+    Number.isFinite(refundBudget.freightPaid)
+      ? Math.max(0, refundBudget.freightPaid)
+      : 0;
+  return sumPositiveRecord(refundBudget.paidCents) + freightPaid;
+}
+
 export function parseRedFlushAmountCents(input: string): number | null {
   const trimmed = input.trim();
   if (!POSITIVE_YUAN_PATTERN.test(trimmed)) return null;
@@ -56,6 +114,7 @@ export function InvoiceActionDrawer({
   userId,
   modal,
   isSpecial,
+  hasActiveRefundHold = false,
   onClose,
   onFinanceMutated,
   onNotify,
@@ -64,6 +123,7 @@ export function InvoiceActionDrawer({
   userId?: string;
   modal: InvoiceModalState;
   isSpecial: boolean;
+  hasActiveRefundHold?: boolean;
   onClose: () => void;
   onFinanceMutated?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -75,27 +135,46 @@ export function InvoiceActionDrawer({
   const [invoicePdfFile, setInvoicePdfFile] = useState<File | null>(null);
   const [modalError, setModalError] = useState("");
   const [orderNetCents, setOrderNetCents] = useState<number | null>(null);
+  const [refundHeldCents, setRefundHeldCents] = useState(0);
+  const [refundBlockedByServer, setRefundBlockedByServer] = useState(false);
 
   useEffect(() => {
-    if (modal.mode !== "redFlush" || !modal.item.orderId) return;
+    if (
+      (modal.mode !== "issue" && modal.mode !== "redFlush") ||
+      !modal.item.orderId
+    ) {
+      return;
+    }
     let cancelled = false;
     fetchFinanceResource<{
       totalCents?: number;
       refundedCents?: number;
       netPaidCents?: number;
+      refundBudget?: OrderRefundBudgetLike;
     }>("orders", modal.item.orderId)
       .then((ord) => {
         if (cancelled || !ord) return;
-        const net =
-          typeof ord.netPaidCents === "number"
-            ? ord.netPaidCents
-            : typeof ord.totalCents === "number"
-              ? Math.max(0, ord.totalCents - Number(ord.refundedCents ?? 0))
-              : null;
-        setOrderNetCents(net);
+        const held = extractOrderRefundHeldCents(ord.refundBudget);
+        setRefundHeldCents(held);
+        if (modal.mode === "redFlush") {
+          const paidFromBudget = extractOrderRefundPaidCents(ord.refundBudget);
+          const refunded =
+            typeof ord.refundedCents === "number"
+              ? ord.refundedCents
+              : paidFromBudget;
+          const net =
+            typeof ord.netPaidCents === "number"
+              ? ord.netPaidCents
+              : typeof ord.totalCents === "number"
+                ? Math.max(0, ord.totalCents - Number(refunded ?? 0))
+                : null;
+          setOrderNetCents(net);
+        }
       })
       .catch(() => {
-        if (!cancelled) setOrderNetCents(null);
+        if (cancelled) return;
+        setRefundHeldCents(0);
+        if (modal.mode === "redFlush") setOrderNetCents(null);
       });
     return () => {
       cancelled = true;
@@ -120,6 +199,9 @@ export function InvoiceActionDrawer({
         setModalError("不支持的文件格式，发票请上传标准 PDF 文件");
         return;
       }
+      if (err?.code === "REFUND_IN_PROGRESS_BLOCKS_INVOICE") {
+        setRefundBlockedByServer(true);
+      }
       setModalError(
         formatClientError(cause, "platform", "开票处理失败，请重试"),
       );
@@ -135,6 +217,10 @@ export function InvoiceActionDrawer({
     const trimmedNo = invoiceNoInput.trim();
     const trimmedReason = invoiceReasonInput.trim();
     if (mode === "issue") {
+      if (hasActiveRefundHold || refundHeldCents > 0 || refundBlockedByServer) {
+        setModalError("订单存在处理中的退款，完成后方可上传并开具发票");
+        return;
+      }
       if (!trimmedNo) {
         setModalError("请填写税局开具的电子发票号码");
         return;
@@ -209,6 +295,11 @@ export function InvoiceActionDrawer({
     ? modal.mode
     : "detail";
   const amountCheckRequired = requiresAmountCheck(item);
+  const refundBlocksIssue =
+    mode === "issue" &&
+    (Boolean(hasActiveRefundHold) ||
+      refundHeldCents > 0 ||
+      refundBlockedByServer);
   const dirty =
     mode !== "detail" &&
     (invoiceNoInput.trim() !== modal.defaultNo.trim() ||
@@ -266,6 +357,7 @@ export function InvoiceActionDrawer({
               htmlType="submit"
               form="invoice-action-form"
               loading={submitMutation.isPending}
+              disabled={submitMutation.isPending || refundBlocksIssue}
             >
               {submitMutation.isPending
                 ? "提交中…"
@@ -290,6 +382,19 @@ export function InvoiceActionDrawer({
           showHistory={mode === "detail"}
           onOpenEvidencePdf={onOpenEvidencePdf}
         />
+
+        {refundBlocksIssue && (
+          <Alert
+            type="warning"
+            showIcon
+            title="订单存在处理中的退款，暂不可开具发票"
+            description={
+              refundHeldCents > 0
+                ? `当前关联订单存在冻结中的退款金额 ${formatMoneyFromCents(refundHeldCents)}。为避免产生无效 PDF 文件，已暂停上传与确认开票，请待退款完结后再行处理（或先驳回当前开票申请）。`
+                : "当前关联订单存在处理中的退款单。为避免产生无效 PDF 文件，已暂停上传与确认开票，请待退款完结后再行处理（或先驳回当前开票申请）。"
+            }
+          />
+        )}
 
         {mode === "redFlush" && (
           <Alert
@@ -362,7 +467,7 @@ export function InvoiceActionDrawer({
                     setInvoicePdfFile(file);
                   }}
                   acceptMode="pdf"
-                  disabled={submitMutation.isPending}
+                  disabled={submitMutation.isPending || refundBlocksIssue}
                   onValidationError={setModalError}
                 />
               </div>

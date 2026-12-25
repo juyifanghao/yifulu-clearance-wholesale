@@ -151,6 +151,22 @@ export function PlatformFinancePage({
     () => invoices.filter(isSelfOperatedPlatformInvoice),
     [invoices],
   );
+  const activeRefundOrderIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const refund of refunds) {
+      const st = String(refund.state || "").toUpperCase();
+      if (
+        refund.orderId &&
+        st !== "SUCCEEDED" &&
+        st !== "CLOSED" &&
+        st !== "CANCELLED" &&
+        st !== "REJECTED"
+      ) {
+        ids.add(refund.orderId);
+      }
+    }
+    return ids;
+  }, [refunds]);
   const merchantDirectInvoices = useMemo(
     () => invoices.filter((inv) => !isSelfOperatedPlatformInvoice(inv)),
     [invoices],
@@ -551,6 +567,7 @@ export function PlatformFinancePage({
             userId={liveUserId}
             visibleInvoices={views.visibleInvoices}
             merchantDirectInvoices={views.visibleMerchantDirectInvoices}
+            activeRefundOrderIds={activeRefundOrderIds}
             canReadPayments={canReadPayments}
             canVerify={canVerify}
             loading={invoicesQuery.isLoading}

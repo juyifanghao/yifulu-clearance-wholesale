@@ -148,9 +148,9 @@ export function ReconciliationSection({
     {
       title: "核对时间",
       key: "createdAt",
-      width: 155,
+      width: 165,
       render: (_, rec) => (
-        <span className="text-dense text-ink-muted">
+        <span className="whitespace-nowrap text-dense text-ink-muted tabular-nums">
           {formatShanghaiDateTime(rec.createdAt)}
         </span>
       ),

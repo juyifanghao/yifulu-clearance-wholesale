@@ -141,20 +141,35 @@ export function ProductTable({
       title: mode === "wholesale" ? "起批 / 单价" : "参考价格",
       key: "price",
       align: "right",
-      render: (_, product) => (
-        <div>
-          <strong className="font-semibold text-ink-primary">
-            {money(product.price)}
-          </strong>
-          <div className="text-caption text-ink-muted">
-            {product.mode === "wholesale"
-              ? `${product.minOrderQty ?? 1}${product.unit ?? "件"}起批`
-              : product.saleMode === "TAKE_ALL"
-                ? "整批打包价"
-                : "单件价"}
+      render: (_, product) => {
+        const tierPrices =
+          product.mode === "wholesale" &&
+          product.tiers &&
+          product.tiers.length > 1
+            ? product.tiers.map((tier) => tier.unitPrice)
+            : null;
+        const minTierPrice = tierPrices ? Math.min(...tierPrices) : null;
+        const maxTierPrice = tierPrices ? Math.max(...tierPrices) : null;
+        const hasMultipleTierPrices =
+          minTierPrice != null &&
+          maxTierPrice != null &&
+          minTierPrice < maxTierPrice;
+        return (
+          <div>
+            <strong className="whitespace-nowrap font-semibold text-ink-primary">
+              {money(hasMultipleTierPrices ? minTierPrice : product.price)}
+              {hasMultipleTierPrices ? " 起" : ""}
+            </strong>
+            <div className="text-caption text-ink-muted">
+              {product.mode === "wholesale"
+                ? `${product.minOrderQty ?? 1}${product.unit ?? "件"}起批`
+                : product.saleMode === "TAKE_ALL"
+                  ? "整批打包价"
+                  : "单件价"}
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       title: "可售 / 已售",

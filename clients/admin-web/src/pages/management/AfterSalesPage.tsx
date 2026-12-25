@@ -171,7 +171,8 @@ export function AfterSalesPage({
           <div className="text-console text-ink-secondary">{item.reason}</div>
           {item.decisionReason && (
             <div className="mt-0.5 truncate text-caption text-ink-muted">
-              裁决说明：{item.decisionReason}
+              {item.rawState === "DISPUTED" ? "申诉说明：" : "裁决说明："}
+              {item.decisionReason}
             </div>
           )}
         </div>

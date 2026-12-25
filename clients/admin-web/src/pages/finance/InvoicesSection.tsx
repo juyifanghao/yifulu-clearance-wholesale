@@ -11,7 +11,10 @@ import { api } from "../../services/api";
 import { formatClientError } from "../../services/httpClient";
 import type { PlatformInvoiceItem, ToastMessage } from "../../types";
 import type { QueryErrorInfo } from "../../utils/queryError";
-import { isSelfOperatedPlatformInvoice } from "./financePageModel";
+import {
+  formatFinanceRedFlushReason,
+  isSelfOperatedPlatformInvoice,
+} from "./financePageModel";
 import {
   InvoiceActionDrawer,
   requiresAmountCheck,
@@ -26,6 +29,7 @@ export function InvoicesSection({
   userId,
   visibleInvoices,
   merchantDirectInvoices = [],
+  activeRefundOrderIds,
   canReadPayments,
   canVerify,
   loading = false,
@@ -41,6 +45,7 @@ export function InvoicesSection({
   userId?: string;
   visibleInvoices: PlatformInvoiceItem[];
   merchantDirectInvoices?: PlatformInvoiceItem[];
+  activeRefundOrderIds?: ReadonlySet<string>;
   canReadPayments: boolean;
   canVerify: boolean;
   loading?: boolean;
@@ -201,14 +206,17 @@ export function InvoicesSection({
     {
       title: "开票申请 / 订单",
       key: "ids",
-      width: 190,
+      width: 155,
+      fixed: "left",
       render: (_, inv) => (
         <div className="space-y-1">
-          <div>
+          <div className="flex items-center gap-1 whitespace-nowrap text-dense text-ink-muted">
+            <span>开票</span>
             <CopyId id={inv.id} />
           </div>
-          <div className="text-dense text-ink-muted">
-            订单 <CopyId id={inv.orderId} />
+          <div className="flex items-center gap-1 whitespace-nowrap text-dense text-ink-muted">
+            <span>订单</span>
+            <CopyId id={inv.orderId} />
           </div>
         </div>
       ),
@@ -216,11 +224,13 @@ export function InvoicesSection({
     {
       title: "发票抬头 / 税号",
       key: "title",
-      width: 220,
+      width: 185,
       render: (_, inv) => (
-        <div className="space-y-0.5">
-          <div className="font-semibold text-ink-primary">{inv.title}</div>
-          <div className="text-dense text-ink-muted">
+        <div className="min-w-0 space-y-0.5">
+          <div className="font-semibold break-words text-ink-primary">
+            {inv.title}
+          </div>
+          <div className="break-all text-dense text-ink-muted">
             {inv.buyerKind === "ENTERPRISE" ? "企业抬头" : "个人抬头"}
             {inv.taxId ? ` · ${inv.taxId}` : ""}
           </div>
@@ -230,12 +240,12 @@ export function InvoicesSection({
     {
       title: "发票票种 / 邮箱",
       key: "type",
-      width: 170,
+      width: 160,
       render: (_, inv) => {
         const special = isSpecialInvoice(inv.invoiceType);
         const selfOperated = isSelfOperatedPlatformInvoice(inv);
         return (
-          <div className="space-y-0.5">
+          <div className="min-w-0 space-y-0.5">
             <Space size={4} wrap>
               <Tag
                 color={special ? "purple" : "blue"}
@@ -250,7 +260,7 @@ export function InvoicesSection({
                 </Tag>
               )}
             </Space>
-            <div className="text-dense text-ink-muted">
+            <div className="break-all text-dense text-ink-muted">
               {inv.email || "未留接收邮箱"}
             </div>
           </div>
@@ -260,9 +270,9 @@ export function InvoicesSection({
     {
       title: "开票金额",
       key: "amount",
-      width: 130,
+      width: 95,
       render: (_, inv) => (
-        <strong className="font-semibold text-ink-primary">
+        <strong className="whitespace-nowrap font-semibold tabular-nums text-ink-primary">
           {formatMoneyFromCents(inv.amountCents)}
         </strong>
       ),
@@ -270,35 +280,49 @@ export function InvoicesSection({
     {
       title: "发票号码与备注",
       key: "invoiceNo",
-      width: 220,
+      width: 205,
       render: (_, inv) => {
         const needsRedFlush =
           isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv);
+        const hasRefundHold =
+          inv.state === "REQUESTED" &&
+          Boolean(activeRefundOrderIds?.has(inv.orderId));
         const docSummary = describeInvoiceSummary(inv);
+        const formattedRedFlushReason = formatFinanceRedFlushReason(
+          inv.redFlushReason,
+        );
         return (
-          <div className="space-y-0.5">
-            <div className="font-medium text-ink-primary">
+          <div className="min-w-0 space-y-0.5 break-words">
+            <div className="font-medium break-all text-ink-primary">
               {inv.invoiceNo || (inv.state === "REJECTED" ? "未开票" : "待开票")}
             </div>
+            {hasRefundHold && (
+              <div>
+                <Tag color="warning" variant="filled" className="m-0">
+                  退款处理中，暂不可开票
+                </Tag>
+              </div>
+            )}
             {docSummary.financeRedFlushSummary && (
-              <div className="text-dense text-ink-muted">
+              <div className="break-words text-dense text-ink-muted">
                 {docSummary.financeRedFlushSummary}
               </div>
             )}
             {inv.rejectReason && (
-              <div className="text-dense text-status-warning-orange">
+              <div className="break-words text-dense text-status-warning-orange">
                 驳回：{inv.rejectReason}
               </div>
             )}
-            {inv.redFlushReason && (
+            {formattedRedFlushReason && (
               <div
                 className={
                   needsRedFlush
-                    ? "text-dense text-status-warning-orange"
-                    : "text-dense text-ink-muted"
+                    ? "break-words text-dense text-status-warning-orange"
+                    : "break-words text-dense text-ink-muted"
                 }
+                title={inv.redFlushReason ?? undefined}
               >
-                {`${docSummary.financeRedFlushReasonLabel}：${inv.redFlushReason}`}
+                {`${docSummary.financeRedFlushReasonLabel}：${formattedRedFlushReason}`}
               </div>
             )}
           </div>
@@ -308,7 +332,7 @@ export function InvoicesSection({
     {
       title: "状态",
       key: "state",
-      width: 140,
+      width: 100,
       render: (_, inv) => (
         <ConsoleStatusTag
           domain="invoice"
@@ -323,19 +347,28 @@ export function InvoicesSection({
     {
       title: "操作",
       key: "actions",
-      width: 260,
+      width: 180,
+      fixed: "right",
       render: (_, inv) => {
         const selfOperated = isSelfOperatedPlatformInvoice(inv);
         const needsRedFlush =
           isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv);
         const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
+        const refundHoldBlocked =
+          inv.state === "REQUESTED" &&
+          Boolean(activeRefundOrderIds?.has(inv.orderId));
         const disabledReason = !canVerify
           ? "需财务核验权限"
           : blocked
             ? "不能处理本人或所属商家的开票申请"
             : undefined;
+        const issueDisabledReason =
+          disabledReason ??
+          (refundHoldBlocked
+            ? "订单存在处理中的退款，完成后方可开具发票"
+            : undefined);
         return (
-          <Space wrap size={6}>
+          <Space wrap size={[4, 4]}>
             <Button
               size="small"
               onClick={() => openInvoiceAction("detail", inv)}
@@ -347,8 +380,8 @@ export function InvoicesSection({
                 <Button
                   size="small"
                   type="primary"
-                  disabled={Boolean(disabledReason)}
-                  title={disabledReason}
+                  disabled={Boolean(issueDisabledReason)}
+                  title={issueDisabledReason}
                   onClick={() => openInvoiceAction("issue", inv)}
                 >
                   上传开票
@@ -476,6 +509,7 @@ export function InvoicesSection({
         dataSource={filteredInvoices}
         rowKey="id"
         loading={loading}
+        scroll={{ x: 1080 }}
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}
@@ -497,6 +531,9 @@ export function InvoicesSection({
           userId={userId}
           modal={invoiceModal}
           isSpecial={isSpecialInvoice(invoiceModal.item.invoiceType)}
+          hasActiveRefundHold={Boolean(
+            activeRefundOrderIds?.has(invoiceModal.item.orderId),
+          )}
           onClose={() => setInvoiceModal(null)}
           onFinanceMutated={onFinanceMutated}
           onNotify={onNotify}

@@ -24,6 +24,7 @@ import com.yifulu.market.cases.commerce.AppointmentCases;
 import com.yifulu.market.cases.cart.CartCases;
 import com.yifulu.market.cases.commerce.CheckoutCases;
 import com.yifulu.market.cases.commerce.QuotationCases;
+import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandRequestMapper;
@@ -42,6 +43,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class CommerceCommandController {
     private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 
+    private final ActorAuthorization authorization;
+    private final ReadOnlyCaseRuntime runtime;
     private final TradeResponseMapper trade;
     private final CartCases cart;
     private final QuotationCases quotations;
@@ -49,12 +52,15 @@ public class CommerceCommandController {
     private final CheckoutCases checkout;
 
     public CommerceCommandController(
+            ActorAuthorization authorization,
             ReadOnlyCaseRuntime runtime,
             CartCases cart,
             QuotationCases quotations,
             AppointmentCases appointments,
             CheckoutCases checkout) {
-        this.trade = new TradeResponseMapper(Objects.requireNonNull(runtime, "runtime").codec());
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.trade = new TradeResponseMapper(this.runtime.codec());
         this.cart = Objects.requireNonNull(cart, "cart");
         this.quotations = Objects.requireNonNull(quotations, "quotations");
         this.appointments = Objects.requireNonNull(appointments, "appointments");
@@ -166,7 +172,7 @@ public class CommerceCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody OrderQuoteFreightRequestDTO request) {
-        return trade.from(checkout.quoteFreight(actor, idempotencyKey, request));
+        return trade.fromForActor(authorization, runtime, actor, checkout.quoteFreight(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("order.confirmFreight")
@@ -184,7 +190,8 @@ public class CommerceCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody OrderUpdateAddressRequestDTO request) {
-        return trade.from(checkout.updateShippingAddress(actor, idempotencyKey, request));
+        return trade.fromForActor(
+                authorization, runtime, actor, checkout.updateShippingAddress(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("order.extendPaymentDeadline")
@@ -193,6 +200,7 @@ public class CommerceCommandController {
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody OrderExtendDeadlineRequestDTO request) {
-        return trade.from(checkout.extendPaymentDeadline(actor, idempotencyKey, request));
+        return trade.fromForActor(
+                authorization, runtime, actor, checkout.extendPaymentDeadline(actor, idempotencyKey, request));
     }
 }

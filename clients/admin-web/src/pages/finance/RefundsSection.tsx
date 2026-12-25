@@ -75,11 +75,13 @@ export function RefundsSection({
       width: 210,
       render: (_, refund) => (
         <div className="space-y-1">
-          <div>
+          <div className="flex items-center gap-1 whitespace-nowrap text-dense text-ink-muted">
+            <span>退款</span>
             <CopyId id={refund.id} />
           </div>
-          <div className="text-dense text-ink-muted">
-            订单 <CopyId id={refund.orderId} />
+          <div className="flex items-center gap-1 whitespace-nowrap text-dense text-ink-muted">
+            <span>订单</span>
+            <CopyId id={refund.orderId} />
             {!refund.afterSalesId && refund.id.startsWith("late_")
               ? " · 迟到款冲正"
               : ""}
@@ -142,13 +144,13 @@ export function RefundsSection({
     {
       title: "退款回执单号",
       key: "receipt",
-      width: 210,
+      width: 220,
       render: (_, refund) => (
         <div className="space-y-0.5">
           {refund.providerRefundNo ? (
             <>
-              <CopyId id={refund.providerRefundNo} />
-              <div className="text-dense text-ink-muted">
+              <CopyId id={refund.providerRefundNo} full />
+              <div className="whitespace-nowrap text-dense text-ink-muted tabular-nums">
                 {refund.providerRefundedAt
                   ? `渠道退回 ${formatShanghaiDateTime(refund.providerRefundedAt)}`
                   : refund.confirmedAt
@@ -159,7 +161,7 @@ export function RefundsSection({
                 refund.confirmedAt &&
                 formatShanghaiDateTime(refund.providerRefundedAt) !==
                   formatShanghaiDateTime(refund.confirmedAt) && (
-                  <div className="text-dense text-ink-muted">
+                  <div className="whitespace-nowrap text-dense text-ink-muted tabular-nums">
                     入账确认 {formatShanghaiDateTime(refund.confirmedAt)}
                   </div>
                 )}

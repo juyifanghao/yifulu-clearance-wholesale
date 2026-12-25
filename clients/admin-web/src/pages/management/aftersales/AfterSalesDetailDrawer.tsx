@@ -358,7 +358,11 @@ export function AfterSalesDetailDrawer({
               className="border-line bg-canvas-subtle"
             >
               <p className="mb-3 text-console text-ink-secondary">
-                审核已通过，生成退款单后将由财务执行原路退回。
+                {!canRequestPlatformRefund
+                  ? "仲裁已通过，当前账号无财务开单权限，请交由平台财务在「财务与对账 → 退款执行」生成并完成退款。"
+                  : isSelfArbitration(activeCase)
+                    ? "不能为本人或所属商家生成平台退款单，请由独立财务处理。"
+                    : "审核已通过，生成退款单后将由财务执行原路退回。"}
               </p>
               <Button
                 type="primary"

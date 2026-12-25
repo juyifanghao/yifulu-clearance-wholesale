@@ -300,6 +300,10 @@ export function BuyerInvoicesTab({
               );
               const issuedEvidenceId =
                 inv.state === "ISSUED" ? inv.evidenceId : undefined;
+              const redFlushEvidenceId =
+                inv.state === "RED_FLUSHED" && inv.redFlushEvidenceId
+                  ? inv.redFlushEvidenceId
+                  : undefined;
 
               return (
                 <div
@@ -385,6 +389,25 @@ export function BuyerInvoicesTab({
                           {downloadingEvidenceIds[issuedEvidenceId]
                             ? "下载中…"
                             : "下载发票 PDF"}
+                        </button>
+                      )}
+                      {redFlushEvidenceId && (
+                        <button
+                          type="button"
+                          className={SF_BTN_OUTLINE_SM}
+                          disabled={Boolean(
+                            downloadingEvidenceIds[redFlushEvidenceId],
+                          )}
+                          onClick={() =>
+                            void handleDownloadInvoicePdf(
+                              redFlushEvidenceId,
+                              `红字发票-${inv.redFlushInvoiceNo || inv.orderId}.pdf`,
+                            )
+                          }
+                        >
+                          {downloadingEvidenceIds[redFlushEvidenceId]
+                            ? "下载中…"
+                            : "下载红字发票"}
                         </button>
                       )}
                       {canResubmitRedFlushed && linkedOrder && (

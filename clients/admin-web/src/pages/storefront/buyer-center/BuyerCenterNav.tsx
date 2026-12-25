@@ -43,7 +43,11 @@ export function BuyerCenterNav({
           <Truck size={17} className="shrink-0" />
           <span className="flex-1 whitespace-nowrap">我的订单</span>
           {pendingOrdersCount > 0 && (
-            <em className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic">
+            <em
+              title={`待处理订单 ${pendingOrdersCount} 笔（含待付款、待收货、待自提与异常订单，不含已完结及待发货）`}
+              aria-label={`待处理订单 ${pendingOrdersCount} 笔（含待付款、待收货、待自提与异常订单，不含已完结及待发货）`}
+              className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic"
+            >
               {pendingOrdersCount}
             </em>
           )}
