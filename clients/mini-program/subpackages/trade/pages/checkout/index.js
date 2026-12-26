@@ -446,8 +446,8 @@ Page({
     if (!id) return;
     const fallback =
       this.data.scene === "CLEARANCE"
-        ? "/assets/flagship/prod-rack.webp"
-        : "/assets/flagship/prod-box.webp";
+        ? "/assets/flagship/prod-rack.png"
+        : "/assets/flagship/prod-box.png";
     const previewItems = (this.data.previewItems || []).map((it) =>
       it.listingId === id && it.thumb !== fallback
         ? Object.assign({}, it, { thumb: fallback })

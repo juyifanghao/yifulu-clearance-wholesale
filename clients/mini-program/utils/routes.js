@@ -161,55 +161,55 @@ const KINGKONG_CATEGORIES = Object.freeze([
   {
     code: "OFFICE",
     name: "办公耗材",
-    icon: "/assets/flagship/kk-office.webp",
+    icon: "/assets/flagship/kk-office.png",
     keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"],
   },
   {
     code: "PACKAGING",
     name: "包装物流",
-    icon: "/assets/flagship/kk-packaging.webp",
+    icon: "/assets/flagship/kk-packaging.png",
     keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"],
   },
   {
     code: "CLEAN",
     name: "清洁卫生",
-    icon: "/assets/flagship/kk-clean.webp",
+    icon: "/assets/flagship/kk-clean.png",
     keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"],
   },
   {
     code: "SAFETY",
     name: "劳保防护",
-    icon: "/assets/flagship/kk-safety.webp",
+    icon: "/assets/flagship/kk-safety.png",
     keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"],
   },
   {
     code: "HARDWARE",
     name: "五金机电",
-    icon: "/assets/flagship/kk-hardware.webp",
+    icon: "/assets/flagship/kk-hardware.png",
     keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承", "设备"],
   },
   {
     code: "DIGITAL",
     name: "数码电脑",
-    icon: "/assets/flagship/kk-digital.webp",
+    icon: "/assets/flagship/kk-digital.png",
     keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "芯片"],
   },
   {
     code: "FURNITURE",
     name: "办公家具",
-    icon: "/assets/flagship/kk-furniture.webp",
+    icon: "/assets/flagship/kk-furniture.png",
     keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"],
   },
   {
     code: "APPLIANCE",
     name: "家电日用",
-    icon: "/assets/flagship/kk-appliance.webp",
+    icon: "/assets/flagship/kk-appliance.png",
     keywords: ["家电", "饮水", "空调", "微波", "日用", "小家电"],
   },
   {
     code: "LOGISTICS",
     name: "仓储货架",
-    icon: "/assets/flagship/kk-logistics.webp",
+    icon: "/assets/flagship/kk-logistics.png",
     keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"],
   },
   {
@@ -221,15 +221,15 @@ const KINGKONG_CATEGORIES = Object.freeze([
 ]);
 
 const FALLBACK_PRODUCT_RULES = [
-  { pattern: /纸箱|包装|胶带|打包|牛皮|缠绕|气泡/, img: "/assets/flagship/prod-box.webp" },
-  { pattern: /椅|家具|桌|柜|沙发/, img: "/assets/flagship/prod-chair.webp" },
-  { pattern: /复印机|打印机|一体机|设备/, img: "/assets/flagship/prod-copier.webp" },
-  { pattern: /手套|劳保|防护|工装|安全/, img: "/assets/flagship/prod-gloves.webp" },
-  { pattern: /笔记本|电脑|显示器|数码|电子|平板/, img: "/assets/flagship/prod-laptop.webp" },
-  { pattern: /口罩|消毒|清洁|卫生|湿巾/, img: "/assets/flagship/prod-mask.webp" },
-  { pattern: /A4|打印纸|复印纸|纸品|办公|文具/i, img: "/assets/flagship/prod-paper.webp" },
-  { pattern: /货架|仓储|托盘|周转|物流/, img: "/assets/flagship/prod-rack.webp" },
-  { pattern: /硒鼓|墨盒|碳粉|耗材/, img: "/assets/flagship/prod-toner.webp" },
+  { pattern: /纸箱|包装|胶带|打包|牛皮|缠绕|气泡/, img: "/assets/flagship/prod-box.png" },
+  { pattern: /椅|家具|桌|柜|沙发/, img: "/assets/flagship/prod-chair.png" },
+  { pattern: /复印机|打印机|一体机|设备/, img: "/assets/flagship/prod-copier.png" },
+  { pattern: /手套|劳保|防护|工装|安全/, img: "/assets/flagship/prod-gloves.png" },
+  { pattern: /笔记本|电脑|显示器|数码|电子|平板/, img: "/assets/flagship/prod-laptop.png" },
+  { pattern: /口罩|消毒|清洁|卫生|湿巾/, img: "/assets/flagship/prod-mask.png" },
+  { pattern: /A4|打印纸|复印纸|纸品|办公|文具/i, img: "/assets/flagship/prod-paper.png" },
+  { pattern: /货架|仓储|托盘|周转|物流/, img: "/assets/flagship/prod-rack.png" },
+  { pattern: /硒鼓|墨盒|碳粉|耗材/, img: "/assets/flagship/prod-toner.png" },
 ];
 
 /**
@@ -264,8 +264,8 @@ function resolveFallbackProductImage(itemOrTitle, scene) {
     }
   }
   return resolvedScene === "CLEARANCE"
-    ? "/assets/flagship/prod-rack.webp"
-    : "/assets/flagship/prod-paper.webp";
+    ? "/assets/flagship/prod-rack.png"
+    : "/assets/flagship/prod-paper.png";
 }
 
 module.exports = {

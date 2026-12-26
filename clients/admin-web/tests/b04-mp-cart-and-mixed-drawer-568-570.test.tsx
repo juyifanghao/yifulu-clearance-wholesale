@@ -265,11 +265,11 @@ describe("B04 #568 & #567: Mini-Program cart checkout filter, checkoutHint & uns
       await mp.instance.load();
       const lines = mp.instance.data.groups[0].lines;
       expect(lines[0].thumb).toBe(mp.ui.mediaUrl("lst_with_img", "ev_cart_img_01"));
-      expect(lines[0].fallbackThumb).toBe("/assets/flagship/prod-box.webp");
+      expect(lines[0].fallbackThumb).toBe("/assets/flagship/prod-box.png");
       expect(lines[1].thumb).toBe(
         mp.ui.resolveFallbackProductImage({ title: "纸箱", category: "BOX-2" }, "WHOLESALE"),
       );
-      expect(lines[1].fallbackThumb).toBe("/assets/flagship/prod-box.webp");
+      expect(lines[1].fallbackThumb).toBe("/assets/flagship/prod-box.png");
     } finally {
       mp.restore();
     }
