@@ -39,7 +39,7 @@
         <text class="jf-form-label">采购账号</text>
         <input
           class="jf-form-input"
-          placeholder="请输入 PC 登录账号"
+          placeholder="输入 PC 账号"
           data-field="login"
           value="{{login}}"
           bindinput="onFormInput"

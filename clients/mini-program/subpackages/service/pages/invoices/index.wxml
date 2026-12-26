@@ -27,8 +27,7 @@
   <view wx:if="{{activeTab === 'invoices'}}" class="inv-body">
     <state-panel
       wx:if="{{!loading && !invoices.length}}"
-      title="暂无电子发票记录"
-      desc="订单支付完成后可在订单详情或本页申请 13% 数电专票/普票"
+      title="暂无发票记录"
     />
 
     <view wx:for="{{invoices}}" wx:key="id" class="jf-card inv-card">
@@ -86,8 +85,7 @@
 
     <state-panel
       wx:if="{{!loading && !profiles.length}}"
-      title="暂未保存开票抬头"
-      desc="提前保存企业税号与开户行信息，下单后一键申请 13% 数电专票"
+      title="暂无开票抬头"
     />
 
     <view wx:for="{{profiles}}" wx:key="id" class="jf-card inv-prof-card">
@@ -122,7 +120,7 @@
   >
     <view wx:if="{{preview}}" class="inv-popup-sheet">
       <view class="flex-between inv-sheet-head">
-        <text class="jf-section-title">13% 数电发票高保真预览</text>
+        <text class="jf-section-title">13% 数电发票预览</text>
         <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onClosePreview">
           <t-icon name="close" size="34rpx" color="#59606C" />
         </view>
@@ -175,7 +173,7 @@
         bindtap="onDownloadPdf"
       >预览 / 下载 PDF 电子发票原件</button>
       <view wx:elif="{{!preview.evidenceId}}" class="text-3" style="text-align: center; font-size: 24rpx; margin-top: 20rpx;">
-        发票核发完成后将在此提供 PDF 原件预览与下载
+        开票完成后可下载 PDF
       </view>
     </view>
   </t-popup>
@@ -211,11 +209,11 @@
       </view>
       <view class="jf-form-row">
         <text class="jf-form-label">税号</text>
-        <input class="jf-form-input tnum" placeholder="15-20位纳税人识别号" data-field="taxId" value="{{form.taxId}}" bindinput="onFormFieldInput" />
+        <input class="jf-form-input tnum" placeholder="15-20位税号" data-field="taxId" value="{{form.taxId}}" bindinput="onFormFieldInput" />
       </view>
       <view class="jf-form-row">
         <text class="jf-form-label">收票邮箱</text>
-        <input class="jf-form-input" placeholder="选填，用于接收电子票" data-field="email" value="{{form.email}}" bindinput="onFormFieldInput" />
+        <input class="jf-form-input" placeholder="选填，收票邮箱" data-field="email" value="{{form.email}}" bindinput="onFormFieldInput" />
       </view>
       <view wx:if="{{form.invoiceType === 'SPECIAL'}}">
         <view class="jf-form-row">

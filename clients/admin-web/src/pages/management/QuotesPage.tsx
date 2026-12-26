@@ -205,9 +205,6 @@ export function QuotesPage({
     <div className="space-y-4">
       <div>
         <h1 className="m-0 text-xl font-bold text-ink-primary">询价与报价</h1>
-        <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-          监管清仓批次买家询盘议价、商家正式报价签发与时效状态
-        </p>
       </div>
 
       {Boolean(loadError) && (

@@ -1,8 +1,7 @@
 <view class="page-shell od-page">
   <view wx:if="{{!loggedIn}}" class="od-state-wrap">
     <state-panel
-      title="登录后查看订单详情"
-      desc="查看支付状态、8位自提核销码、物流轨迹与电子采购单"
+      title="登录后查看订单"
       actionText="微信一键登录"
       bindaction="goLogin"
     />
@@ -19,8 +18,7 @@
 
     <view wx:if="{{!order && !loading}}" class="od-state-wrap">
       <state-panel
-        title="未找到该订单"
-        desc="请检查订单编号或返回订单列表刷新"
+        title="未找到订单"
         actionText="重新加载"
         bindaction="loadOrder"
       />
@@ -89,7 +87,7 @@
           >{{simulator ? '模拟微信支付（沙箱演示）' : '微信支付 ¥' + order.totalText}}</button>
 
           <view wx:if="{{bankFloorBlocked}}" class="od-bank-floor">
-            本单金额不足 ¥2,000.00，移动端已关闭对公转账通道，请使用微信支付极速付款。
+            满 ¥2,000 支持对公转账，请使用微信支付
           </view>
 
           <button
@@ -110,7 +108,7 @@
           </view>
           <input
             class="od-bank-input"
-            placeholder="选填：付款户名或转账流水备注"
+            placeholder="付款户名或备注"
             value="{{bankNote}}"
             bindinput="onBankNoteInput"
           />

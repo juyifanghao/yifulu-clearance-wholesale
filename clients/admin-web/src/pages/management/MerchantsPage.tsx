@@ -446,12 +446,7 @@ export function MerchantsPage({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="m-0 text-xl font-bold text-ink-primary">商家管理</h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            管理平台入驻主体准入核验、卖家身份治理与经营状态管控
-          </p>
-        </div>
+        <h1 className="m-0 text-xl font-bold text-ink-primary">商家管理</h1>
         <Button
           type="primary"
           icon={<FilterOutlined />}
@@ -543,7 +538,7 @@ export function MerchantsPage({
               prefix={<SearchOutlined className="text-ink-placeholder" />}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索店铺名称、商家编号、联系电话或经营类目"
+              placeholder="搜索店名/编号/电话"
               className="w-72 sm:w-88"
             />
             <Select
@@ -586,7 +581,7 @@ export function MerchantsPage({
         loadingMore={loadingMoreMerchants}
         onLoadMore={handleLoadMore}
         loadMoreText="加载更多商家"
-        emptyTitle="没有找到匹配的商家主体"
+        emptyTitle="暂无匹配商家"
       />
 
       <MerchantDetailDrawer

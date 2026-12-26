@@ -994,9 +994,6 @@ export function OffersPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="m-0 text-xl font-bold text-ink-primary">商品与报价</h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            管理批发商品报价阶梯、同店混批规则、多规格矩阵发品与实时可售库存
-          </p>
         </div>
         <Space size={8} wrap>
           <Button
@@ -1151,7 +1148,7 @@ export function OffersPage({
               maxLength={OFFERS_SEARCH_MAX_LENGTH}
               value={filters.query}
               onChange={(e) => handleQueryChange(e.target.value)}
-              placeholder="搜索商品名称 / 货号 / 规格 / 代发厂家"
+              placeholder="名称 / 货号 / 规格"
               aria-label="搜索报价商品"
               className="w-72"
             />
@@ -1321,8 +1318,7 @@ export function OffersPage({
         onLoadMore={() => void catalogQuery.fetchNextPage()}
         loadedSummary={`当前已加载 ${wholesale.length} 款批发商品（筛选命中 ${filtered.length} 款），点击加载更多以查看全部`}
         loadMoreText="加载更多批发商品"
-        emptyTitle="没有匹配的批发商品"
-        emptyDescription="可点击右上角「发布批发商品」创建单规格或同款多规格商品，或切换筛选条件"
+        emptyTitle="暂无匹配商品"
       />
 
       {overlay.kind === "creating" && (
@@ -1565,7 +1561,7 @@ export function OffersPage({
               inputMode="decimal"
               value={batchRepriceYuan}
               onChange={(e) => setBatchRepriceYuan(e.target.value)}
-              placeholder="例如：18.50"
+              placeholder="如 18.50"
               aria-label="批量统一批发单价"
             />
           </label>

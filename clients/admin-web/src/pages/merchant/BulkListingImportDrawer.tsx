@@ -319,12 +319,6 @@ export function BulkListingImportDrawer({
       )}
     >
       <div className="space-y-4">
-        <Alert
-          type="info"
-          showIcon
-          title={`支持下载 CSV 模板或直接从 Excel 复制粘贴（单次上限 ${MAX_BULK_IMPORT_ROWS} 行）。先执行「行级预检」，全部通过后一键提交平台审核。`}
-        />
-
         {allowSceneSwitch && (
           <div className="flex items-center gap-3">
             <Text strong>导入板块：</Text>
@@ -341,7 +335,7 @@ export function BulkListingImportDrawer({
 
         <div className="rounded-xl border border-line bg-canvas-muted/40 p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Text strong>默认商品主图凭证（当表格 images 列为空时自动补齐）</Text>
+            <Text strong>默认商品主图凭证</Text>
             <Upload
               accept="image/jpeg,image/png,image/webp"
               showUploadList={false}
@@ -366,7 +360,7 @@ export function BulkListingImportDrawer({
               setDefaultImageId(e.target.value);
               resetPreview();
             }}
-            placeholder="可上传本人商品图片凭证，或手动填写已上传凭证 ID（多个用 | 分隔）"
+            placeholder="凭证 ID（多个用 | 分隔）"
           />
         </div>
 

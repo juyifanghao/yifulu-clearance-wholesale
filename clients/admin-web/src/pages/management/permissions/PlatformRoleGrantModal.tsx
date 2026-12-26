@@ -150,12 +150,6 @@ export function PlatformRoleGrantModal({
       destroyOnHidden
     >
       <form className="space-y-4" onSubmit={submitGrantPlatformRoles}>
-        <Alert
-          type="info"
-          showIcon
-          title="提交将按当前勾选结果全量更新该账号的平台岗位（取消勾选将移除对应岗位）。"
-        />
-
         {knownAccounts.length > 0 && (
           <div className="space-y-1.5">
             <div className="text-dense text-ink-muted">已知账号快捷填入：</div>
@@ -181,7 +175,7 @@ export function PlatformRoleGrantModal({
           <Input
             value={grantUserId}
             onChange={(e) => handleTargetUserChange(e.target.value)}
-            placeholder="点击上方快捷选择，或粘贴成员账号编号"
+            placeholder="输入成员账号编号"
           />
           {grantSelectedHint && (
             <div className="mt-1 text-caption text-ink-muted">

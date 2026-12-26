@@ -285,13 +285,9 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
     );
 
     expect(screen.getByText("当前已登录账号")).toBeTruthy();
-    expect(
-      screen.getByText("当前工作空间操作受平台角色与商家作用域权限控制。"),
-    ).toBeTruthy();
+    expect(screen.getByText("暂无显式权限明细")).toBeTruthy();
     expect(screen.queryByText("当前演示会话")).toBeNull();
-    expect(
-      screen.queryByText("演示模式默认开放当前工作空间可见操作。"),
-    ).toBeNull();
+    expect(screen.queryByText("演示模式默认开放")).toBeNull();
 
     // Authenticated user even with liveMode=false never falls back to demo copy
     rerender(
@@ -314,9 +310,7 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
       </ConsoleThemeProvider>,
     );
     expect(screen.getByText("当前已登录账号")).toBeTruthy();
-    expect(
-      screen.getByText("当前工作空间操作受平台角色与商家作用域权限控制。"),
-    ).toBeTruthy();
+    expect(screen.getByText("暂无显式权限明细")).toBeTruthy();
     expect(screen.queryByText("当前演示会话")).toBeNull();
 
     // Only explicit !liveMode && !session preserves demo wording
@@ -333,9 +327,7 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
       </ConsoleThemeProvider>,
     );
     expect(screen.getByText("当前演示会话")).toBeTruthy();
-    expect(
-      screen.getByText("演示模式默认开放当前工作空间可见操作。"),
-    ).toBeTruthy();
+    expect(screen.getByText("演示模式默认开放")).toBeTruthy();
   });
 
   it("lazy-loads OrderProcurementDocumentModal in BuyerOrderCard without static antd import", async () => {
@@ -828,7 +820,7 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
     });
 
     fireEvent.change(
-      screen.getByPlaceholderText(/请说明商品问题或退款协商情况/),
+      screen.getByPlaceholderText(/说明问题或协商情况/),
       { target: { value: "整批签收验货发现部分办公椅与主管桌受损" } },
     );
     const fileInput = document.querySelector(
@@ -868,7 +860,7 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
     );
     expect(wxml).not.toMatch(/\bstyle\s*=/);
     expect(wxml).toContain("PARTIAL_ASSET_RETURN");
-    expect(wxml).toContain("部分子资产退赔");
+    expect(wxml).toContain("勾选受损子资产");
 
     const order = buildTakeAllClearanceOrder();
     const formState = afterSalesView.buildOrderAfterSalesFormState(

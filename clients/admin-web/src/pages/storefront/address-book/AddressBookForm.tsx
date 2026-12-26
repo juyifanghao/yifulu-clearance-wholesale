@@ -47,7 +47,7 @@ export function AddressBookForm({
             value={editor.receiver}
             onChange={(e) => onFieldChange("receiver", e.target.value)}
             className={SF_INPUT}
-            placeholder="如：王主管 / 采购仓管"
+            placeholder="收货人姓名"
             required
           />
         </label>
@@ -61,7 +61,7 @@ export function AddressBookForm({
             value={editor.phone}
             onChange={(e) => onFieldChange("phone", e.target.value)}
             className={SF_INPUT}
-            placeholder="13800138000"
+            placeholder="手机或固话"
             required
           />
         </label>
@@ -77,7 +77,7 @@ export function AddressBookForm({
           value={editor.address}
           onChange={(e) => onFieldChange("address", e.target.value)}
           className={SF_INPUT}
-          placeholder="如：浙江省杭州市上城区九堡四季青服装交易中心 A 区 208 室"
+          placeholder="省市区及街道门牌号"
           required
         />
       </label>

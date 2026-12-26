@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Alert, Button, Empty, Space, Tag, type TableColumnsType } from "antd";
+import { Button, Empty, Space, Tag, type TableColumnsType } from "antd";
 import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
 import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
 import { CopyId } from "../../components/ui";
@@ -485,15 +485,6 @@ export function InvoicesSection({
 
   return (
     <>
-      {isMerchantAuditView && (
-        <Alert
-          type="info"
-          showIcon
-          className="mb-3"
-          title="商家直开发票（仅审计查看）"
-          description="以下发票的开票义务主体为第三方入驻商家，平台财务仅可查阅抬头与电子票据归档，不可代为开具、驳回或登记红冲。"
-        />
-      )}
       <ConsoleTableCard<PlatformInvoiceItem>
         toolbar={subFilterPills}
         error={
@@ -513,16 +504,7 @@ export function InvoicesSection({
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}
-        emptyTitle={
-          isMerchantAuditView
-            ? "暂无商家直开发票审计记录"
-            : "暂无匹配的自营开票申请"
-        }
-        emptyDescription={
-          isMerchantAuditView
-            ? "第三方入驻商家开通线上开票后，其买家申请与开具记录将在此供只读审计"
-            : "买家对已付自营订单发起开票申请或退款触发红冲后将在此处展示"
-        }
+        emptyTitle={isMerchantAuditView ? "暂无直开记录" : "暂无开票申请"}
       />
 
       {invoiceModal && (

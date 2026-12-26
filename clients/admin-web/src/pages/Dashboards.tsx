@@ -247,12 +247,7 @@ export function PlatformDashboard({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="m-0 text-xl font-bold text-ink-primary">经营概览</h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            实时聚合平台交易趋势、准入提审队列与重点类目分布
-          </p>
-        </div>
+        <h1 className="m-0 text-xl font-bold text-ink-primary">经营概览</h1>
         <Space>
           <Button
             icon={<ReloadOutlined />}

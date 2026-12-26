@@ -439,14 +439,14 @@ export function AfterSalesOpenModal({
               dispatchDraft({ type: "SET_REASON", value: e.target.value });
             }}
             className={SF_TEXTAREA}
-            placeholder="请说明商品问题或退款协商情况，便于卖家快速处理（最多 1000 字）"
+            placeholder="说明问题或协商情况"
             required
           />
         </label>
 
         <div className="space-y-1.5">
           <span className="block text-dense font-bold text-ink-storefront">
-            现场问题实拍图 *（必传，最多 8 张）
+            现场问题实拍图 *（最多 8 张）
           </span>
           <MultiImageUploadGrid
             files={draft.afFiles}

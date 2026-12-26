@@ -210,14 +210,14 @@ export function MerchantApplyFormCore({
 
         <Form.Item
           name="legalName"
-          label={`企业 / 个体工商户名称${isResubmit ? "" : ""}`}
+          label="企业 / 个体工商户名称"
           required={!isResubmit}
         >
           <Input
             maxLength={120}
             disabled={isResubmit || submitOnboardingMutation.isPending}
             aria-label="企业或个体名称"
-            placeholder="例如：金华精工塑料包装制品厂"
+            placeholder="营业执照主体名称"
           />
         </Form.Item>
 
@@ -231,7 +231,7 @@ export function MerchantApplyFormCore({
             allowClear
             disabled={submitOnboardingMutation.isPending}
             aria-label="主营类目选择"
-            placeholder="请选择主营商品类目"
+            placeholder="选择主营类目"
             options={availableCategories.map((cat) => ({
               value: cat.code,
               label: categoryNameOf(cat.code, availableCategories),
@@ -279,17 +279,13 @@ export function MerchantApplyFormCore({
             value={qualificationFile}
             acceptMode="image"
             disabled={submitOnboardingMutation.isPending}
-            title={
-              isResubmit
-                ? "点击或拖拽上传新的营业执照照片"
-                : "点击或拖拽上传营业执照照片"
-            }
+            title={isResubmit ? "上传新营业执照" : "上传营业执照"}
             hint={
               isResubmit && qualificationQuery.isError
-                ? "原营业执照读取失败，请先点击上方“重试加载”，或直接上传新的营业执照照片（JPG / PNG / WebP，不超过 2MB）"
+                ? "原件读取失败，请重试或重新上传（JPG / PNG / WebP，≤ 2MB）"
                 : isResubmit && existingQualificationRef
-                  ? "支持 JPG / PNG / WebP（不超过 2MB），不上传将沿用原照片"
-                  : "支持 JPG / PNG / WebP，单个文件不超过 2MB"
+                  ? "JPG / PNG / WebP（≤ 2MB），不上传沿用原件"
+                  : "JPG / PNG / WebP，≤ 2MB"
             }
             onChange={(file) => {
               setQualificationFile(file);

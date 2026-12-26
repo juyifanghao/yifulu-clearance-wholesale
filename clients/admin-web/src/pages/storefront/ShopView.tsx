@@ -520,11 +520,8 @@ export function ShopView({
           {filtered.length === 0 && !catalogQueryResult.hasNextPage ? (
             <div className={SF_STATE_BOX}>
               <h3 className="text-base font-bold text-ink-storefront">
-                当前筛选下暂无本店在售商品
+                暂无匹配商品
               </h3>
-              <p className="text-console text-ink-muted">
-                可切换“全部在售”或清空关键词查看本店其他货源
-              </p>
               <button
                 type="button"
                 className={SF_BTN_OUTLINE}
@@ -551,11 +548,8 @@ export function ShopView({
               ) : (
                 <div className={SF_STATE_BOX}>
                   <h3 className="text-base font-bold text-ink-storefront">
-                    当前已加载商品中暂无匹配结果
+                    当前页暂无匹配
                   </h3>
-                  <p className="text-console text-ink-muted">
-                    可继续加载更多本店商品，或清空筛选查看全部
-                  </p>
                   <button
                     type="button"
                     className={SF_BTN_OUTLINE}

@@ -747,7 +747,7 @@ test("#586: deployment capability pruning for pure-wholesale and self-operated-o
       'wx:if="{{clearanceEnabled}}" class="frequent-tab',
     ),
   );
-  assert.ok(accountWxml.includes("快速复购与电子发票"));
+  assert.ok(accountWxml.includes("欢迎来到{{brandName}}"));
 });
 
 test("#597: orders list suppresses highlighted pickup code shortcut when after-sales refund is held", async () => {

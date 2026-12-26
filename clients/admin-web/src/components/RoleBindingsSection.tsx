@@ -293,7 +293,7 @@ export function RoleBindingsSection({
               prefix={<SearchOutlined className="text-ink-placeholder" />}
               value={keyword}
               onChange={(e) => onKeywordChange(e.target.value)}
-              placeholder="筛选成员账号 / ID / 角色"
+              placeholder="搜账号/ID/角色"
               aria-label="筛选已授权成员与角色绑定"
               className="w-64"
             />
@@ -319,11 +319,7 @@ export function RoleBindingsSection({
       dataSource={filteredBindings}
       rowKey="id"
       loading={loading}
-      emptyTitle={
-        bindings.length === 0
-          ? "暂无角色绑定记录"
-          : `未找到匹配「${keyword.trim()}」的成员或角色绑定`
-      }
+      emptyTitle={bindings.length === 0 ? "暂无角色绑定" : "暂无匹配成员"}
     />
   );
 }

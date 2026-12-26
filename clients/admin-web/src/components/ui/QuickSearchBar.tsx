@@ -82,9 +82,7 @@ export const isEditableElement = (target: EventTarget | null): boolean => {
 
 function formatDomainPlaceholder(labels: readonly string[]): string {
   if (labels.length === 0) return "";
-  if (labels.length === 1) return `搜索${labels[0]}…`;
-  if (labels.length === 2) return `搜索${labels[0]}或${labels[1]}…`;
-  return `搜索${labels.slice(0, -1).join("、")}或${labels[labels.length - 1]}…`;
+  return `搜${labels.join("/")}`;
 }
 
 /** 顶部全局快捷搜索框（支持 Ctrl/Cmd+K 与 `/` 唤起、按权限动态裁剪与全库目录联想） */
@@ -553,23 +551,20 @@ export function QuickSearchBar({
                   <Icon name="chevron" size={14} />
                 </button>
               ))}
-              <div className="quick-search-foot flex flex-wrap items-center justify-between gap-1 border-t border-line bg-canvas-subtle px-3 py-1.5 text-2xs text-ink-muted">
-                <span>↑↓ 选择 · Enter 直达筛选 · Esc 关闭</span>
-                {hasMore && jumpTargets.length > 0 && (
-                  <span className="flex flex-wrap items-center gap-1.5">
-                    {jumpTargets.map((item) => (
-                      <button
-                        key={item.target}
-                        type="button"
-                        className="cursor-pointer border-0 bg-transparent p-0 text-2xs font-medium text-brand-platform hover:underline"
-                        onClick={() => jumpToList(item.target, q.trim())}
-                      >
-                        去{item.label}继续查找
-                      </button>
-                    ))}
-                  </span>
-                )}
-              </div>
+              {hasMore && jumpTargets.length > 0 && (
+                <div className="quick-search-foot flex flex-wrap items-center justify-end gap-1.5 border-t border-line bg-canvas-subtle px-3 py-1.5 text-2xs text-ink-muted">
+                  {jumpTargets.map((item) => (
+                    <button
+                      key={item.target}
+                      type="button"
+                      className="cursor-pointer border-0 bg-transparent p-0 text-2xs font-medium text-brand-platform hover:underline"
+                      onClick={() => jumpToList(item.target, q.trim())}
+                    >
+                      去{item.label}继续查找
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           ) : remoteSearching ? (
             <div className="quick-search-empty px-3 py-4 text-center text-dense text-ink-muted">
@@ -577,11 +572,7 @@ export function QuickSearchBar({
             </div>
           ) : (
             <div className="quick-search-empty space-y-2 px-3 py-3 text-center text-dense text-ink-muted">
-              <div>
-                {hasMore
-                  ? "首屏缓存未命中，可前往列表继续查找"
-                  : "未找到匹配项，试试其他关键词"}
-              </div>
+              <div>{hasMore ? "暂无本地匹配" : "暂无匹配结果"}</div>
               {jumpTargets.length > 0 &&
                 (hasMore ||
                   (canSearchOrders && ORDER_KEYWORD_HINT_RE.test(q.trim()))) && (

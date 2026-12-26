@@ -25,12 +25,6 @@
   line-height: 1.25;
 }
 
-.cl-hero-sub {
-  margin-top: 8rpx;
-  font-size: 24rpx;
-  color: var(--white-alpha-80);
-}
-
 .cl-sell-row {
   margin-top: 22rpx;
   display: flex;

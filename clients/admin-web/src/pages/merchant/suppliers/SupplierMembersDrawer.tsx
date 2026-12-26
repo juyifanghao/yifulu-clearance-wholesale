@@ -118,12 +118,6 @@ export function SupplierMembersDrawer({
       }
     >
       <Form layout="vertical" component="div" className="space-y-3.5 pt-1">
-        <Alert
-          type="info"
-          showIcon
-          title="被授权账号仅可登录代发门户处理该厂家的派单，不可查看买家金额与店铺数据。"
-        />
-
         {removeOnly && (
           <Alert
             type="warning"
@@ -133,7 +127,8 @@ export function SupplierMembersDrawer({
         )}
 
         <Form.Item
-          label="添加操作员账号 ID（支持逗号或空格批量粘贴）"
+          label="添加操作员账号 ID"
+          extra="多个 ID 用逗号或空格分隔"
           className="mb-0"
         >
           <Space.Compact className="w-full">

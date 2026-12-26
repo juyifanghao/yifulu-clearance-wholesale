@@ -2,7 +2,6 @@
   <view wx:if="{{!loggedIn}}" class="co-state-wrap">
     <state-panel
       title="登录后确认结算"
-      desc="拉取云端收货地址、权威阶梯报价与13%专票抬头"
       actionText="微信一键登录"
       bindaction="goLogin"
     />
@@ -68,13 +67,13 @@
                 <text class="co-addr-phone tnum">{{phone}}</text>
               </view>
               <view wx:if="{{address}}" class="co-addr-detail">{{address}}</view>
-              <view wx:if="{{!receiver || !address}}" class="co-addr-empty">点击从云端地址簿选择或新增收货地址</view>
+              <view wx:if="{{!receiver || !address}}" class="co-addr-empty">选择收货地址</view>
             </view>
             <t-icon name="chevron-right" size="32rpx" color="#8F959E" style="margin-left: 12rpx;" />
           </view>
-          <view class="flex-between co-addr-ops">
-            <text class="text-3" style="font-size: 22rpx;">地址云端加密存储，本机不落盘</text>
-            <button wx:if="{{canChooseAddress}}" class="btn-soft-orange btn-sm" bindtap="chooseWechatAddress">导入微信地址</button>
+          <view wx:if="{{canChooseAddress}}" class="flex-between co-addr-ops">
+            <view></view>
+            <button class="btn-soft-orange btn-sm" bindtap="chooseWechatAddress">导入微信地址</button>
           </view>
         </view>
 
@@ -126,7 +125,7 @@
             <input
               class="jf-form-input tnum"
               type="text"
-              placeholder="手机号或固话（如 0571-88880011）"
+              placeholder="手机号或区号-固话"
               value="{{phone}}"
               data-field="phone"
               bindinput="onContactInput"
@@ -197,7 +196,7 @@
 
         <view wx:if="{{invoiceProfiles.length > 0}}" class="co-inv-block">
           <view class="flex-between">
-            <text class="co-row-title">常用 13% 专票抬头（下单后可一键开票）</text>
+            <text class="co-row-title">13% 专票抬头</text>
           </view>
           <view class="co-purpose-list flex-row" style="margin-top: 10rpx;">
             <view
@@ -214,7 +213,7 @@
           <text class="jf-form-label">采购备注</text>
           <input
             class="jf-form-input"
-            placeholder="选填：如送货时间要求或仓管联系说明"
+            placeholder="选填，送货或仓管说明"
             value="{{buyerRemark}}"
             bindinput="onRemarkInput"
           />
@@ -229,7 +228,7 @@
           <button class="btn-ghost btn-sm" hover-class="tap-fade" disabled="{{busy}}" bindtap="refreshPreview">刷新试算</button>
         </view>
         <view wx:if="{{!quote}}" class="text-3" style="font-size: 24rpx; padding: 12rpx 0;">
-          完善收货地址或自提联系人后，系统将自动向服务端请求实时含税试算
+          填写收货信息后自动试算
         </view>
         <view wx:if="{{quote}}">
           <view class="co-sum-row flex-between">
@@ -263,7 +262,7 @@
           <jf-price wx:if="{{quote}}" intText="{{totalPartsInt}}" decText="{{totalPartsDec}}" size="lg" />
           <text wx:if="{{!quote}}" class="text-price font-bold co-dock-placeholder">¥--</text>
         </view>
-        <text class="text-3" style="font-size: 20rpx;">含13%数电专票 · 锁价保障</text>
+        <text class="text-3" style="font-size: 20rpx;">含13%专票</text>
       </view>
       <button
         class="btn-primary-orange co-submit-btn"

@@ -378,7 +378,7 @@ export function ProductInquiryDrawer({
                 setBidNote(e.target.value.slice(0, maxBidNoteLength));
               }}
               className={SF_INPUT}
-              placeholder="如：本周可安排车辆自提，诚意求整批底价"
+              placeholder="提货时间或采购说明"
             />
           </label>
 
@@ -440,15 +440,12 @@ export function ProductInquiryDrawer({
           className="space-y-4 overflow-y-auto p-5"
           onSubmit={(e) => void submitVisit(e)}
         >
-          <div className="rounded-xl border border-line bg-canvas-subtle p-3">
-            <b className="block text-console font-bold text-ink-storefront">
-              免费预约到仓验货，满意再下单
-            </b>
-            <small className="mt-0.5 block text-caption text-ink-muted">
-              看货地址：
+          <div className="rounded-xl border border-line bg-canvas-subtle px-3 py-2.5 text-dense text-ink-secondary">
+            看货地址：
+            <b className="font-semibold text-ink-storefront">
               {detail.disclosure?.publicLocation ||
-                detail.merchantName + " 现货仓库"}
-            </small>
+                `${detail.merchantName} 现货仓库`}
+            </b>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -487,7 +484,7 @@ export function ProductInquiryDrawer({
 
           <label className="block space-y-1">
             <span className="text-dense font-medium text-ink-secondary">
-              联系电话 *（方便仓库接待联系）
+              联系电话 *
             </span>
             <input
               type="tel"
@@ -499,7 +496,7 @@ export function ProductInquiryDrawer({
                 setVisitPhone(e.target.value);
               }}
               className={SF_INPUT}
-              placeholder="请输入 11 位手机号"
+              placeholder="11位手机号"
               aria-label="预约看货联系电话"
               required
             />
@@ -521,7 +518,7 @@ export function ProductInquiryDrawer({
                 setVisitNote(e.target.value);
               }}
               className={SF_INPUT}
-              placeholder="如：2人到场核点层板数量与设备通电状态"
+              placeholder="如：2人到场通电验货"
             />
           </label>
 

@@ -3,7 +3,6 @@
   <view class="cl-hero">
     <view class="cl-hero-badge">资产处置官方通道</view>
     <view class="cl-hero-title">企业清仓 · 资产整批处置专场</view>
-    <view class="cl-hero-sub">工厂冗余库存、展示样机与闲置办公资产透明建档</view>
     <view class="cl-sell-row">
       <view class="cl-sell-item">
         <text class="cl-sell-dot">●</text>
@@ -55,8 +54,7 @@
 
   <view wx:elif="{{loaded && items.length === 0}}" class="cl-empty">
     <state-panel
-      title="暂无符合条件的清仓批次"
-      desc="可切换筛选条件查看其他整批或按件特卖资产"
+      title="暂无清仓批次"
       actionText="查看全部清仓"
       bindaction="resetFilter"
     />

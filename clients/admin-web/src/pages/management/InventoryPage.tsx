@@ -165,20 +165,12 @@ export function InventoryPage({
       : null;
   const isColdLoadError = Boolean(loadError) && rawProducts.length === 0;
 
-  const subtitle =
-    wholesaleEnabled && clearanceEnabled
-      ? "实时监控双板块商品可售库存水位、低库存预警阈值与盘点调整记录"
-      : wholesaleEnabled
-        ? "实时监控批发商品可售库存水位、低库存预警阈值与盘点调整记录"
-        : "实时监控清仓批次可售库存水位、低库存预警阈值与盘点调整记录";
-
   return (
     <div className="space-y-4">
       <div>
         <h1 className="m-0 text-xl font-bold text-ink-primary">
           库存与预警管理
         </h1>
-        <p className="mt-0.5 mb-0 text-dense text-ink-muted">{subtitle}</p>
       </div>
 
       {scope === "merchant" && !isMerchantActive && (

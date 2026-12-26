@@ -48,7 +48,11 @@ export function StorefrontAuthModalView({
         destroyOnHidden
       >
         <div className="space-y-3 pt-1">
-          {promptText && <Alert type="info" showIcon title={promptText} />}
+          {promptText && (
+            <p className="m-0 rounded-lg border border-brand-merchant-border bg-brand-merchant-soft px-3 py-2 text-dense text-ink-primary">
+              {promptText}
+            </p>
+          )}
           <AuthFormCore
             initialMode={initialMode}
             headingContext="storefront"
@@ -208,16 +212,9 @@ export function LiveOnboardingView({
                     className="h-full w-full object-cover"
                   />
                 </span>
-                <div>
-                  <strong className="block text-base font-bold text-ink-primary">
-                    您好，{user.login}
-                  </strong>
-                  <span className="text-caption text-ink-muted">
-                    {onGoStorefront || allowMerchantApply
-                      ? "企业采购立即可用 · 商家供货在线入驻"
-                      : "直营业务工作台 · 内部岗位授权开通"}
-                  </span>
-                </div>
+                <strong className="text-base font-bold text-ink-primary">
+                  您好，{user.login}
+                </strong>
               </div>
               <Button size="small" onClick={onLogout}>
                 退出账号
@@ -226,14 +223,9 @@ export function LiveOnboardingView({
 
             {onGoStorefront && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-merchant-border bg-brand-merchant-soft p-3.5">
-                <div>
-                  <strong className="block text-console font-semibold text-ink-primary">
-                    前往批发与清仓采购商城
-                  </strong>
-                  <span className="text-dense text-ink-secondary">
-                    支持多规格批量加购、阶梯批价与门店免费自提。
-                  </span>
-                </div>
+                <strong className="text-console font-semibold text-ink-primary">
+                  前往批发与清仓采购商城
+                </strong>
                 <Button type="primary" onClick={onGoStorefront}>
                   进入采购商城
                 </Button>
@@ -252,11 +244,12 @@ export function LiveOnboardingView({
                         : "免费入驻成为供货商家"}
                 </h2>
                 {pendingMerchant ? (
-                  <Alert
-                    type="info"
-                    showIcon
-                    title={`主体「${pendingMerchant.name}」的入驻申请正在等待平台审核，点击下方“刷新岗位状态”可同步最新审核进度。`}
-                  />
+                  <div
+                    className="rounded-lg border border-line bg-canvas-subtle px-3.5 py-2.5 text-dense text-ink-secondary"
+                    role="status"
+                  >
+                    主体「{pendingMerchant.name}」入驻申请待平台审核。
+                  </div>
                 ) : !allowMerchantApply && rejectedMerchant ? (
                   <Alert
                     type="warning"
@@ -272,14 +265,6 @@ export function LiveOnboardingView({
                   />
                 )}
               </div>
-            )}
-
-            {!onGoStorefront && !allowMerchantApply && (
-              <Alert
-                type="info"
-                showIcon
-                title="当前环境仅开放平台自营供货模式与微信小程序买家端。若您是企业内部员工，请复制下方员工授权码交由管理员开通后台岗位权限。"
-              />
             )}
 
             <div className="border-t border-line pt-3">

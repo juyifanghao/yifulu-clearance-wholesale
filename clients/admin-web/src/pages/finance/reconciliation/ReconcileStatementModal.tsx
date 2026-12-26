@@ -174,7 +174,7 @@ export function ReconcileStatementModal({
             <Input
               value={header.sourceRef}
               onChange={(e) => updateHeader({ sourceRef: e.target.value })}
-              placeholder="例如：WX-STATEMENT-20261126"
+              placeholder="输入对账批次号"
               aria-label="外部对账单批次号"
             />
           </label>
@@ -239,7 +239,7 @@ export function ReconcileStatementModal({
             <Input
               value={header.payeeRef}
               onChange={(e) => updateHeader({ payeeRef: e.target.value })}
-              placeholder="限定收款商户号或银行账户引用"
+              placeholder="收款商户号或账户引用"
               aria-label="收款账户引用"
             />
           </label>
@@ -399,7 +399,7 @@ export function ReconcileStatementModal({
           ))}
           {reconRows.length === 0 && (
             <div className="py-3 text-center text-dense text-ink-muted">
-              当前无外部流水明细，提交后将核查所选账期与渠道内是否存在未登记在账单中的本地收退款单。
+              暂无外部流水，提交将按空账单核对
             </div>
           )}
         </div>

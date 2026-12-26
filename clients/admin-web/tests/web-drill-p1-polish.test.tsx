@@ -149,7 +149,7 @@ describe("Web drill P1/P2 polish fixes", () => {
     );
 
     // Initially no profiles exist yet, so the new profile form is rendered.
-    expect(screen.getByPlaceholderText("请输入企业全称或个人姓名")).toBeTruthy();
+    expect(screen.getByPlaceholderText("企业全称或个人姓名")).toBeTruthy();
 
     // Async query finishes and passes saved profiles while user has not edited anything.
     rerender(
@@ -168,7 +168,7 @@ describe("Web drill P1/P2 polish fixes", () => {
       }) as HTMLSelectElement;
       expect(select.value).toBe(savedProfile.id);
     });
-    expect(screen.queryByPlaceholderText("请输入企业全称或个人姓名")).toBeNull();
+    expect(screen.queryByPlaceholderText("企业全称或个人姓名")).toBeNull();
   });
 
   it("P1-#3: InvoiceRequestModal does not override user input if user started typing before profiles arrived", async () => {
@@ -184,7 +184,7 @@ describe("Web drill P1/P2 polish fixes", () => {
       />,
     );
 
-    const titleInput = screen.getByPlaceholderText("请输入企业全称或个人姓名");
+    const titleInput = screen.getByPlaceholderText("企业全称或个人姓名");
     fireEvent.change(titleInput, { target: { value: "手动新抬头公司" } });
 
     rerender(
@@ -203,7 +203,7 @@ describe("Web drill P1/P2 polish fixes", () => {
       }) as HTMLSelectElement;
       expect(select.value).toBe("NEW");
     });
-    expect((screen.getByPlaceholderText("请输入企业全称或个人姓名") as HTMLInputElement).value).toBe(
+    expect((screen.getByPlaceholderText("企业全称或个人姓名") as HTMLInputElement).value).toBe(
       "手动新抬头公司",
     );
   });

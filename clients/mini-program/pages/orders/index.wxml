@@ -20,8 +20,7 @@
 
   <view wx:if="{{!loggedIn}}" class="orders-state-wrap">
     <state-panel
-      title="登录后查看采购订单"
-      desc="实时跟踪支付倒计时、8位自提核销码、子资产退差与13%专票"
+      title="登录后查看订单"
       actionText="微信一键登录"
       bindaction="goLogin"
     />
@@ -40,8 +39,7 @@
     <view wx:if="{{activeTab !== 'QUOTES'}}" class="orders-list">
       <view wx:if="{{orders.length === 0}}" class="orders-state-wrap">
         <state-panel
-          title="暂无相关订单"
-          desc="{{clearanceEnabled ? '去首页挑选源头批发好货或企业清仓特价资产' : '去首页挑选源头批发好货'}}"
+          title="暂无订单"
           actionText="{{wholesaleEnabled ? '去首页逛逛' : '去逛企业清仓'}}"
           bindaction="{{wholesaleEnabled ? 'goHome' : 'goClearance'}}"
         />
@@ -156,8 +154,7 @@
     <view wx:if="{{activeTab === 'QUOTES'}}" class="orders-list">
       <view wx:if="{{quotesEmpty}}" class="orders-state-wrap">
         <state-panel
-          title="暂无议价或看货预约"
-          desc="在清仓批次详情页可发起在线议价或预约到仓实地看货"
+          title="暂无议价或预约"
           actionText="前往议价中心"
           bindaction="goQuotesCenter"
         />

@@ -42,10 +42,6 @@
           <text class="policy-k">税票政策</text>
           <text class="policy-v flex-1">{{taxPolicySummary || taxText}}</text>
         </view>
-        <view class="policy-row">
-          <text class="policy-k">起批混批</text>
-          <text class="policy-v flex-1">支持同店源头直供，具体起批及混批门槛以商品详情为准</text>
-        </view>
         <view wx:if="{{pickupPoints.length > 0}}" class="policy-row">
           <text class="policy-k">自提仓点</text>
           <text class="policy-v flex-1">
@@ -86,7 +82,6 @@
     <view wx:elif="{{loaded && items.length === 0}}" class="shop-empty-list">
       <state-panel
         title="暂无在售商品"
-        desc="该筛选下暂时没有在售货源，可切换其他分类"
       />
     </view>
 

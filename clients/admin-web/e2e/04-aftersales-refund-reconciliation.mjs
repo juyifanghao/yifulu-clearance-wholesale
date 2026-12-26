@@ -89,7 +89,7 @@ export async function runAftersalesRefundReconciliation({
     const asDialog = page.getByRole("dialog", { name: "申请售后服务" });
     await asDialog.waitFor({ timeout: 10_000 });
     await asDialog
-      .getByPlaceholder("请说明商品问题或退款协商情况，便于卖家快速处理")
+      .getByPlaceholder("说明问题或协商情况")
       .fill(buyerReason);
 
     await asDialog.locator('input[type="file"]').first().setInputFiles({

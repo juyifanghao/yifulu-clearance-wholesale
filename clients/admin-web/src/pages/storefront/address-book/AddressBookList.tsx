@@ -31,11 +31,8 @@ export function AddressBookList({
     return (
       <div className={SF_STATE_BOX}>
         <h3 className="text-base font-bold text-ink-storefront">
-          尚未保存常用收货地址
+          暂无收货地址
         </h3>
-        <p className="text-console text-ink-muted">
-          点击右上角「+ 新增收货地址」，下次快递采购可一键选中免重填
-        </p>
         {!showEditor && (
           <button
             type="button"

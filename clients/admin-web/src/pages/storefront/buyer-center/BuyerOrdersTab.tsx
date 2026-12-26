@@ -9,10 +9,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { Search, X } from "lucide-react";
 import { QueryErrorBanner } from "../../../components/ui/LayoutPrimitives";
 import type { QueryErrorInfo } from "../../../utils/queryError";
-import {
-  DEFAULT_STOREFRONT_CAPABILITIES,
-  type StorefrontCapabilities,
-} from "../app/storefrontCatalogRules";
+import type { StorefrontCapabilities } from "../app/storefrontCatalogRules";
 import {
   SF_BTN_OUTLINE,
   SF_BTN_PRIMARY,
@@ -34,7 +31,6 @@ import type {
 
 export function BuyerOrdersTab({
   actionGateRef,
-  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   initialOrderBucket,
   orders,
   bucketCounts,
@@ -347,7 +343,7 @@ export function BuyerOrdersTab({
             maxLength={100}
             onChange={(e) => setOrderSearch(e.target.value)}
             className="h-9 w-64 rounded-lg border border-line-strong bg-surface pr-8 pl-8 text-dense text-ink-storefront outline-none focus:border-brand-storefront focus:ring-2 focus:ring-brand-storefront/15 sm:w-72"
-            placeholder="搜商品名称 / 订单号 / 运单号 / 店铺…"
+            placeholder="搜订单/商品/运单号"
             aria-label="搜索采购订单"
           />
           {orderSearch && (
@@ -375,19 +371,8 @@ export function BuyerOrdersTab({
         0 ? (
         <div className={SF_STATE_BOX}>
           <h3 className="text-base font-bold text-ink-storefront">
-            {orderSearch.trim()
-              ? "没有匹配的采购订单"
-              : "当前状态下暂无采购订单"}
+            {orderSearch.trim() ? "暂无匹配订单" : "暂无采购订单"}
           </h3>
-          <p className="text-console text-ink-muted">
-            {orderSearch.trim()
-              ? "请尝试更换关键词或切换到“全部订单”"
-              : capabilities.wholesaleEnabled && capabilities.clearanceEnabled
-                ? "前往源头大市场选购批发好货或企业清仓设备"
-                : capabilities.clearanceEnabled
-                  ? "前往大市场选购企业清仓好货"
-                  : "前往源头大市场选购批发好货"}
-          </p>
           {orderSearch.trim() ? (
             <button
               type="button"

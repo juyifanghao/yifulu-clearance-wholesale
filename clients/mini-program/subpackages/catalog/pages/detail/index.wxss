@@ -942,12 +942,6 @@ button.sheet-close-btn {
   color: var(--emerald);
 }
 
-.visit-sub {
-  margin-top: 4rpx;
-  font-size: 22rpx;
-  color: var(--text-2);
-}
-
 .picker-val {
   font-size: 26rpx;
   color: var(--text-1);

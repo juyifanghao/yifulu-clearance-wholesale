@@ -497,7 +497,7 @@ export function InvoiceRequestModal({
                 value={draft.title}
                 onChange={(e) => patchDraft("title", e.target.value)}
                 className={SF_INPUT}
-                placeholder="请输入企业全称或个人姓名"
+                placeholder="企业全称或个人姓名"
                 required
               />
             </label>
@@ -514,7 +514,7 @@ export function InvoiceRequestModal({
                   value={draft.taxId}
                   onChange={(e) => patchDraft("taxId", e.target.value)}
                   className={SF_INPUT}
-                  placeholder="91330102MA27XXXXXX"
+                  placeholder="15~20位税号"
                   required
                 />
               </label>
@@ -530,7 +530,7 @@ export function InvoiceRequestModal({
                 value={draft.email}
                 onChange={(e) => patchDraft("email", e.target.value)}
                 className={SF_INPUT}
-                placeholder="finance@example.com"
+                placeholder="接收电子票邮箱"
               />
             </label>
 

@@ -357,11 +357,6 @@ function BuyerCenterRoute({
           <h3 className="text-base font-bold text-ink-storefront">
             请登录后查看买家采购中心
           </h3>
-          <p className="text-console text-ink-muted">
-            {capabilities.clearanceEnabled
-              ? "登录后可管理采购订单、清仓议价看货、售后服务、电子发票与收货地址"
-              : "登录后可管理采购订单、售后服务、电子发票与收货地址"}
-          </p>
           <button
             type="button"
             className={SF_BTN_PRIMARY}
@@ -749,9 +744,6 @@ export function StorefrontMainView({
                       : "优选批发商城"
                   : "企业清仓交易市场"}
             </strong>
-            <p className="text-caption">
-              全渠道统一订单中心 · 阶梯批发透明报价 · 支持到店自提免运费与电子发票
-            </p>
             <p className="text-caption">
               © {BRAND.legalEntityName} · 客服电话：{BRAND.supportPhone}
             </p>

@@ -1,4 +1,5 @@
-import { Alert, Input, Segmented, Select } from "antd";
+import { InfoCircleOutlined } from "@ant-design/icons";
+import { Alert, Input, Segmented, Select, Tooltip } from "antd";
 import type { FulfillmentMode, SupplierItem } from "../../types";
 
 export function FulfillmentModeFields({
@@ -31,8 +32,11 @@ export function FulfillmentModeFields({
   return (
     <div className="space-y-3 rounded-lg border border-line bg-canvas-subtle p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-console font-semibold text-ink-primary">
+        <span className="inline-flex items-center gap-1.5 text-console font-semibold text-ink-primary">
           发货履约方式
+          <Tooltip title="代发商品不支持到店自提，结算底价仅对商家与厂家可见、对买家不可见">
+            <InfoCircleOutlined className="text-ink-muted" style={{ fontSize: 14 }} />
+          </Tooltip>
         </span>
         <Segmented<FulfillmentMode>
           value={mode}
@@ -63,7 +67,7 @@ export function FulfillmentModeFields({
                 <Select
                   value={supplierId || undefined}
                   disabled={disabled}
-                  placeholder="请选择启用中的代发供应商"
+                  placeholder="选择代发供应商"
                   aria-label="选择代发供应商"
                   className="w-full"
                   onChange={(val) => onSupplierIdChange(val)}
@@ -82,7 +86,7 @@ export function FulfillmentModeFields({
                   disabled={disabled}
                   maxLength={80}
                   onChange={(e) => onSupplierSkuCodeChange(e.target.value)}
-                  placeholder="选填，便于厂家拣货核对"
+                  placeholder="选填"
                   aria-label="厂家货号"
                 />
               </div>
@@ -102,11 +106,6 @@ export function FulfillmentModeFields({
               </div>
             </div>
           )}
-          <Alert
-            type="info"
-            showIcon
-            title="代发商品不支持到店自提，结算底价仅对商家与厂家可见、对买家不可见。"
-          />
         </div>
       )}
     </div>

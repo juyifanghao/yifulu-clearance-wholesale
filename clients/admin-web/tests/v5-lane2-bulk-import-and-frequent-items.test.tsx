@@ -93,7 +93,7 @@ describe("V5 Lane 2 (#676, #677, #679, #683): BulkListingImportDrawer state, gua
     expect(document.body.textContent ?? "").not.toContain("dryRun");
     expect(document.body.textContent ?? "").not.toContain("PRODUCT");
     const imgInput = screen.getByPlaceholderText(
-      "可上传本人商品图片凭证，或手动填写已上传凭证 ID（多个用 | 分隔）",
+      "凭证 ID（多个用 | 分隔）",
     );
     expect(imgInput).toBeTruthy();
 
@@ -291,7 +291,7 @@ describe("V5 Lane 2 (#676, #677, #679, #683): BulkListingImportDrawer state, gua
 
     fireEvent.change(
       screen.getByPlaceholderText(
-        "可上传本人商品图片凭证，或手动填写已上传凭证 ID（多个用 | 分隔）",
+        "凭证 ID（多个用 | 分隔）",
       ),
       { target: { value: "ev_lot_cover" } },
     );

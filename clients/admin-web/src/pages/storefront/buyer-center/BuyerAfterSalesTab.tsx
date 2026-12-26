@@ -428,9 +428,6 @@ export function BuyerAfterSalesTab({
           <h3 className="text-base font-bold text-ink-storefront">
             暂无售后退款单
           </h3>
-          <p className="text-console text-ink-muted">
-            已付款订单如需退换或退款，可在“我的订单”点击“申请售后”
-          </p>
         </div>
       ) : (
         <div className="space-y-3.5">
@@ -792,7 +789,7 @@ export function BuyerAfterSalesTab({
                           updateDisputeDraft(af.id, e.target.value)
                         }
                         className={SF_INPUT}
-                        placeholder="请说明需要平台客服核实的情况（最多 1000 字）"
+                        placeholder="说明需平台核实的情况"
                         required
                       />
                     </label>

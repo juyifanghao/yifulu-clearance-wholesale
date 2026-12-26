@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import type { IdentityMeResponseDTO } from "../../../generated/contracts";
 import type { ApiClientError } from "../../../services/apiBoundary";
 import { httpClient } from "../../../services/httpClient";
@@ -10,13 +10,13 @@ import {
 } from "../modals/StorefrontAuthModal";
 import {
   SF_ALERT_ERROR,
-  SF_ALERT_NOTICE,
   SF_BTN_OUTLINE,
   SF_BTN_PRIMARY,
   SF_INPUT,
   SF_SPINNER,
   StorefrontDialog,
 } from "../StorefrontPrimitives";
+import { StorefrontInfoHint } from "../StorefrontWidgets";
 
 export function BuyerSecurityModal({
   open,
@@ -241,39 +241,22 @@ export function BuyerSecurityModal({
           </div>
         ) : (
           <>
-            {isWechatUnbound ? (
-              <div className={SF_ALERT_NOTICE}>
-                <div className="flex items-start gap-2">
-                  <KeyRound
-                    size={16}
-                    className="mt-0.5 shrink-0 text-brand-storefront"
-                  />
-                  <div>
-                    当前账号通过微信小程序注册（临时标识：
-                    <strong className="font-semibold text-ink-storefront">
-                      {resolvedLogin}
-                    </strong>
-                    ）。绑定永久登录名与强密码后，可跨网页端与小程序互通登录，订单、发票与地址完整保留。
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className={SF_ALERT_NOTICE}>
-                <div className="flex items-start gap-2">
-                  <ShieldCheck
-                    size={16}
-                    className="mt-0.5 shrink-0 text-brand-storefront"
-                  />
-                  <div>
-                    当前登录账号：
-                    <strong className="font-semibold text-ink-storefront">
-                      {resolvedLogin}
-                    </strong>
-                    。修改密码成功后，原有会话与其它已登录设备将自动下线，当前窗口会自动续签最新凭证。
-                  </div>
-                </div>
-              </div>
-            )}
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-dense text-ink-secondary">
+              <span>
+                {isWechatUnbound ? "当前临时标识：" : "当前登录账号："}
+                <strong className="font-semibold text-ink-storefront">
+                  {resolvedLogin}
+                </strong>
+              </span>
+              <StorefrontInfoHint
+                ariaLabel="账号安全说明"
+                text={
+                  isWechatUnbound
+                    ? "绑定永久登录名与强密码后，可跨网页端与小程序互通登录，订单、发票与地址完整保留。"
+                    : "修改密码成功后，原有会话与其它已登录设备将自动下线，当前窗口自动续签最新凭证。"
+                }
+              />
+            </div>
 
             <form
               className="space-y-3.5"
@@ -282,7 +265,7 @@ export function BuyerSecurityModal({
               {isWechatUnbound ? (
                 <label className="block space-y-1">
                   <span className="text-dense font-medium text-ink-secondary">
-                    绑定登录账号名 *
+                    绑定登录账号名（3~80位，禁 wx_ 前缀） *
                   </span>
                   <input
                     type="text"
@@ -295,7 +278,7 @@ export function BuyerSecurityModal({
                       setError("");
                     }}
                     className={SF_INPUT}
-                    placeholder="3~80 位字母、数字、_ . -（不能使用 wx_ 前缀）"
+                    placeholder="字母或数字开头"
                   />
                 </label>
               ) : (
@@ -314,7 +297,7 @@ export function BuyerSecurityModal({
                       setError("");
                     }}
                     className={SF_INPUT}
-                    placeholder="请输入当前正在使用的登录密码"
+                    placeholder="输入当前密码"
                   />
                 </label>
               )}
@@ -337,7 +320,7 @@ export function BuyerSecurityModal({
                       setError("");
                     }}
                     className={`${SF_INPUT} pr-9`}
-                    placeholder="至少 8 位，包含字母、数字或符号中的至少两种"
+                    placeholder="8位以上字母数字组合"
                   />
                   <button
                     type="button"

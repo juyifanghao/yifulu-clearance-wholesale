@@ -424,7 +424,7 @@ export function InvoiceActionDrawer({
                   setModalError("");
                   setInvoiceNoInput(e.target.value);
                 }}
-                placeholder="请输入税局开具的 20 位电子发票号码"
+                placeholder="输入 20 位发票号码"
                 aria-label="电子发票号码"
               />
             </label>
@@ -508,7 +508,7 @@ export function InvoiceActionDrawer({
                   setModalError("");
                   setInvoiceReasonInput(e.target.value);
                 }}
-                placeholder="请说明抬头、税号、专票四要素或订单退款变动原因"
+                placeholder="填写驳回原因"
                 aria-label="驳回原因说明"
               />
             </label>

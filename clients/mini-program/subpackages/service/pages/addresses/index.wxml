@@ -1,8 +1,4 @@
 <view class="page-shell addr-page">
-  <view wx:if="{{selectMode}}" class="addr-select-tip">
-    点击任意地址卡片即可回填至当前结算订单
-  </view>
-
   <view wx:if="{{error}}" class="jf-error-banner">{{error}}</view>
 
   <view class="addr-body">
@@ -18,8 +14,7 @@
 
     <state-panel
       wx:if="{{!loading && !addresses.length}}"
-      title="暂未保存企业收货地址"
-      desc="点击上方新增地址或直接从微信导入，多仓多端云端同步"
+      title="暂无收货地址"
     />
 
     <view wx:for="{{addresses}}" wx:key="id" class="jf-card addr-card {{item.isDefault ? 'addr-card-default' : ''}}">
@@ -77,20 +72,20 @@
       <view class="jf-form-row">
         <text class="jf-form-label">省市区</text>
         <picker mode="region" bindchange="onRegionChange" class="flex-1">
-          <view class="addr-region-val {{region ? '' : 'text-3'}}">{{region || '点击选择省市区（选填）'}} ▾</view>
+          <view class="addr-region-val {{region ? '' : 'text-3'}}">{{region || '选择省市区（选填）'}} ▾</view>
         </picker>
       </view>
       <view class="jf-form-row">
         <text class="jf-form-label">详细地址</text>
-        <input class="jf-form-input" placeholder="园区/街道/楼栋/仓库门牌号" data-field="detailAddress" value="{{detailAddress}}" bindinput="onFormInput" />
+        <input class="jf-form-input" placeholder="街道、楼栋、门牌号" data-field="detailAddress" value="{{detailAddress}}" bindinput="onFormInput" />
       </view>
       <view class="flex-between addr-def-row" bindtap="onToggleDefault">
-        <text class="text-2" style="font-size: 26rpx;">设为企业默认收货地址</text>
+        <text class="text-2" style="font-size: 26rpx;">设为默认地址</text>
         <view class="addr-radio {{isDefault ? 'addr-radio-on' : ''}}">{{isDefault ? '✓' : ''}}</view>
       </view>
 
       <view wx:if="{{formError}}" class="addr-inline-err">{{formError}}</view>
-      <button class="btn-primary-orange btn-block addr-save-btn" disabled="{{busy}}" bindtap="onSave">保存至企业云端地址簿</button>
+      <button class="btn-primary-orange btn-block addr-save-btn" disabled="{{busy}}" bindtap="onSave">保存地址</button>
     </view>
   </t-popup>
 </view>

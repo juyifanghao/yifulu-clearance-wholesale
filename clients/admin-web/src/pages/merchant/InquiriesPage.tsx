@@ -586,9 +586,6 @@ export function InquiriesPage({
           <h1 className="m-0 text-xl font-semibold text-ink-primary">
             客户询盘与看货预约
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            处理采购商清仓批量议价单与现场实物看货预约，支持快捷折扣报价与接待排期回复
-          </p>
         </div>
 
         <Space wrap>

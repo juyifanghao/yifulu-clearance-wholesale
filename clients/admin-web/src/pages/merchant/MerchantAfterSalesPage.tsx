@@ -269,9 +269,6 @@ export function MerchantAfterSalesPage({
           <h1 className="m-0 text-xl font-semibold text-ink-primary">
             售后服务与退货验货
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            审核买家退款与退货退款申请、查看举证图集、登记退货拆箱验收结果并发起平台财务打款
-          </p>
         </div>
 
         <Button
@@ -344,7 +341,7 @@ export function MerchantAfterSalesPage({
               prefix={<SearchOutlined className="text-ink-placeholder" />}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索售后单号 / 订单号 / 买家 / 商品 / 原因"
+              placeholder="单号 / 买家 / 商品"
               aria-label="搜索售后工单"
               className="w-80"
             />
@@ -373,8 +370,7 @@ export function MerchantAfterSalesPage({
         onLoadMore={() => void casesQuery.fetchNextPage()}
         loadedSummary={`已加载 ${cases.length} 条售后工单（当前筛选 ${filtered.length} 条）`}
         loadMoreText="加载更多"
-        emptyTitle="当前没有匹配的售后工单"
-        emptyDescription="买家提交退款或退货申请后会实时展示在此列表中"
+        emptyTitle="暂无售后工单"
       />
 
       {selectedCase && (

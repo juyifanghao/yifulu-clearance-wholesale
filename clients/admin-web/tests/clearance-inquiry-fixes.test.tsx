@@ -560,7 +560,7 @@ describe("Clearance Inquiry & Viewing Appointments Fixes (#436-#447)", () => {
     expect(screen.getByText("0/990")).toBeTruthy();
 
     const noteInput = screen.getByPlaceholderText(
-      /本周可安排车辆自提/,
+      /提货时间或采购说明/,
     ) as HTMLInputElement;
     expect(noteInput.maxLength).toBe(990);
     fireEvent.change(noteInput, { target: { value: "甲".repeat(990) } });

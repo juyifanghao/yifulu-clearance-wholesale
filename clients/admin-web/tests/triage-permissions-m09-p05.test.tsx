@@ -240,7 +240,7 @@ describe("M09/P05 Permissions triage fixes (#731-#736)", () => {
     const grantDialog = await screen.findByRole("dialog", {
       name: /授予平台预置岗位/,
     });
-    expect(within(grantDialog).getByText(/全量更新该账号的平台岗位/)).toBeTruthy();
+    expect(within(grantDialog).getByText(/全量覆盖/)).toBeTruthy();
     // #736: Unified REVIEWER label in modal
     expect(within(grantDialog).getByText("商品与准入审核员")).toBeTruthy();
     expect(within(grantDialog).queryByText("准入与商品审核员")).toBeNull();
@@ -263,7 +263,7 @@ describe("M09/P05 Permissions triage fixes (#731-#736)", () => {
 
     // #736: Submit nonexistent userId -> 404 shows member-specific error, and editing input clears it
     const userInput = within(grantDialog).getByPlaceholderText(
-      /点击上方快捷选择/,
+      /输入成员账号编号/,
     );
     fireEvent.change(userInput, { target: { value: "usr_missing_404" } });
     fireEvent.click(within(grantDialog).getByRole("button", { name: /确认授予岗位/ }));
@@ -283,7 +283,7 @@ describe("M09/P05 Permissions triage fixes (#731-#736)", () => {
     });
     await waitFor(() => {
       expect(
-        (within(reopenedDialog).getByPlaceholderText(/点击上方快捷选择/) as HTMLInputElement)
+        (within(reopenedDialog).getByPlaceholderText(/输入成员账号编号/) as HTMLInputElement)
           .value,
       ).toBe("");
     });

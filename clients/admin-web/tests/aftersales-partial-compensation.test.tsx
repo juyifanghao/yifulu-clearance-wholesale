@@ -746,7 +746,7 @@ describe("Slice-2A partial compensation and counter-offer frontend contracts", (
       target: { value: "500" },
     });
     fireEvent.change(
-      screen.getByPlaceholderText(/请说明商品问题或退款协商情况/),
+      screen.getByPlaceholderText(/说明问题或协商情况/),
       { target: { value: "部分椅子运输刮伤申请折价500元" } },
     );
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;

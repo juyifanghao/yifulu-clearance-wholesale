@@ -225,12 +225,7 @@ export function WechatShippingSection({
       hasMore={hasMore}
       loadingMore={loadingMore}
       onLoadMore={onLoadMore}
-      emptyTitle="暂无微信发货同步记录"
-      emptyDescription={
-        health?.wechatShippingMode === "SIMULATOR"
-          ? "模拟微信支付订单完成发货或自提核销后，系统将自动生成沙箱同步记录"
-          : "真实微信支付订单发货或核销后将自动生成上报记录"
-      }
+      emptyTitle="暂无同步记录"
     />
   );
 }

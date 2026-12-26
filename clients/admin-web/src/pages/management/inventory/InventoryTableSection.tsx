@@ -62,7 +62,6 @@ export function InventoryTableSection({
     wholesaleEnabled,
     clearanceEnabled,
   });
-  const dualSceneEnabled = wholesaleEnabled && clearanceEnabled;
 
   const columns: TableProps<Product>["columns"] = [
     {
@@ -287,13 +286,11 @@ export function InventoryTableSection({
       onLoadMore={onLoadMoreProducts}
       loadedSummary={`已加载 ${kpi.loadedTotalCount} 款商品，仍有更多未加载`}
       loadMoreText="加载更多商品"
-      emptyTitle="没有匹配的库存商品"
+      emptyTitle="暂无库存商品"
       emptyDescription={
         kpi.isPartial
-          ? `当前已加载的 ${kpi.loadedTotalCount} 款商品中暂无匹配项，可点击「加载更多商品」继续排查后续分页`
-          : dualSceneEnabled
-            ? "调整板块标签、关键词或库存筛选条件试试"
-            : "调整关键词或库存筛选条件试试"
+          ? `仅检索已加载的 ${kpi.loadedTotalCount} 款，可继续加载`
+          : undefined
       }
     />
   );

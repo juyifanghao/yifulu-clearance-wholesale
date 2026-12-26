@@ -13,6 +13,7 @@ import {
   SF_SELECT,
   StorefrontCheckbox,
 } from "../StorefrontPrimitives";
+import { StorefrontInfoHint } from "../StorefrontWidgets";
 import { formatYuan } from "../storefrontFormat";
 import type { BuyerOrder, BuyerShipment } from "../storefrontTypes";
 import {
@@ -271,10 +272,14 @@ export function AfterSalesPoolsSection({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="block text-dense font-bold text-ink-storefront">
-                受损子资产退赔明细 *
+              <span className="inline-flex items-center gap-1 text-dense font-bold text-ink-storefront">
+                <span>受损子资产退赔明细 *</span>
+                <StorefrontInfoHint
+                  ariaLabel="部分子资产退赔规则"
+                  text="需将受损子资产寄回商家验收，验收通过后按约定金额原路退款；其余完好资产保留，不支持退还运费。"
+                />
               </span>
-              <small className="text-caption text-ink-muted tabular-nums">
+              <small className="block text-caption text-ink-muted tabular-nums">
                 当前合计 ¥{formatYuan(partialClaimsTotalCents)} / 剩余可赔上限 ¥
                 {formatYuan(clearanceRemainingCents)}
               </small>
@@ -417,7 +422,7 @@ export function AfterSalesPoolsSection({
                           issueNote: e.target.value,
                         })
                       }
-                      placeholder="例如：扶手断裂、运输压损，寄回退赔该部分子资产"
+                      placeholder="如：扶手断裂、运输压损"
                       className={SF_INPUT}
                     />
                   </label>
@@ -425,14 +430,15 @@ export function AfterSalesPoolsSection({
               );
             })}
           </div>
-          <small className="block text-caption text-ink-muted">
-            部分子资产退赔需将受损子资产寄回商家验收，验收通过后按约定金额原路退款；其余完好资产保留，不支持退还运费。
-          </small>
         </div>
       ) : isCompensation ? (
         <div className="space-y-2.5">
-          <span className="block text-dense font-bold text-ink-storefront">
-            填写协商折价索赔金额（元，保留商品不退货） *
+          <span className="inline-flex items-center gap-1 text-dense font-bold text-ink-storefront">
+            <span>填写协商折价索赔金额（元，保留商品不退货） *</span>
+            <StorefrontInfoHint
+              ariaLabel="协商折价赔偿规则"
+              text="定额折价赔偿保留整批商品不退货、不支持退还运费；商家可直接同意或提出协商还价由您确认。"
+            />
           </span>
           <div className="divide-y divide-line rounded-xl border border-line bg-canvas-subtle">
             {order.lines.map((line) => {
@@ -479,9 +485,6 @@ export function AfterSalesPoolsSection({
               );
             })}
           </div>
-          <small className="block text-caption text-ink-muted">
-            定额折价赔偿保留整批商品不退货、不支持退还运费；商家可直接同意或提出协商还价由您确认。
-          </small>
         </div>
       ) : (
         <div className="space-y-2.5">

@@ -491,11 +491,9 @@ export function PermissionsPage({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="m-0 text-xl font-bold text-ink-primary">
-            {isPlatform ? "角色与权限" : "员工与权限"}
-          </h1>
-        </div>
+        <h1 className="m-0 text-xl font-bold text-ink-primary">
+          {isPlatform ? "角色与权限" : "员工与权限"}
+        </h1>
 
         <Space size={8} wrap>
           {isPlatform && (
@@ -770,7 +768,7 @@ export function PermissionsPage({
                 setResetConfirmed(false);
                 setResetError("");
               }}
-              placeholder="选择上方账号或输入用户账号 ID"
+              placeholder="输入用户账号 ID"
             />
             {resetSelectedHint && (
               <div className="mt-1 text-caption text-ink-muted">
@@ -804,7 +802,7 @@ export function PermissionsPage({
                 setResetNewPassword(e.target.value);
                 setResetError("");
               }}
-              placeholder="至少 12 位，包含字母、数字或符号中的至少两种"
+              placeholder="输入新登录密码"
             />
           </div>
 
@@ -851,7 +849,7 @@ export function PermissionsPage({
                   setResetReason(e.target.value);
                   setResetError("");
                 }}
-                placeholder="填写审计原因，将记入操作日志（仅记录操作人与原因，不记录密码明文）"
+                placeholder="填写重置原因"
               />
             </div>
           </div>

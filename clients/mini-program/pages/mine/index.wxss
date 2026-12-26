@@ -190,12 +190,6 @@ button.mine-login-btn {
   margin: 20rpx 24rpx 0;
 }
 
-.mine-section-sub {
-  margin-left: 10rpx;
-  font-size: 22rpx;
-  color: var(--text-3);
-}
-
 .mine-filter-pills {
   display: flex;
   align-items: center;

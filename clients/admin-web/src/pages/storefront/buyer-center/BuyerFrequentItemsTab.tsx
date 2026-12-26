@@ -173,15 +173,10 @@ export function BuyerFrequentItemsTab({
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-4 shadow-card">
-        <div>
-          <h2 className="m-0 flex items-center gap-2 text-base font-bold text-ink-storefront">
-            <Repeat size={18} className="text-brand-storefront" />
-            <span>常购清单与一键补货</span>
-          </h2>
-          <p className="mt-1 mb-0 text-caption text-ink-muted">
-            基于历史已付款订单自动聚合常买货源，实时同步最新可售状态、起批量与现价。
-          </p>
-        </div>
+        <h2 className="m-0 flex items-center gap-2 text-base font-bold text-ink-storefront">
+          <Repeat size={18} className="text-brand-storefront" />
+          <span>常购清单与一键补货</span>
+        </h2>
 
         <div className="flex flex-wrap items-center gap-2">
           {showSceneFilters && (
@@ -269,10 +264,7 @@ export function BuyerFrequentItemsTab({
         0 ? (
         <div className={SF_STATE_BOX}>
           <p className="text-console font-semibold text-ink-primary">
-            暂无常购记录
-          </p>
-          <p className="mt-1 text-caption text-ink-muted">
-            完成已付款采购订单后，系统会自动汇总您的高频补货商品。
+            暂无常购商品
           </p>
         </div>
       ) : (

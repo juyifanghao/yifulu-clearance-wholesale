@@ -1,8 +1,7 @@
 <view class="page-shell ap-page">
   <view wx:if="{{!loggedIn}}" class="ap-state-wrap">
     <state-panel
-      title="登录后生成采购报批单"
-      desc="未锁库只读试算，支持导出含13%专票税额明细转发内审"
+      title="登录后查看报批单"
       actionText="微信一键登录"
       bindaction="goLogin"
     />
@@ -35,7 +34,7 @@
         <text class="ap-org-lbl">采购单位</text>
         <input
           class="ap-org-input flex-1"
-          placeholder="填写贵司抬头（用于报批单落款）"
+          placeholder="输入采购单位名称"
           value="{{buyerOrgName}}"
           bindinput="onOrgNameInput"
         />
@@ -137,8 +136,7 @@
 
     <view wx:if="{{!sheet && !loading}}" class="ap-state-wrap">
       <state-panel
-        title="暂无可预览的报批单"
-        desc="请返回购物车勾选需要报批的商品"
+        title="暂无报批商品"
         actionText="返回购物车"
         bindaction="goCart"
       />

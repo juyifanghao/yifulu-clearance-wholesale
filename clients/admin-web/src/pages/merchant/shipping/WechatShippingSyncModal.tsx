@@ -188,7 +188,7 @@ export function WechatShippingSyncModal({
             ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="当前暂无微信支付订单发货同步记录（对公转账订单无需上报微信发货管理）"
+                description="暂无微信同步记录"
               />
             ),
           }}

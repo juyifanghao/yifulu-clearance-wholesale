@@ -273,7 +273,7 @@ export function MerchantReviewDrawer({
                   <Input
                     value={reviewPayeeRef}
                     onChange={(e) => setReviewPayeeRef(e.target.value)}
-                    placeholder="例如：mch_payee_001"
+                    placeholder="输入结算户标识"
                   />
                 </div>
               )}
@@ -307,9 +307,7 @@ export function MerchantReviewDrawer({
               value={reviewReason}
               onChange={(e) => setReviewReason(e.target.value)}
               placeholder={
-                reviewApprove
-                  ? "记录营业执照与类目核验结论"
-                  : "请明确说明需重新上传或补充的资质材料"
+                reviewApprove ? "填写核验备注" : "填写驳回原因"
               }
             />
           </div>

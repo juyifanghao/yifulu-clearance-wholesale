@@ -967,21 +967,16 @@ export function CheckoutPaymentStep({
                 正在生成微信支付二维码…
               </div>
             ) : (
-              <div className="space-y-2.5">
-                <p className="text-dense text-ink-secondary">
-                  点击下方按钮生成微信支付二维码，支持手机微信扫一扫即时到账。
-                </p>
-                <button
-                  type="button"
-                  data-testid="wechat-native-generate-btn"
-                  className={`${SF_BTN_LG} w-full bg-wechat text-white shadow-xs hover:bg-wechat-hover`}
-                  disabled={actionsDisabled || nativeQrLoading}
-                  onClick={() => void handleGenerateNativeQr()}
-                >
-                  <QrCode size={18} />
-                  生成微信支付二维码
-                </button>
-              </div>
+              <button
+                type="button"
+                data-testid="wechat-native-generate-btn"
+                className={`${SF_BTN_LG} w-full bg-wechat text-white shadow-xs hover:bg-wechat-hover`}
+                disabled={actionsDisabled || nativeQrLoading}
+                onClick={() => void handleGenerateNativeQr()}
+              >
+                <QrCode size={18} />
+                生成微信支付二维码
+              </button>
             )}
 
             {simulatorWechatEnabled && (
@@ -1068,8 +1063,8 @@ export function CheckoutPaymentStep({
                   </span>
                   <SingleImageUploadCard
                     file={voucherFile}
-                    title="点击或拖拽上传银行转账回单截图"
-                    hint="支持 JPG / PNG / WebP，不超过 2MB"
+                    title="上传银行转账回单"
+                    hint="JPG / PNG / WebP，≤ 2MB"
                     onFileChange={(f) => {
                       setVoucherFile(f);
                       setError("");
@@ -1090,7 +1085,7 @@ export function CheckoutPaymentStep({
                     value={voucherNote}
                     onChange={(e) => setVoucherNote(e.target.value)}
                     className={SF_INPUT}
-                    placeholder="如：杭州某某商贸有限公司对公汇款"
+                    placeholder="付款方户名或转账备注"
                   />
                 </label>
                 <button
