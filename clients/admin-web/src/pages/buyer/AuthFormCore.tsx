@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ThunderboltOutlined } from "@ant-design/icons";
 import { Alert, Button, Form, Input, Segmented, Space, Tag } from "antd";
 import { ConsoleThemeProvider } from "../../components/theme/ConsoleThemeProvider";
+import { BRAND_LOGO_SRC } from "../../constants/brandAssets";
 import { BRAND } from "../../generated/brand";
 import { api } from "../../services/api";
 import type { HealthStatus, LiveUser } from "../../types";
@@ -262,8 +263,12 @@ export function AuthFormCore({
     <ConsoleThemeProvider surface="merchant">
       <div className="space-y-4">
         <div className="flex items-center gap-3">
-          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-merchant text-base font-bold text-white shadow-xs">
-            {BRAND.logoMark}
+          <span className="inline-flex h-10 w-10 shrink-0 overflow-hidden rounded-xl shadow-xs">
+            <img
+              src={BRAND_LOGO_SRC}
+              alt=""
+              className="h-full w-full object-cover"
+            />
           </span>
           <div>
             <strong className="block text-base font-bold text-ink-primary">

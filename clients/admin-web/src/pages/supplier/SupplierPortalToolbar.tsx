@@ -7,6 +7,7 @@ import {
   UploadOutlined,
 } from "@ant-design/icons";
 import { Alert, Button, Select, Space } from "antd";
+import { BRAND_LOGO_SRC } from "../../constants/brandAssets";
 import { BRAND } from "../../generated/brand";
 import type { FulfillmentDispatchItem, SupplierShipmentItem, Workspace } from "../../types";
 import type { QueryErrorInfo } from "../../utils/queryError";
@@ -45,8 +46,12 @@ export function SupplierPortalHeader({
   return (
     <header className="supplier-portal-header flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-6 py-3">
       <div className="supplier-portal-brand flex items-center gap-3">
-        <span className="supplier-portal-logo inline-flex h-9 w-9 items-center justify-center rounded-lg bg-brand-merchant font-bold text-white">
-          {BRAND.logoMark}
+        <span className="supplier-portal-logo inline-flex h-9 w-9 shrink-0 overflow-hidden rounded-lg shadow-xs">
+          <img
+            src={BRAND_LOGO_SRC}
+            alt=""
+            className="h-full w-full object-cover"
+          />
         </span>
         <div>
           <b className="block text-base text-ink-primary">{BRAND.brandName} · 代发门户</b>

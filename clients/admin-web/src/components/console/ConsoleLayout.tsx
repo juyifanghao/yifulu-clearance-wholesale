@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { BRAND_LOGO_SRC } from "../../constants/brandAssets";
 import { BRAND } from "../../generated/brand";
 import {
   DownOutlined,
@@ -414,10 +415,6 @@ export function ConsoleLayout({
     onLogout,
   ]);
 
-  const brandBgClass = isPlatform
-    ? "bg-brand-platform text-white"
-    : "bg-brand-merchant text-white";
-
   const renderBrandHeader = (compact: boolean) => (
     <div
       className={[
@@ -425,10 +422,12 @@ export function ConsoleLayout({
         compact ? "justify-center" : "gap-2.5",
       ].join(" ")}
     >
-      <div
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-console font-bold shadow-xs ${brandBgClass}`}
-      >
-        {BRAND.logoMark}
+      <div className="flex h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow-xs">
+        <img
+          src={BRAND_LOGO_SRC}
+          alt=""
+          className="h-full w-full object-cover"
+        />
       </div>
       {!compact && (
         <div className="min-w-0 flex-1">

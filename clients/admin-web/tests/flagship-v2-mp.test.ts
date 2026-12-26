@@ -72,6 +72,19 @@ describe("Flagship v2 Mini-Program core modules", () => {
     expect(brandLogoBuf.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     expect(brandLogoBuf.readUInt32BE(16)).toBeGreaterThanOrEqual(192);
     expect(brandLogoBuf.readUInt32BE(20)).toBeGreaterThanOrEqual(192);
+
+    // Web favicon & brand-logo parity (no stale cloud SVG favicon or text fallback in headers)
+    const webRoot = path.resolve(__dirname, "..");
+    const webIndexHtml = fs.readFileSync(path.join(webRoot, "index.html"), "utf8");
+    expect(webIndexHtml).toContain('./favicon.png?v=');
+    expect(webIndexHtml).not.toContain("data:image/svg+xml");
+
+    const webLogoBuf = fs.readFileSync(path.join(webRoot, "public/brand-logo.png"));
+    expect(webLogoBuf.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(webLogoBuf.readUInt32BE(16)).toBeGreaterThanOrEqual(192);
+    const webFavBuf = fs.readFileSync(path.join(webRoot, "public/favicon.png"));
+    expect(webFavBuf.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(webFavBuf.readUInt32BE(16)).toBe(64);
   });
 
   it("wxs/pricing.wxs computes tier match, integer-cents total, next-tier savings and cap state", () => {

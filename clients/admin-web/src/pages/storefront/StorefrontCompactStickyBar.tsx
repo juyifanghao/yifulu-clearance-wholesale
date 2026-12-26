@@ -1,3 +1,4 @@
+import { BRAND_LOGO_SRC } from "../../constants/brandAssets";
 import { BRAND } from "../../generated/brand";
 import {
   forwardRef,
@@ -140,8 +141,12 @@ export const StorefrontCompactStickyBar = forwardRef<
           onClick={onGoHome}
           aria-label={`返回${BRAND.brandName}商城首页`}
         >
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#ff6a00] to-[#ff5000] text-[16px] font-black text-white shadow-[0_2px_8px_rgba(255,80,0,0.26)]">
-            {BRAND.logoMark}
+          <span className="inline-flex h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow-[0_2px_8px_rgba(255,80,0,0.26)]">
+            <img
+              src={BRAND_LOGO_SRC}
+              alt=""
+              className="h-full w-full object-cover"
+            />
           </span>
           <strong className="text-[18px] leading-none font-extrabold tracking-tight text-[#ff5000]">
             {BRAND.brandName}
