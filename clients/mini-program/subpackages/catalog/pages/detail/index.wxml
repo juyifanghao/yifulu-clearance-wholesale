@@ -94,7 +94,7 @@
       <!-- 节流 JS 滑块 + WXS 公式实时核算阶梯批价 -->
       <view class="jf-card detail-card tier-engine-card">
         <view class="flex-between" style="margin-bottom: 14rpx;">
-          <text class="jf-section-title" style="font-size: 30rpx;">阶梯批发价（拖滑块实时解锁）</text>
+          <text class="jf-section-title" style="font-size: 30rpx;">阶梯批发价</text>
           <text class="text-emerald" style="font-size: 22rpx; font-weight: 600;">含税直供</text>
         </view>
 
@@ -230,10 +230,10 @@
             data-index="{{index}}"
             catchtap="selectHotspot"
           >{{item.displayNum}}</view>
-          <view class="hotspot-tip">点击红色编号锚点核验实拍成色</view>
+          <view class="hotspot-tip">点击编号查看瑕疵实拍</view>
         </block>
         <block wx:elif="{{!hasHotspots}}">
-          <view class="hotspot-tip">实拍图已归档（点击查看大图）</view>
+          <view class="hotspot-tip">点击查看大图</view>
         </block>
         <view class="gallery-counter tnum">{{swiperIndex + 1}} / {{images.length}}</view>
       </view>
@@ -391,7 +391,7 @@
           <seller-badge source="{{item}}" />
         </view>
         <view wx:if="{{taxPolicySummary}}" class="shop-sub">税票政策：{{taxPolicySummary}}</view>
-        <view wx:elif="{{!taxPolicySummary}}" class="shop-sub">点击进店逛全店好货 · 13% 增值税合规开票</view>
+        <view wx:elif="{{!taxPolicySummary}}" class="shop-sub">13% 增值税合规开票</view>
       </view>
       <view class="shop-arrow-wrap">
         <text class="shop-arrow">进店</text>
@@ -546,7 +546,7 @@
 
             <textarea
               class="sheet-textarea"
-              placeholder="可补充付款周期、自提安排或期望交付说明"
+              placeholder="付款或自提说明"
               maxlength="1000"
               value="{{bidNote}}"
               bindinput="onBidNoteInput"
@@ -572,7 +572,6 @@
           <block wx:elif="{{!visitResult}}">
             <view class="visit-info-box">
               <view class="visit-loc">验货仓点：{{item.location || '请联系商家确认仓点地址'}}</view>
-              <view class="visit-sub">支持现场核验实拍成色、通电试机及叉车装卸对接</view>
             </view>
 
             <view class="jf-form-row">
@@ -613,7 +612,7 @@
 
             <textarea
               class="sheet-textarea"
-              placeholder="预约备注（如到场人数、试机需求）"
+              placeholder="备注人数或试机需求"
               maxlength="1000"
               value="{{visitNote}}"
               bindinput="onVisitNoteInput"

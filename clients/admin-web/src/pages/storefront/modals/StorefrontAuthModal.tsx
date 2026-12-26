@@ -303,30 +303,20 @@ export function StorefrontAuthModal({
               className="h-full w-full object-cover"
             />
           </span>
-          <div>
-            <strong className="block text-base font-bold text-ink-storefront">
-              {effectiveCapabilities.wholesaleEnabled &&
-              effectiveCapabilities.clearanceEnabled
-                ? factoryEnabled
-                  ? `${BRAND.brandName} · 源头批发清仓网`
-                  : `${BRAND.brandName} · 自营批发清仓网`
-                : effectiveCapabilities.wholesaleEnabled
-                  ? selfOpOnly
-                    ? `${BRAND.brandName} · 自营批发采购网`
-                    : factoryEnabled
-                      ? `${BRAND.brandName} · 源头批发采购网`
-                      : `${BRAND.brandName} · 优选批发采购网`
-                  : `${BRAND.brandName} · 企业清仓专场`}
-            </strong>
-            <span className="text-caption text-ink-muted">
-              {effectiveCapabilities.wholesaleEnabled &&
-              effectiveCapabilities.clearanceEnabled
-                ? "企业集采 · 门店进货 · 尾货清仓"
-                : effectiveCapabilities.wholesaleEnabled
-                  ? "企业集采 · 门店进货 · 阶梯批价"
-                  : "企业清仓 · 现场看货 · 阶梯议价"}
-            </span>
-          </div>
+          <strong className="text-base font-bold text-ink-storefront">
+            {effectiveCapabilities.wholesaleEnabled &&
+            effectiveCapabilities.clearanceEnabled
+              ? factoryEnabled
+                ? `${BRAND.brandName} · 源头批发清仓网`
+                : `${BRAND.brandName} · 自营批发清仓网`
+              : effectiveCapabilities.wholesaleEnabled
+                ? selfOpOnly
+                  ? `${BRAND.brandName} · 自营批发采购网`
+                  : factoryEnabled
+                    ? `${BRAND.brandName} · 源头批发采购网`
+                    : `${BRAND.brandName} · 优选批发采购网`
+                : `${BRAND.brandName} · 企业清仓专场`}
+          </strong>
         </div>
 
         {isDemoEnv && registrationAllowed && (
@@ -406,8 +396,8 @@ export function StorefrontAuthModal({
               className={SF_INPUT}
               placeholder={
                 effectiveMode === "register"
-                  ? "请设置 3~80 位字母、数字、_ . - 账号"
-                  : "请输入会员账号"
+                  ? "3~80位字母或数字"
+                  : "输入会员账号"
               }
             />
           </label>
@@ -436,8 +426,8 @@ export function StorefrontAuthModal({
                 className={`${SF_INPUT} pr-9`}
                 placeholder={
                   effectiveMode === "register"
-                    ? "请输入至少 8 位密码（字母、数字或符号至少两种）"
-                    : "请输入登录密码"
+                    ? "8位以上字母数字组合"
+                    : "输入登录密码"
                 }
               />
               <button

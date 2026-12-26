@@ -419,9 +419,6 @@ export function ProductPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="m-0 text-xl font-bold text-ink-primary">{title}</h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            统一管理双板块提审队列、实物成色披露核验、违规商品下架与平台类目字典
-          </p>
         </div>
 
         <Space size={8} wrap>

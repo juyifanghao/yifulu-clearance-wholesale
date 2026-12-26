@@ -378,7 +378,7 @@ export function CheckoutDeliverySection({
                   onChange={(e) => onAddressChange(e.target.value)}
                   onBlur={onBlurPreview}
                   className={SF_INPUT}
-                  placeholder="省 / 市 / 区 / 街道门牌号"
+                  placeholder="省市区及街道门牌号"
                 />
               </label>
             </div>

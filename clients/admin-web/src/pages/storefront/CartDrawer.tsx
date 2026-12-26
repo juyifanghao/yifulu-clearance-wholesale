@@ -217,11 +217,8 @@ export function CartDrawer({
         {!isLoggedIn ? (
           <div className={SF_STATE_BOX}>
             <h3 className="text-base font-bold text-ink-storefront">
-              登录后同步您的专属进货单
+              请登录查看进货单
             </h3>
-            <p className="text-dense text-ink-muted">
-              支持同店多规格混批凑单、自动匹配阶梯批价与分店铺一键结算
-            </p>
             <button
               type="button"
               className={SF_BTN_PRIMARY}
@@ -253,13 +250,8 @@ export function CartDrawer({
         ) : groups.length === 0 ? (
           <div className={SF_STATE_BOX}>
             <h3 className="text-base font-bold text-ink-storefront">
-              进货单还是空的
+              进货单为空
             </h3>
-            <p className="text-dense text-ink-muted">
-              {capabilities.wholesaleEnabled
-                ? "去源头批发频道挑选好货，整箱阶梯价更划算"
-                : "去企业清仓频道挑选特卖好货"}
-            </p>
             <button
               type="button"
               className={SF_BTN_OUTLINE}

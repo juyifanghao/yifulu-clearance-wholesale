@@ -18,8 +18,7 @@
   <view wx:if="{{activeTab === 'quotes'}}" class="qt-body">
     <state-panel
       wx:if="{{!loading && !quotes.length}}"
-      title="暂无清仓议价单"
-      desc="浏览企业清仓整批资产，可发起目标出价或预约到仓看货"
+      title="暂无议价记录"
       actionText="去逛企业清仓"
       bindaction="onGoClearance"
     />
@@ -94,8 +93,7 @@
   <view wx:elif="{{activeTab === 'appointments'}}" class="qt-body">
     <state-panel
       wx:if="{{!loading && !appointments.length}}"
-      title="暂无到仓看货预约"
-      desc="可在清仓批次详情页预约实地验货试机"
+      title="暂无看货预约"
       actionText="浏览清仓批次"
       bindaction="onGoClearance"
     />

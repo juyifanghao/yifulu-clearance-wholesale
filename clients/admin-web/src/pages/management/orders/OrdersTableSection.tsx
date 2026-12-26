@@ -230,8 +230,7 @@ export function OrdersTableSection({
       loadingMore={loadingMoreOrders}
       onLoadMore={onLoadMoreOrders}
       loadMoreText="加载更多订单"
-      emptyTitle="没有匹配订单"
-      emptyDescription="换个状态标签、日期范围或关键词试试"
+      emptyTitle="暂无订单"
     />
   );
 }

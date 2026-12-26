@@ -323,8 +323,7 @@ export function ViewingAppointmentsPanel({
         onLoadMore={() => void onLoadMore()}
         loadedSummary={`已加载 ${appointments.length} 条预约记录（当前筛选 ${filteredAppointments.length} 条）`}
         loadMoreText="加载更多"
-        emptyTitle="当前没有匹配的实地看货预约"
-        emptyDescription="采购商在清仓商品详情页发起现场看货预约后，将实时同步至此处"
+        emptyTitle="暂无看货预约"
       />
 
       {selectedAppointment && (

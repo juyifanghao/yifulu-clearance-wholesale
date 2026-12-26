@@ -853,7 +853,7 @@ export function ClearanceLotsPage({
               onChange={(e) =>
                 setFilters((prev) => ({ ...prev, query: e.target.value }))
               }
-              placeholder="搜索清仓标题 / 物品名称 / 代发厂家"
+              placeholder="标题 / 物品 / 厂家"
               aria-label="搜索清仓批次"
               className="w-72"
             />
@@ -942,8 +942,7 @@ export function ClearanceLotsPage({
         onLoadMore={() => void lotsQuery.fetchNextPage()}
         loadedSummary={`已加载 ${lots.length} 个清仓批次（当前筛选 ${filtered.length} 条）`}
         loadMoreText="加载更多清仓批次"
-        emptyTitle="暂无清仓批次记录"
-        emptyDescription="点击右上角「发布清仓批次」可创建按件销售或整批打包清仓批次"
+        emptyTitle="暂无清仓批次"
       />
 
       {drawer.kind === "create" && (

@@ -334,8 +334,7 @@ export function SupplierPortalContentCard({
           onLoadMore={onLoadMoreDispatches}
           loadedSummary={`已加载 ${dispatches.length} 单派单`}
           loadMoreText="加载更多"
-          emptyTitle="暂无匹配的代发派单"
-          emptyDescription="分配到当前供应商的订单付款后会自动推送至此"
+          emptyTitle="暂无代发派单"
         />
       ) : (
         <ConsoleTableCard<SupplierShipmentItem>
@@ -352,7 +351,6 @@ export function SupplierPortalContentCard({
           loadedSummary={`已加载 ${shipments.length} 个包裹`}
           loadMoreText="加载更多"
           emptyTitle="暂无已发包裹"
-          emptyDescription="发货后显示包裹记录"
         />
       )}
 
@@ -421,7 +419,7 @@ export function SupplierPortalContentCard({
             ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="暂无物流轨迹节点，待承运商揽收后更新"
+                description="暂无物流轨迹"
               />
             )}
           </div>

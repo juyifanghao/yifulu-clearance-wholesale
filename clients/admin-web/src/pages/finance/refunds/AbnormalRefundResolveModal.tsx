@@ -231,7 +231,7 @@ export function AbnormalRefundResolveModal({
                   setOfflineRefInput(e.target.value);
                   if (modalError) setModalError("");
                 }}
-                placeholder="请输入企业网银转账回单流水号（最多 160 字符）"
+                placeholder="输入网银回单流水号"
                 aria-label="线下打款银行流水"
               />
             </label>

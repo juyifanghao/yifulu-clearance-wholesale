@@ -393,7 +393,7 @@ describe("#785: QuickSearchBar RBAC hiding, dynamic placeholder & cross-page sea
     );
     expect(
       (screen.getByLabelText("全局快捷搜索") as HTMLInputElement).placeholder,
-    ).toBe("搜索订单…");
+    ).toBe("搜订单");
 
     cleanup();
     const reviewerAccess = makePlatformAccess(
@@ -413,7 +413,7 @@ describe("#785: QuickSearchBar RBAC hiding, dynamic placeholder & cross-page sea
     );
     expect(
       (screen.getByLabelText("全局快捷搜索") as HTMLInputElement).placeholder,
-    ).toBe("搜索商品或商家…");
+    ).toBe("搜商品/商家");
   });
 
   it("fetches page-2+ published products from /api/catalog, prevents stale-hit Enter race, deduplicates by ID before truncating, and routes order hints to orders", async () => {

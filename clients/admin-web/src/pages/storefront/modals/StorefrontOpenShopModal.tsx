@@ -180,9 +180,6 @@ export function StorefrontOpenShopModal({
             <strong className="block font-semibold text-ink-storefront">
               当前为平台自营直采专场，暂不开放第三方自主开店
             </strong>
-            <p className="mt-1 text-dense">
-              若您有企业撤场设备整批处置、仓库尾货清仓或源头工厂直供货源，欢迎直接对接{BRAND.brandName}自营采销团队快速评估收购或代发合作。
-            </p>
           </div>
           <dl className="space-y-2.5 rounded-xl border border-line bg-canvas-subtle p-4 text-dense">
             <div className="flex items-center justify-between gap-2">
@@ -286,7 +283,7 @@ export function StorefrontOpenShopModal({
               setError("");
             }}
             className={SF_INPUT}
-            placeholder="例如：金华精工塑料包装制品厂"
+            placeholder="营业执照主体名称"
           />
         </label>
 
@@ -333,17 +330,13 @@ export function StorefrontOpenShopModal({
           </span>
           <SingleImageUploadCard
             file={qualificationFile}
-            title={
-              isResubmit
-                ? "点击或拖拽上传新的营业执照照片"
-                : "点击或拖拽上传营业执照照片"
-            }
+            title={isResubmit ? "上传新营业执照" : "上传营业执照"}
             hint={
               isResubmit && qualificationQuery.isError
-                ? "原营业执照读取失败，请先点击上方“重试加载”，或直接上传新的营业执照照片（JPG / PNG / WebP，不超过 2MB）"
+                ? "原件读取失败，请重试或重新上传（JPG / PNG / WebP，≤ 2MB）"
                 : isResubmit && existingQualificationRef
-                  ? "支持 JPG / PNG / WebP（不超过 2MB），不上传将沿用原照片"
-                  : "支持 JPG / PNG / WebP，单个文件不超过 2MB"
+                  ? "JPG / PNG / WebP（≤ 2MB），不上传沿用原件"
+                  : "JPG / PNG / WebP，≤ 2MB"
             }
             onFileChange={(next) => {
               if (submitOnboardingMutation.isPending) return;

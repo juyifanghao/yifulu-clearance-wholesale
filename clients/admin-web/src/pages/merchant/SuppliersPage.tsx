@@ -242,9 +242,6 @@ export function SuppliersPage({
           <h1 className="m-0 text-xl font-semibold text-ink-primary">
             代发供应商与对账
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            管理合作厂家一件代发档案、签发/轮换打单回调 API 密钥、授权门户操作员并导出代发成本对账单
-          </p>
         </div>
 
         <Space wrap>
@@ -365,10 +362,10 @@ export function SuppliersPage({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 tab === "suppliers"
-                  ? "搜索供应商名称 / 联系人 / 电话"
+                  ? "名称 / 联系人 / 电话"
                   : tab === "reconciliation"
-                    ? "搜索派单号 / 订单号 / 供应商 / 商品 / 货号 / 运单号"
-                    : "搜索派单号 / 订单号 / 收件人 / 商品"
+                    ? "派单 / 订单 / 运单号"
+                    : "派单 / 订单 / 商品"
               }
               aria-label="搜索代发数据"
               className="w-72"

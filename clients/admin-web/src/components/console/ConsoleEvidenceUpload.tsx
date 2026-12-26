@@ -90,17 +90,17 @@ export function ConsoleEvidenceUpload({
   const resolvedTitle =
     title ??
     (acceptMode === "pdf"
-      ? "点击选择或拖拽电子发票 PDF 到此处"
+      ? "点击或拖拽上传 PDF"
       : acceptMode === "image"
-        ? "点击选择或拖拽图片凭证到此处"
-        : "点击选择或拖拽图片 / PDF 凭证到此处");
+        ? "点击或拖拽上传图片"
+        : "点击或拖拽上传图片/PDF");
   const resolvedHint =
     hint ??
     (acceptMode === "pdf"
-      ? "支持标准电子发票 PDF，单个文件不超过 5MB"
+      ? "PDF，≤ 5MB"
       : acceptMode === "image"
-        ? "支持 JPG / PNG / WebP，单个文件不超过 2MB"
-        : "支持 JPG / PNG / WebP（不超过 2MB）或标准 PDF（不超过 5MB）");
+        ? "JPG/PNG/WebP，≤ 2MB"
+        : "JPG/PNG/WebP ≤ 2MB，PDF ≤ 5MB");
   const isSelectedPdf = useMemo(
     () => Boolean(value && (isPdfEvidenceFile(value) || PDF_EXT_RE.test(value.name))),
     [value],

@@ -58,11 +58,8 @@ export function CatalogResultsSection({
       ) : filteredItems.length === 0 && !hasMore ? (
         <div className={SF_STATE_BOX}>
           <h3 className="text-base font-bold text-ink-storefront">
-            未找到符合筛选条件的货源
+            暂无匹配货源
           </h3>
-          <p className="text-console text-ink-muted">
-            建议尝试放宽类目、切换交易频道或清空搜索关键词
-          </p>
           <button
             type="button"
             className={SF_BTN_OUTLINE}
@@ -86,11 +83,8 @@ export function CatalogResultsSection({
           ) : (
             <div className={SF_STATE_BOX}>
               <h3 className="text-base font-bold text-ink-storefront">
-                当前页暂无符合本地筛选的货源
+                当前页暂无匹配
               </h3>
-              <p className="text-console text-ink-muted">
-                可点击下方继续加载更多货源，或清空筛选查看全部
-              </p>
               <button
                 type="button"
                 className={SF_BTN_OUTLINE}

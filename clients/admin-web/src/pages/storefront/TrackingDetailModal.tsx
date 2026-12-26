@@ -111,10 +111,7 @@ export function TrackingDetailModal({
             })}
           </ul>
         ) : (
-          <div className={SF_ALERT_NOTICE}>
-            {notice ||
-              "包裹已由承运快递发出，可复制上方运单号查询实时配送进度。"}
-          </div>
+          <div className={SF_ALERT_NOTICE}>{notice || "暂无物流轨迹"}</div>
         )}
       </div>
     </StorefrontDialog>

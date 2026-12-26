@@ -802,7 +802,7 @@ describe("Lane 5A MP Trade, Orders, Checkout, AfterSales & API fixes", () => {
       );
       expect(checkoutWxml).toContain('type="text"');
       expect(checkoutWxml).toContain("联系电话");
-      expect(checkoutWxml).toContain("手机号或固话（如 0571-88880011）");
+      expect(checkoutWxml).toContain("手机号或区号-固话");
       expect(checkoutWxml).toContain(
         "线上运费 ¥{{quote.freightText}} + 部分商品专线到付（线下结算）",
       );

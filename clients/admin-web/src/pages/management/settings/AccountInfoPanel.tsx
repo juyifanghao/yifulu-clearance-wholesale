@@ -30,8 +30,8 @@ export function AccountInfoPanel({
     ? "当前演示会话"
     : "当前已登录账号";
   const emptyPermissionsNotice = isExplicitDemoFallback
-    ? "演示模式默认开放当前工作空间可见操作。"
-    : "当前工作空间操作受平台角色与商家作用域权限控制。";
+    ? "演示模式默认开放"
+    : "暂无显式权限明细";
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

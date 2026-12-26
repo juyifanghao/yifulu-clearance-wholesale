@@ -247,7 +247,7 @@ export function MerchantGovernanceDrawer({
               rows={3}
               value={govReason}
               onChange={(e) => setGovReason(e.target.value)}
-              placeholder="请填写本次身份或经营状态变更的核查依据"
+              placeholder="填写变更原因"
             />
           </div>
         </div>

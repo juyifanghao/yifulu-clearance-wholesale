@@ -90,12 +90,6 @@ export function ApprovedAfterSalesRefundDrawer({
       }
     >
       <div className="space-y-3.5">
-        <Alert
-          type="info"
-          showIcon
-          title="此处展示已审核/仲裁通过、尚未生成正式退款单的售后工单。独立财务可直接核对商品与举证图后生成退款单。"
-        />
-
         {loadError && (
           <Alert
             type="error"
@@ -112,7 +106,7 @@ export function ApprovedAfterSalesRefundDrawer({
         {!afterSalesQuery.isLoading && approvedCases.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="当前暂无待发起退款的已批售后单"
+            description="暂无待退售后单"
           />
         ) : (
           <div className="space-y-3">

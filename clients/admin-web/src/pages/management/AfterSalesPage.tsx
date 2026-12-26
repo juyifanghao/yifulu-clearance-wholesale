@@ -237,14 +237,9 @@ export function AfterSalesPage({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="m-0 text-xl font-bold text-ink-primary">
-            {isPlatform ? "售后与纠纷仲裁" : "售后服务"}
-          </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            核查买卖双方举证凭证、包裹交付链路与争议工单仲裁裁决
-          </p>
-        </div>
+        <h1 className="m-0 text-xl font-bold text-ink-primary">
+          {isPlatform ? "售后与纠纷仲裁" : "售后服务"}
+        </h1>
         {isPlatform && (
           <Button
             type="primary"
@@ -321,7 +316,7 @@ export function AfterSalesPage({
               prefix={<SearchOutlined className="text-ink-placeholder" />}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索售后单号、订单号、买家或商品名称"
+              placeholder="搜索单号/买家/商品"
               className="w-72 sm:w-88"
             />
             <Select
@@ -345,8 +340,7 @@ export function AfterSalesPage({
         loadingMore={loadingMoreAfterSales}
         onLoadMore={handleLoadMore}
         loadMoreText="加载更多售后工单"
-        emptyTitle="暂无匹配的售后工单"
-        emptyDescription="调整状态标签或搜索关键词后再试"
+        emptyTitle="暂无售后工单"
       />
 
       <AfterSalesDetailDrawer

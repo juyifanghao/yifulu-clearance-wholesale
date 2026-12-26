@@ -194,11 +194,9 @@ describe("B05 #554: PC Web unified phone validation & address book protection", 
     await screen.findByText("老客户");
     fireEvent.click(screen.getByRole("button", { name: "+ 新增收货地址" }));
 
-    const receiverInput = screen.getByPlaceholderText("如：王主管 / 采购仓管");
-    const phoneInput = screen.getByPlaceholderText("13800138000");
-    const addressInput = screen.getByPlaceholderText(
-      "如：浙江省杭州市上城区九堡四季青服装交易中心 A 区 208 室",
-    );
+    const receiverInput = screen.getByPlaceholderText("收货人姓名");
+    const phoneInput = screen.getByPlaceholderText("手机或固话");
+    const addressInput = screen.getByPlaceholderText("省市区及街道门牌号");
 
     fireEvent.change(receiverInput, { target: { value: "异常手机号测试" } });
     fireEvent.change(addressInput, {
@@ -292,7 +290,7 @@ describe("B05 #556 & #555: CheckoutPaymentStep lookup failure tolerance and WebP
     });
     expect(screen.queryByText("微信支付收银")).toBeNull();
     expect(
-      screen.getByText("支持 JPG / PNG / WebP，不超过 2MB"),
+      screen.getByText("JPG / PNG / WebP，≤ 2MB"),
     ).toBeTruthy();
   });
 });

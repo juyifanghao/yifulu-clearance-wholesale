@@ -489,7 +489,7 @@ describe("Issues #628 & #629: BuyerAfterSalesTab inline dispute/return form stat
     );
 
     const appealInput = screen.getByPlaceholderText(
-      /请说明需要平台客服核实的情况/,
+      /说明需平台核实的情况/,
     ) as HTMLInputElement;
     fireEvent.change(appealInput, {
       target: { value: "开箱视频显示内胆凹陷，申请平台核实" },
@@ -510,7 +510,7 @@ describe("Issues #628 & #629: BuyerAfterSalesTab inline dispute/return form stat
     });
 
     expect(
-      screen.queryByPlaceholderText(/请说明需要平台客服核实的情况/),
+      screen.queryByPlaceholderText(/说明需平台核实的情况/),
     ).toBeNull();
     expect(
       screen.queryByRole("button", { name: "确认提交介入" }),
@@ -590,7 +590,7 @@ describe("Issues #628 & #629: BuyerAfterSalesTab inline dispute/return form stat
       screen.getByRole("button", { name: "申请平台客服介入" }),
     );
     const appealInput = screen.getByPlaceholderText(
-      /请说明需要平台客服核实的情况/,
+      /说明需平台核实的情况/,
     ) as HTMLInputElement;
     fireEvent.change(appealInput, {
       target: { value: "尚未提交但准备取消的申诉草稿" },
@@ -599,14 +599,14 @@ describe("Issues #628 & #629: BuyerAfterSalesTab inline dispute/return form stat
 
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(
-      screen.queryByPlaceholderText(/请说明需要平台客服核实的情况/),
+      screen.queryByPlaceholderText(/说明需平台核实的情况/),
     ).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "申请平台客服介入" }),
     );
     const reopenedAppeal = screen.getByPlaceholderText(
-      /请说明需要平台客服核实的情况/,
+      /说明需平台核实的情况/,
     ) as HTMLInputElement;
     expect(reopenedAppeal.value).toBe("");
   });

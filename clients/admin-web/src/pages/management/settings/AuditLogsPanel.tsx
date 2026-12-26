@@ -149,7 +149,7 @@ export function AuditLogsPanel({
             prefix={<SearchOutlined className="text-ink-placeholder" />}
             value={auditQuery}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="搜索事项、目标单号或执行人"
+            placeholder="搜索事项/单号/执行人"
             className="w-60 sm:w-72"
           />
           <Select
@@ -201,7 +201,7 @@ export function AuditLogsPanel({
       loadingMore={auditLoadingMore}
       onLoadMore={onLoadMore}
       loadMoreText="加载更多"
-      emptyTitle="暂无匹配的审计记录"
+      emptyTitle="暂无审计日志"
     />
   );
 }

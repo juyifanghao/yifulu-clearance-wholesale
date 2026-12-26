@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type DragEvent, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { Plus, Upload, X } from "lucide-react";
+import { Info, Plus, Upload, X } from "lucide-react";
 import { SF_BTN_GHOST_SM, SF_BTN_OUTLINE_SM } from "./StorefrontPrimitives";
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -79,10 +79,39 @@ export function InlinePopconfirm({
   );
 }
 
+export function StorefrontInfoHint({
+  text,
+  ariaLabel = "规则说明",
+}: {
+  text: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        type="button"
+        openOnHover
+        delay={120}
+        aria-label={ariaLabel}
+        className="inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-canvas-storefront hover:text-brand-storefront"
+      >
+        <Info size={14} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner sideOffset={6} className="z-50">
+          <Popover.Popup className="max-w-xs rounded-xl border border-line bg-surface px-3 py-2 text-caption leading-relaxed font-normal text-ink-secondary shadow-lg outline-none">
+            {text}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 export function SingleImageUploadCard({
   file,
   title,
-  hint = "支持拖拽或点击上传 JPG / PNG / WebP，单张不超过 2MB",
+  hint = "JPG / PNG / WebP，≤ 2MB",
   cardClassName = "",
   onFileChange,
   onError,
@@ -351,7 +380,7 @@ export function MultiImageUploadGrid({
         )}
       </div>
       <small className="block text-caption text-ink-muted">
-        支持拖拽或批量选择 JPG / PNG / WebP 照片，单张不超过 2MB
+        JPG / PNG / WebP，单张 ≤ 2MB
       </small>
       {localErr && (
         <small className="block text-caption font-medium text-status-danger">

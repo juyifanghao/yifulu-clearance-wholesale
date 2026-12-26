@@ -481,13 +481,6 @@ export function StorefrontFreightPolicyCard({
 
   return (
     <div className="space-y-4" data-testid="merchant-freight-policy-panel">
-      <Alert
-        type="info"
-        showIcon
-        title="六模式运费与大宗协商运费说明"
-        description="门店自提订单始终免线上运费且无需协商锁单；专线运费到付会在结算页明确提示线下付给物流商（严防误认包邮）；大宗协商运费下单后将锁定库存并进入「待核定运费」状态，待您核定运费并经买家确认后才开放支付。"
-      />
-
       {hasLoadError ? (
         <Alert
           type="error"
@@ -512,7 +505,7 @@ export function StorefrontFreightPolicyCard({
           <Descriptions.Item label="单商品独立覆盖规则">
             {listingEntries.length === 0 ? (
               <span className="text-ink-muted">
-                暂无单商品覆盖（所有商品均按店铺默认策略或商品自带固定运费计算）
+                暂无单商品覆盖
               </span>
             ) : (
               <div className="space-y-1.5">

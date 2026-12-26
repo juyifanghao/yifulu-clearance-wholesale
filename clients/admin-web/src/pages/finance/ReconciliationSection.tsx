@@ -186,8 +186,7 @@ export function ReconciliationSection({
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}
-        emptyTitle="暂无渠道对账记录"
-        emptyDescription="支持按账期窗口、渠道与收退款双流比对外部账单与本地入账记录"
+        emptyTitle="暂无对账单"
       />
 
       <ReconciliationDetailDrawer

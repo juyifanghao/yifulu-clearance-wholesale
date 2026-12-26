@@ -363,13 +363,13 @@ describe("B09 #471 #474 #481: 云端收货地址簿容量拦截、电话与长�
     fireEvent.click(screen.getByRole("button", { name: "+ 新增收货地址" }));
 
     const receiverInput = screen.getByPlaceholderText(
-      "如：王主管 / 采购仓管",
+      "收货人姓名",
     ) as HTMLInputElement;
     const phoneInput = screen.getByPlaceholderText(
-      "13800138000",
+      "手机或固话",
     ) as HTMLInputElement;
     const addressInput = screen.getByPlaceholderText(
-      "如：浙江省杭州市上城区九堡四季青服装交易中心 A 区 208 室",
+      "省市区及街道门牌号",
     ) as HTMLInputElement;
 
     expect(receiverInput.maxLength).toBe(80);
@@ -391,7 +391,7 @@ describe("B09 #471 #474 #481: 云端收货地址簿容量拦截、电话与长�
     // Editing an existing address succeeds at 12/12 capacity
     const editButtons = screen.getAllByRole("button", { name: "编辑" });
     fireEvent.click(editButtons[2]);
-    fireEvent.change(screen.getByPlaceholderText("如：王主管 / 采购仓管"), {
+    fireEvent.change(screen.getByPlaceholderText("收货人姓名"), {
       target: { value: "收货人3修改版" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
@@ -516,13 +516,13 @@ describe("B09 #472 #473 #477 #479: 买家发票抬头清洗、编辑、下载错
     );
 
     const titleInput = screen.getByPlaceholderText(
-      "如：杭州某某商业管理有限公司",
+      "企业全称或个人姓名",
     ) as HTMLInputElement;
     const taxInput = screen.getByPlaceholderText(
-      "91330102MA27XXXXXX",
+      "15~20位税号",
     ) as HTMLInputElement;
     const emailInput = screen.getByPlaceholderText(
-      "finance@company.com",
+      "接收电子票邮箱",
     ) as HTMLInputElement;
     expect(titleInput.maxLength).toBe(120);
     expect(taxInput.maxLength).toBe(20);
@@ -534,7 +534,7 @@ describe("B09 #472 #473 #477 #479: 买家发票抬头清洗、编辑、下载错
     // Switch to PERSONAL -> hidden taxId must be cleared
     const selects = screen.getAllByRole("combobox");
     fireEvent.change(selects[1], { target: { value: "PERSONAL" } });
-    expect(screen.queryByPlaceholderText("91330102MA27XXXXXX")).toBeNull();
+    expect(screen.queryByPlaceholderText("15~20位税号")).toBeNull();
 
     // First submit triggers mocked failure
     fireEvent.click(screen.getByRole("button", { name: "保存开票抬头" }));
@@ -617,7 +617,7 @@ describe("B09 #472 #473 #477 #479: 买家发票抬头清洗、编辑、下载错
     // #479: Edit button opens form with profileId update
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
     const emailInput = screen.getByPlaceholderText(
-      "finance@company.com",
+      "接收电子票邮箱",
     ) as HTMLInputElement;
     expect(emailInput.value).toBe("finance@company.com");
     fireEvent.change(emailInput, { target: { value: "new@company.com" } });
@@ -673,7 +673,7 @@ describe("B09 #472 #473 #477 #479: 买家发票抬头清洗、编辑、下载错
     const selects = screen.getAllByRole("combobox");
     fireEvent.change(selects[1], { target: { value: "PERSONAL" } });
     fireEvent.change(
-      screen.getByPlaceholderText("请输入企业全称或个人姓名"),
+      screen.getByPlaceholderText("企业全称或个人姓名"),
       { target: { value: "张三个人" } },
     );
 

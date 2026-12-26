@@ -2,8 +2,7 @@
   <view wx:if="{{!loggedIn}}">
     <view class="cart-guest-wrap">
       <state-panel
-        title="登录后同步企业进货车"
-        desc="跨端同步采购清单，实时核算阶梯价与混批满减"
+        title="登录后查看购物车"
         actionText="微信一键登录"
         bindaction="goLogin"
       />
@@ -21,9 +20,8 @@
 
     <view wx:if="{{isEmpty}}" class="cart-empty-wrap">
       <state-panel
-        title="采购车空空如也"
-        desc="去首页限时特价或全部分类挑选源头直供好货"
-        actionText="去首页逛逛"
+        title="购物车为空"
+        actionText="去选购"
         bindaction="goHome"
       />
     </view>
@@ -191,7 +189,7 @@
       <view class="cart-approval-strip flex-between" bindtap="goApprovalSheet">
         <view class="flex-row" style="gap: 10rpx;">
           <text class="tag-indigo">内审</text>
-          <text class="cart-approval-txt">生成《企业采购预算报批单》转发老板签批</text>
+          <text class="cart-approval-txt">导出采购预算报批单</text>
         </view>
         <view class="flex-row" style="gap: 8rpx;">
           <button class="btn-reset cart-share-link" open-type="share" catchtap="noop">分享</button>

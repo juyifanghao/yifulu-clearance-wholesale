@@ -117,7 +117,7 @@ describe("Issue #555: ConsoleEvidenceUpload & validateEvidenceFile (JPG / PNG / 
       />,
     );
 
-    const hintEl = screen.getByText("支持 JPG / PNG / WebP，单个文件不超过 2MB");
+    const hintEl = screen.getByText("JPG/PNG/WebP，≤ 2MB");
     expect(hintEl.textContent).not.toMatch(/PDF|GIF/i);
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -152,7 +152,7 @@ describe("Issue #555: ConsoleEvidenceUpload & validateEvidenceFile (JPG / PNG / 
     );
 
     expect(
-      screen.getByText("支持 JPG / PNG / WebP（不超过 2MB）或标准 PDF（不超过 5MB）"),
+      screen.getByText("JPG/PNG/WebP ≤ 2MB，PDF ≤ 5MB"),
     ).toBeTruthy();
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;

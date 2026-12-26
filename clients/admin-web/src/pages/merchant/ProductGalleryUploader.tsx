@@ -141,7 +141,7 @@ export function ProductGalleryUploader({
                 : `${label}（${images.length}/${maxCount}）`}
             </p>
             <p className="mt-0.5 mb-0 text-caption text-ink-muted">
-              支持 JPG / PNG / WebP（单张不超过 2MB），首图作为商品主图，支持多选拖拽
+              JPG/PNG/WebP，≤ 2MB，首图为主图
             </p>
           </div>
         </Upload.Dragger>

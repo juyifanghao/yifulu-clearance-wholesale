@@ -292,13 +292,13 @@ describe("B09 #630: InvoiceRequestModal resets NEW draft when closing and reopen
 
     fireEvent.change(profileSelect, { target: { value: "NEW" } });
     const titleInput = screen.getByPlaceholderText(
-      "请输入企业全称或个人姓名",
+      "企业全称或个人姓名",
     ) as HTMLInputElement;
     const taxIdInput = screen.getByPlaceholderText(
-      "91330102MA27XXXXXX",
+      "15~20位税号",
     ) as HTMLInputElement;
     const emailInput = screen.getByPlaceholderText(
-      "finance@example.com",
+      "接收电子票邮箱",
     ) as HTMLInputElement;
 
     fireEvent.change(titleInput, {
@@ -345,22 +345,22 @@ describe("B09 #630: InvoiceRequestModal resets NEW draft when closing and reopen
     expect(
       (
         screen.getByPlaceholderText(
-          "请输入企业全称或个人姓名",
+          "企业全称或个人姓名",
         ) as HTMLInputElement
       ).value,
     ).toBe("");
     expect(
-      (screen.getByPlaceholderText("91330102MA27XXXXXX") as HTMLInputElement)
+      (screen.getByPlaceholderText("15~20位税号") as HTMLInputElement)
         .value,
     ).toBe("");
     expect(
-      (screen.getByPlaceholderText("finance@example.com") as HTMLInputElement)
+      (screen.getByPlaceholderText("接收电子票邮箱") as HTMLInputElement)
         .value,
     ).toBe("");
 
     // Type another draft, then switch directly to REJECTED matched-profile order
     fireEvent.change(
-      screen.getByPlaceholderText("请输入企业全称或个人姓名"),
+      screen.getByPlaceholderText("企业全称或个人姓名"),
       { target: { value: "第二次临时草稿公司" } },
     );
     rerender(
@@ -382,7 +382,7 @@ describe("B09 #630: InvoiceRequestModal resets NEW draft when closing and reopen
     expect(
       (
         screen.getByPlaceholderText(
-          "请输入企业全称或个人姓名",
+          "企业全称或个人姓名",
         ) as HTMLInputElement
       ).value,
     ).toBe("");

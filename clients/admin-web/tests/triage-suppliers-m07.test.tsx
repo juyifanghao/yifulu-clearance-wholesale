@@ -429,9 +429,7 @@ describe("M07 Suppliers & Supplier Portal Triage Fixes", () => {
     expect(await screen.findByText(/不锈钢内六角螺栓/)).toBeTruthy();
     expect(screen.getByText(/镀锌平垫片/)).toBeTruthy();
 
-    const searchInput = screen.getByPlaceholderText(
-      "搜索派单号 / 订单号 / 供应商 / 商品 / 货号 / 运单号",
-    );
+    const searchInput = screen.getByPlaceholderText("派单 / 订单 / 运单号");
     fireEvent.change(searchInput, { target: { value: "zto11223344" } });
 
     await waitFor(() => {

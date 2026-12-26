@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BRAND } from "../../generated/brand";
 import {
   CopyOutlined,
   ExportOutlined,
@@ -493,9 +492,6 @@ export function StoreSettingsPage({
           <h1 className="m-0 text-xl font-bold text-ink-primary">
             店铺与自提网点
           </h1>
-          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
-            维护采购商城公开店铺招牌、多门店凭码自提网点与企业核准资质信息
-          </p>
         </div>
         <Space size={8} wrap>
           <Button
@@ -644,7 +640,7 @@ export function StoreSettingsPage({
                       <div className="text-caption text-ink-muted">
                         {logoRef
                           ? "已上传品牌标志（JPG / PNG / WebP）"
-                          : "建议上传正方形图片（≤2MB），未上传时默认展示店铺首字"}
+                          : "正方形，≤ 2MB"}
                       </div>
                     </div>
                     {canEditShop &&
@@ -698,7 +694,7 @@ export function StoreSettingsPage({
                       >
                         <Input
                           readOnly={shopFormReadOnly}
-                          placeholder={`例如：${BRAND.brandName}官方自营旗舰店`}
+                          placeholder="店铺名称"
                           aria-label="店铺名称"
                         />
                       </Form.Item>
@@ -709,7 +705,7 @@ export function StoreSettingsPage({
                       >
                         <Input
                           readOnly={shopFormReadOnly}
-                          placeholder="例如：0755-88886666 / 400-800-0001"
+                          placeholder="客服电话"
                           aria-label="客服电话"
                         />
                       </Form.Item>
@@ -721,7 +717,7 @@ export function StoreSettingsPage({
                     >
                       <Input
                         readOnly={shopFormReadOnly}
-                        placeholder="用于默认总仓自提与买家退货寄回地址"
+                        placeholder="默认提货/退货地址"
                         aria-label="默认自提地址"
                       />
                     </Form.Item>
@@ -730,7 +726,7 @@ export function StoreSettingsPage({
                       <Input.TextArea
                         rows={3}
                         readOnly={shopFormReadOnly}
-                        placeholder="介绍主营货源优势、起批政策与门店自提服务说明"
+                        placeholder="主营优势与服务"
                         aria-label="店铺简介"
                       />
                     </Form.Item>
@@ -788,10 +784,7 @@ export function StoreSettingsPage({
                 />
               ) : (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-dense text-ink-muted">
-                      配置支持买家线上下单、线下凭 8 位提货码核销提货的门店与分仓网点
-                    </span>
+                  <div className="flex justify-end">
                     <Button
                       type="primary"
                       icon={<PlusOutlined />}
@@ -841,7 +834,7 @@ export function StoreSettingsPage({
                       ) : (
                         <Empty
                           image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="暂未配置自提门店，点击右上角「新增自提门店」可添加直营门店或分仓提货点"
+                          description="暂无自提门店"
                         />
                       ),
                     }}
@@ -939,11 +932,9 @@ export function StoreSettingsPage({
                       />
                     </div>
                   ) : (
-                    <Alert
-                      type="info"
-                      showIcon
-                      title="当前岗位仅展示主体核准摘要，资质原件由平台准入档案安全托管。"
-                    />
+                    <div className="text-caption text-ink-muted">
+                      资质原件由平台托管，当前岗位仅展示核准摘要。
+                    </div>
                   )}
                 </div>
               ),

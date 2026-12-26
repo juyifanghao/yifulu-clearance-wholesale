@@ -340,7 +340,7 @@ export function RefundConfirmAndCancelModals({
                       setRefundExternalRef(e.target.value);
                       if (modalError) setModalError("");
                     }}
-                    placeholder="例如：REF_FACT_20261124_01"
+                    placeholder="输入退款回执流水号"
                     aria-label="退款回执流水号"
                   />
                 </label>
@@ -441,7 +441,7 @@ export function RefundConfirmAndCancelModals({
                   setCancelReasonInput(e.target.value);
                   if (modalError) setModalError("");
                 }}
-                placeholder="填写核实零出金及买卖双方协商取消原因"
+                placeholder="填写取消核实原因"
                 aria-label="取消核实说明"
               />
             </label>

@@ -747,11 +747,11 @@ describe("B08 #456, #458, #461: Storefront AfterSalesOpenModal, BuyerAfterSalesT
     // Cross-card dispute draft isolation
     const disputeBtns = screen.getAllByRole("button", { name: "申请平台客服介入" });
     fireEvent.click(disputeBtns[0]);
-    const input1 = screen.getByPlaceholderText(/请说明需要平台客服核实的情况/) as HTMLInputElement;
+    const input1 = screen.getByPlaceholderText(/说明需平台核实的情况/) as HTMLInputElement;
     fireEvent.change(input1, { target: { value: "卡片1的草稿内容" } });
 
     fireEvent.click(disputeBtns[1]);
-    const input2 = screen.getByPlaceholderText(/请说明需要平台客服核实的情况/) as HTMLInputElement;
+    const input2 = screen.getByPlaceholderText(/说明需平台核实的情况/) as HTMLInputElement;
     expect(input2.value).toBe("");
 
     // Dispute failure renders inline error without toast

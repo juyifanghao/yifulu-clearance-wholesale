@@ -72,21 +72,15 @@ function brandSubtitleFor(capabilities: StorefrontCapabilities): string {
 function searchPlaceholderFor(capabilities: StorefrontCapabilities): string {
   const factoryEnabled = isFactorySellerEnabled(capabilities);
   if (capabilities.wholesaleEnabled && capabilities.clearanceEnabled) {
-    return factoryEnabled
-      ? "搜索源头批发好货、企业撤场设备、门店耗材..."
-      : "搜索自营批发货源、企业撤场设备、门店耗材...";
+    return factoryEnabled ? "搜厂货、设备、耗材" : "搜自营货源、清仓设备";
   }
   if (capabilities.wholesaleEnabled) {
-    return factoryEnabled
-      ? "搜索源头批发好货、门店耗材、办公与五金..."
-      : "搜索自营精选货源、门店耗材、办公与五金...";
+    return factoryEnabled ? "搜源头厂货、门店耗材" : "搜自营货源、门店耗材";
   }
   if (capabilities.clearanceEnabled) {
-    return factoryEnabled
-      ? "搜索企业撤场设备、工厂尾货、仓储货架..."
-      : "搜索企业撤场设备、闲置资产、仓储货架...";
+    return factoryEnabled ? "搜撤场设备、工厂尾货" : "搜撤场设备、闲置资产";
   }
-  return "搜索商品标题、商家名称或 SKU 编码...";
+  return "搜商品、商家或SKU";
 }
 
 const COMPACT_HEADER_SCROLL_THRESHOLD = 140;

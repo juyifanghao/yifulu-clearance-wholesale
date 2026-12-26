@@ -1,5 +1,18 @@
-import { CalendarOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Skeleton, Space, Statistic, Tag } from "antd";
+import {
+  CalendarOutlined,
+  InfoCircleOutlined,
+  SafetyCertificateOutlined,
+} from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Card,
+  Skeleton,
+  Space,
+  Statistic,
+  Tag,
+  Tooltip,
+} from "antd";
 import type { PiiEncryptionStatusInfo, SystemJobsResult } from "../../../types";
 import type { QueryErrorInfo } from "../../../utils/queryError";
 
@@ -25,9 +38,6 @@ export function ScheduledJobsPanel({
         ) : undefined
       }
     >
-      <p className="mb-3 text-console text-ink-secondary">
-        手动触发超时未付关单、消息补发及支付/发货状态同步。
-      </p>
       {lastJobsResult ? (
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
@@ -91,7 +101,14 @@ export function PiiEncryptionPanel({
 }) {
   return (
     <Card
-      title="敏感数据信封加密与密钥轮换 (AES-256-GCM)"
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          <span>敏感数据信封加密与密钥轮换 (AES-256-GCM)</span>
+          <Tooltip title="生产切流关闭明文兼容读取（PII_ALLOW_PLAINTEXT_READ=false）前须确保未加密存量行数为 0；变更 PII_ACTIVE_KEY_ID 后可分批执行在线无锁轮换。">
+            <InfoCircleOutlined className="text-[14px] text-ink-muted cursor-help" />
+          </Tooltip>
+        </span>
+      }
       className="border-line shadow-card"
       extra={
         <Space size={8}>
@@ -132,55 +149,48 @@ export function PiiEncryptionPanel({
       ) : !piiStatus ? (
         <Skeleton active paragraph={{ rows: 2 }} />
       ) : (
-        <div className="space-y-3">
-          <p className="m-0 text-console text-ink-secondary">
-            生产切流将 PII_ALLOW_PLAINTEXT_READ 设为 false
-            前，请确认未加密存量行数为 0；变更 PII_ACTIVE_KEY_ID
-            后可分批点击右上角按钮在线无锁轮换旧密文。
-          </p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
-              <div className="text-caption text-ink-muted">
-                当前主加密密钥 ID
-              </div>
-              <strong className="mt-1 block text-console text-ink-primary">
-                {piiStatus.activeKeyId}
-              </strong>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
+            <div className="text-caption text-ink-muted">
+              当前主加密密钥 ID
             </div>
-            <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
-              <div className="text-caption text-ink-muted">
-                受保护聚合类型数
-              </div>
-              <strong className="mt-1 block text-console text-ink-primary">
-                {piiStatus.sensitiveTypeCount} 类
-              </strong>
+            <strong className="mt-1 block text-console text-ink-primary">
+              {piiStatus.activeKeyId}
+            </strong>
+          </div>
+          <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
+            <div className="text-caption text-ink-muted">
+              受保护聚合类型数
             </div>
-            <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
-              <div className="text-caption text-ink-muted">
-                未加密存量明文行
-              </div>
-              <strong className="mt-1 block text-console text-ink-primary">
-                {piiStatus.unencryptedCount} 条
-              </strong>
+            <strong className="mt-1 block text-console text-ink-primary">
+              {piiStatus.sensitiveTypeCount} 类
+            </strong>
+          </div>
+          <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
+            <div className="text-caption text-ink-muted">
+              未加密存量明文行
             </div>
-            <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
-              <div className="text-caption text-ink-muted">
-                待轮换旧密钥密文行
-              </div>
-              <strong className="mt-1 block text-console text-ink-primary">
-                {piiStatus.staleKeyCount} 条
-              </strong>
+            <strong className="mt-1 block text-console text-ink-primary">
+              {piiStatus.unencryptedCount} 条
+            </strong>
+          </div>
+          <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
+            <div className="text-caption text-ink-muted">
+              待轮换旧密钥密文行
             </div>
-            <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
-              <div className="text-caption text-ink-muted">
-                明文兼容读取门禁
-              </div>
-              <strong className="mt-1 block text-console text-ink-primary">
-                {piiStatus.allowPlaintextRead
-                  ? "允许明文过渡读取"
-                  : "严格拒绝明文（已封口）"}
-              </strong>
+            <strong className="mt-1 block text-console text-ink-primary">
+              {piiStatus.staleKeyCount} 条
+            </strong>
+          </div>
+          <div className="rounded-lg border border-line bg-canvas-subtle p-2.5">
+            <div className="text-caption text-ink-muted">
+              明文兼容读取门禁
             </div>
+            <strong className="mt-1 block text-console text-ink-primary">
+              {piiStatus.allowPlaintextRead
+                ? "允许明文过渡读取"
+                : "严格拒绝明文（已封口）"}
+            </strong>
           </div>
         </div>
       )}

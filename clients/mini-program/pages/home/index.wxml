@@ -297,7 +297,6 @@
               <t-icon name="chevron-right" size="24rpx" color="#D94608" />
             </view>
           </view>
-          <text class="fb-sub ellipsis-1">企业采购人气 TOP 榜</text>
           <view class="fb-mini-thumbs">
             <view
               wx:for="{{hotPreview}}"
@@ -325,7 +324,6 @@
               <t-icon name="chevron-right" size="24rpx" color="#059669" />
             </view>
           </view>
-          <text class="fb-sub ellipsis-1">记忆实购箱数 · 一键复购</text>
           <view class="fb-mini-thumbs">
             <view
               wx:for="{{rebuyPreview}}"
@@ -336,7 +334,7 @@
               <text class="fb-mini-lbl fb-mini-rebuy tnum ellipsis-1">上次{{item.lastPurchasedQty}}{{item.unitText}}</text>
             </view>
             <view wx:if="{{rebuyPreview.length === 0}}" class="fb-mini-empty">
-              <text class="fb-rebuy-hint">{{hasSession ? '下单后自动沉淀常购清单' : '登录后同步企业常购清单'}}</text>
+              <text class="fb-rebuy-hint">{{hasSession ? '暂无常购商品' : '登录后查看'}}</text>
             </view>
           </view>
         </view>
@@ -386,9 +384,8 @@
       <view wx:if="{{feedLoaded && !feedLoading && items.length === 0 && !feedError}}" class="feed-empty-wrap">
         <state-panel
           icon="/assets/icons/empty-box.png"
-          title="暂无匹配货源"
-          desc="试试切换筛选标签或清除关键词"
-          actionText="查看全部货源"
+          title="暂无匹配结果"
+          actionText="查看全部"
           bindaction="onClearSearch"
         />
       </view>
@@ -408,10 +405,7 @@
     <!-- 抽屉：货号快查 -->
     <view wx:if="{{sheetType === 'skuLookup'}}" class="jf-popup-body">
       <view class="sheet-head">
-        <view>
-          <text class="sheet-title">货号 / 外箱唛头快查</text>
-          <text class="sheet-subtitle">输入箱体货号或点选热销样图直达商品</text>
-        </view>
+        <text class="sheet-title">货号 / 外箱唛头快查</text>
         <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
           <t-icon name="close" size="34rpx" color="#59606C" />
         </button>
@@ -422,7 +416,7 @@
           type="text"
           value="{{skuQuery}}"
           confirm-type="search"
-          placeholder="请输入商品货号、品牌或型号"
+          placeholder="输入货号或型号"
           bindinput="onSkuInput"
           bindconfirm="onSubmitSkuLookup"
         />
@@ -536,9 +530,8 @@
         <state-panel
           wx:if="{{hotRankings.length === 0}}"
           icon="/assets/icons/empty-box.png"
-          title="热销榜单更新中"
-          desc="前往分类页浏览全部现货"
-          actionText="逛全部分类"
+          title="暂无热销商品"
+          actionText="查看全部分类"
           bindaction="onBrowseCategory"
         />
       </scroll-view>
@@ -547,10 +540,7 @@
     <!-- 抽屉：常购清单一键复购 -->
     <view wx:if="{{sheetType === 'quickRebuy'}}" class="jf-popup-body">
       <view class="sheet-head">
-        <view>
-          <text class="sheet-title">常购清单一键复购</text>
-          <text class="sheet-subtitle sheet-subtitle-emerald">记忆贵司上次实购箱数，一键导入购物车</text>
-        </view>
+        <text class="sheet-title">常购清单一键复购</text>
         <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
           <t-icon name="close" size="34rpx" color="#59606C" />
         </button>
@@ -593,16 +583,14 @@
         <state-panel
           wx:if="{{quickRebuy.length === 0 && !hasSession}}"
           icon="/assets/icons/empty-box.png"
-          title="登录后解锁常购清单"
-          desc="自动记忆企业历史实购箱数，复购快人一步"
+          title="登录后查看常购清单"
           actionText="立即登录"
           bindaction="onGoLogin"
         />
         <state-panel
           wx:if="{{quickRebuy.length === 0 && hasSession}}"
           icon="/assets/icons/empty-box.png"
-          title="暂无常购记录"
-          desc="完成首次采购后将自动沉淀快捷复购清单"
+          title="暂无常购商品"
           actionText="去选品采购"
           bindaction="onBrowseCategory"
         />

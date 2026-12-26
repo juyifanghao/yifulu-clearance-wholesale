@@ -373,7 +373,7 @@ describe("M06 Inventory Page & Modals regression tests (#684-#692)", () => {
     );
 
     expect(screen.queryByText(/双板块/)).toBeNull();
-    expect(screen.getByText(/实时监控批发商品可售库存水位/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "库存与预警管理" })).toBeTruthy();
     expect(screen.queryByRole("tab", { name: /清仓批次/ })).toBeNull();
     expect(screen.getByRole("tab", { name: /批发商品 \(1\)/ })).toBeTruthy();
     expect(screen.queryByText(/不含整批\/过期清仓/)).toBeNull();
@@ -401,7 +401,7 @@ describe("M06 Inventory Page & Modals regression tests (#684-#692)", () => {
     );
 
     expect(screen.queryByText(/双板块/)).toBeNull();
-    expect(screen.getByText(/实时监控清仓批次可售库存水位/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "库存与预警管理" })).toBeTruthy();
     expect(screen.queryByRole("tab", { name: /批发商品/ })).toBeNull();
     expect(screen.getByRole("tab", { name: /清仓批次 \(1\)/ })).toBeTruthy();
     expect(screen.queryByText(/批发 0/)).toBeNull();

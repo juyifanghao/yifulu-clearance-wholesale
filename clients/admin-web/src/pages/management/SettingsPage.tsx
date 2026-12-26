@@ -184,11 +184,9 @@ export function SettingsPage({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="m-0 text-xl font-bold text-ink-primary">
-            {isPlatform ? "系统设置" : "账号与店铺摘要"}
-          </h1>
-        </div>
+        <h1 className="m-0 text-xl font-bold text-ink-primary">
+          {isPlatform ? "系统设置" : "账号与店铺摘要"}
+        </h1>
 
         {isPlatform && (
           <Space size={8} wrap>

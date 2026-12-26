@@ -1406,7 +1406,7 @@ export function ShippingPage({
               prefix={<SearchOutlined className="text-ink-placeholder" />}
               value={filters.query}
               onChange={(e) => patchFilters({ query: e.target.value })}
-              placeholder="搜索订单号 / 收货人 / 11位手机号 / 商品名称"
+              placeholder="订单号 / 手机 / 商品"
               aria-label="搜索订单"
               className="w-72"
             />
@@ -1513,8 +1513,7 @@ export function ShippingPage({
         onLoadMore={() => void handleLoadMore()}
         loadedSummary={`当前筛选 ${filtered.length} 单（累计加载 ${mergedOrders.length} 单）`}
         loadMoreText="加载更多"
-        emptyTitle="当前没有匹配订单"
-        emptyDescription="切换状态标签或调整筛选条件后再试"
+        emptyTitle="暂无订单"
       />
 
       {selectedOrder && selectedProduct && (

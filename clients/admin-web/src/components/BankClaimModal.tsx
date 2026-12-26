@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Alert, Button, DatePicker, Input, Modal, Space } from "antd";
+import { InfoCircleOutlined } from "@ant-design/icons";
+import { Alert, Button, DatePicker, Input, Modal, Space, Tooltip } from "antd";
 import dayjs from "dayjs";
 import { toLocalDateTimeInputValue } from "../domain/dateTime";
 import { formatMoneyFromCents, parseYuanToCents } from "../domain/money";
@@ -172,14 +173,16 @@ export function BankClaimModal({
       closable={!busy}
       onCancel={() => !busy && onClose()}
       title={
-        <div>
-          <div className="text-base font-semibold text-ink-primary">
-            登记无水单银行到账
-          </div>
-          <div className="text-dense font-normal text-ink-muted">
-            适用于买家未上传转账水单或订单逾期关闭后，企业网银实收到账的对公汇款认领
-          </div>
-        </div>
+        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-ink-primary">
+          <span>登记无水单银行到账</span>
+          <Tooltip title="有效待付期内订单登记后直接放行履约；已逾期关闭订单将自动转入异常收款（不重锁已释放库存），后续由双人财务执行逾期冲正原路退回。">
+            <InfoCircleOutlined
+              className="cursor-help text-ink-muted"
+              style={{ fontSize: 14 }}
+              aria-label="无水单银行到账登记规则"
+            />
+          </Tooltip>
+        </span>
       }
       footer={
         <Space>
@@ -217,13 +220,7 @@ export function BankClaimModal({
               showIcon
               title={`大额到账双人复核（单笔满 ${formatMoneyFromCents(dualCheckThresholdCents)}）：本次提交仅完成初核登记，需由另一位独立财务二次复核后方可入账。若订单已逾期取消，将自动转入异常收款不重锁库存。`}
             />
-          ) : (
-            <Alert
-              type="info"
-              showIcon
-              title="请核对企业网银实际入账回单并手工盲输到账金额：若订单仍在有效待付期内将正常放行履约；若订单已逾期取消释放库存，将自动转入异常收款（不重锁已释放库存），后续由双人财务执行逾期冲正原路退回。"
-            />
-          )}
+          ) : null}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
@@ -238,7 +235,7 @@ export function BankClaimModal({
                     setLookupBusy(false);
                     updateForm({ orderId: e.target.value });
                   }}
-                  placeholder="输入买家汇款附言或关联的订单编号"
+                  placeholder="输入订单编号"
                   aria-label="关联交易订单号"
                 />
                 <Button
@@ -263,7 +260,7 @@ export function BankClaimModal({
                 }}
                 value={form.bankRef}
                 onChange={(e) => updateForm({ bankRef: e.target.value })}
-                placeholder="请输入银行对公入账唯一流水号"
+                placeholder="输入网银回单流水号"
                 aria-label="企业网银回单流水号"
               />
             </label>
@@ -276,7 +273,7 @@ export function BankClaimModal({
               <Input
                 value={form.payeeRef}
                 onChange={(e) => updateForm({ payeeRef: e.target.value })}
-                placeholder="须与订单核定收款账户引用一致"
+                placeholder="输入收款账户引用"
                 aria-label="收款账户引用"
               />
             </label>
@@ -289,7 +286,7 @@ export function BankClaimModal({
               <Input
                 value={form.amountYuan}
                 onChange={(e) => updateForm({ amountYuan: e.target.value })}
-                placeholder="请按企业网银回单盲输实收金额（元）"
+                placeholder="盲输网银实收金额"
                 aria-label="实际到账金额（元）"
               />
             </label>
@@ -322,7 +319,7 @@ export function BankClaimModal({
               <Input
                 value={form.note}
                 onChange={(e) => updateForm({ note: e.target.value })}
-                placeholder="记录付款方户名、银行回单摘要或说明"
+                placeholder="付款方户名或回单摘要"
                 aria-label="财务认领备注"
               />
             </label>

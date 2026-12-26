@@ -183,7 +183,7 @@ export function BankVerificationDrawer({
           onSubmit={handleSubmit}
           className="space-y-4"
         >
-          {needsDualCheck ? (
+          {needsDualCheck && (
             <Alert
               type="warning"
               showIcon
@@ -192,12 +192,6 @@ export function BankVerificationDrawer({
                   ? "大额水单二次复核：初核财务员已登记初核记录，请独立核对网银回单后手工盲输银行流水号与实收金额完成放行。"
                   : `大额水单双人复核（单笔满 ${formatMoneyFromCents(dualCheckThresholdCents)}）：本次提交仅完成初核登记，需由另一位独立财务二次复核后方可入账放行。`
               }
-            />
-          ) : (
-            <Alert
-              type="info"
-              showIcon
-              title="请独立核对企业网银回单，手工盲输实际到账金额与流水号后再确认放行"
             />
           )}
 
@@ -294,7 +288,7 @@ export function BankVerificationDrawer({
                       bankReference: e.target.value,
                     }))
                   }
-                  placeholder="请输入银行实际入账流水号"
+                  placeholder="输入银行入账流水号"
                   aria-label="企业网银回单流水号"
                 />
               </label>
@@ -312,7 +306,7 @@ export function BankVerificationDrawer({
                       bankAmountYuan: e.target.value,
                     }))
                   }
-                  placeholder="请按企业网银回单盲输实收金额（元）"
+                  placeholder="输入实收金额（元）"
                   aria-label="银行实收金额（元）"
                 />
               </label>
@@ -393,7 +387,7 @@ export function BankVerificationDrawer({
                       bankNote: e.target.value,
                     }))
                   }
-                  placeholder="请说明未到账、金额不符或回单不清晰等具体原因，便于买家重传"
+                  placeholder="填写水单驳回原因"
                   aria-label="水单驳回说明"
                 />
               </label>

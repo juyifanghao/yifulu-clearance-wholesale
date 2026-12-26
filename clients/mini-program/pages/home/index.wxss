@@ -608,12 +608,6 @@ button.ss-chip {
   background-color: var(--emerald-light);
 }
 
-.fb-sub {
-  margin-top: 4rpx;
-  font-size: 21rpx;
-  color: var(--text-3);
-}
-
 .fb-mini-thumbs {
   margin-top: 14rpx;
   display: grid;
@@ -783,17 +777,6 @@ button.add-cart-round {
   font-size: 32rpx;
   font-weight: 800;
   color: var(--text-1);
-}
-
-.sheet-subtitle {
-  display: block;
-  margin-top: 6rpx;
-  font-size: 22rpx;
-  color: var(--text-2);
-}
-
-.sheet-subtitle-emerald {
-  color: var(--emerald);
 }
 
 button.sheet-close-btn {

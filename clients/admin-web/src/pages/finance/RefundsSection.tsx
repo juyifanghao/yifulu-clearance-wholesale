@@ -337,8 +337,7 @@ export function RefundsSection({
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}
-        emptyTitle="暂无退款单记录"
-        emptyDescription="售后审核通过并生成退款申请单后将在此展示"
+        emptyTitle="暂无退款单"
       />
 
       <ApprovedAfterSalesRefundDrawer

@@ -27,9 +27,6 @@
         </view>
         <text class="text-2 tnum">实付 ¥{{taxCalc.paidText}}</text>
       </view>
-      <view wx:if="{{isTakeAllClearance}}" class="af-takeall-tip">
-        整批买断清仓单 · 支持勾选受损子资产申请部分退货或保留整批免退车定额赔付
-      </view>
     </view>
 
     <!-- 售后方案选择 -->
@@ -42,7 +39,6 @@
           bindtap="onSelectResolutionMode"
         >
           <view class="af-mode-name">按数量退货/退款</view>
-          <view class="af-mode-desc">受可退池上限校验</view>
         </view>
         <view
           wx:if="{{canPartialAssetReturn}}"
@@ -51,7 +47,6 @@
           bindtap="onSelectResolutionMode"
         >
           <view class="af-mode-name">子资产部分退货退款</view>
-          <view class="af-mode-desc">勾选受损子资产退差</view>
         </view>
         <view
           wx:if="{{canNegotiatedCompensation}}"
@@ -60,7 +55,6 @@
           bindtap="onSelectResolutionMode"
         >
           <view class="af-mode-name">保留整批定额赔付</view>
-          <view class="af-mode-desc">免退车 · 折价退差</view>
         </view>
       </view>
     </view>
@@ -68,7 +62,7 @@
     <!-- 模式一：清仓整批子资产部分退差 -->
     <view wx:if="{{resolutionMode === 'PARTIAL_ASSET_RETURN'}}" class="jf-card af-card">
       <view class="flex-between af-card-head">
-        <view class="af-card-title">勾选受损子资产（PARTIAL_ASSET_RETURN · 部分子资产退赔）</view>
+        <view class="af-card-title">勾选受损子资产</view>
         <text class="text-2 tnum">剩余可赔 ¥{{clearanceRemainingMoneyText}}</text>
       </view>
 
@@ -159,7 +153,7 @@
 
     <!-- 模式三：保留整批定额赔付退差 -->
     <view wx:elif="{{resolutionMode === 'NEGOTIATED_COMPENSATION'}}" class="jf-card af-card">
-      <view class="af-card-title">填写各商品行定额赔付金额（保留整批免退车）</view>
+      <view class="af-card-title">填写定额赔付金额</view>
       <view wx:for="{{rows}}" wx:key="id" class="af-line-row">
         <view class="flex-1">
           <view class="font-bold ellipsis-1">{{item.title}}</view>
@@ -219,7 +213,7 @@
       </view>
       <textarea
         class="af-textarea"
-        placeholder="请描述破损/少件或协商退差细节（最多1000字）"
+        placeholder="描述破损或退差原因"
         maxlength="1000"
         data-field="reason"
         value="{{reason}}"
@@ -241,7 +235,7 @@
 
     <view class="af-submit-wrap">
       <button class="btn-primary-orange btn-block" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitOpen">
-        提交售后申请并同步专票净额
+        提交售后申请
       </button>
     </view>
   </view>
@@ -251,7 +245,6 @@
     <state-panel
       wx:if="{{!loading && !cases.length}}"
       title="暂无售后记录"
-      desc="如需申请退货退款或清仓子资产定额退差，请从订单详情发起"
       actionText="前往我的订单"
       bindaction="onGoOrders"
     />
@@ -410,7 +403,7 @@
       </view>
       <textarea
         class="af-textarea"
-        placeholder="请说明争议焦点与诉求，平台客服将介入核查"
+        placeholder="说明争议原因与诉求"
         maxlength="1000"
         data-field="disputeReason"
         value="{{disputeReason}}"

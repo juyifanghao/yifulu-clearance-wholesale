@@ -146,11 +146,6 @@ export function OrderUpdateAddressModal({
       }
     >
       <div className="space-y-3 pt-1">
-        <Alert
-          type="info"
-          showIcon
-          title="仅支持未发货的快递订单修改收货信息，修改后将自动同步关联的未发货代发派单并留存审计记录。"
-        />
         <label className="block space-y-1">
           <span className="text-dense font-medium text-ink-secondary">
             收货人姓名 <em className="not-italic text-status-danger">*</em>
@@ -159,7 +154,7 @@ export function OrderUpdateAddressModal({
             value={receiver}
             onChange={(e) => setReceiver(e.target.value)}
             maxLength={60}
-            placeholder="请输入收货人姓名"
+            placeholder="收货人姓名"
             aria-label="新收货人姓名"
           />
         </label>
@@ -180,7 +175,7 @@ export function OrderUpdateAddressModal({
             maxLength={20}
             placeholder={
               isMaskedInitialPhone
-                ? `留空保留原号码（${initialPhone}），如需更改请输入11位新手机号`
+                ? "留空保留原号码"
                 : "11位手机号"
             }
             aria-label="新收货人手机号"
@@ -195,7 +190,7 @@ export function OrderUpdateAddressModal({
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             maxLength={240}
-            placeholder="省/市/区及门牌号或仓库卸货口"
+            placeholder="省市区及详细地址"
             aria-label="新收货详细地址"
           />
         </label>
@@ -207,7 +202,7 @@ export function OrderUpdateAddressModal({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             maxLength={160}
-            placeholder="例如：买家电话要求改发至二期仓库"
+            placeholder="选填"
             aria-label="地址修改原因"
           />
         </label>
@@ -296,11 +291,6 @@ export function OrderExtendDeadlineModal({
       }
     >
       <div className="space-y-3 pt-1">
-        <Alert
-          type="info"
-          showIcon
-          title="适用于企业客户走对公审批流程、需延长锁库付款截止时间的场景（单次可延长 1~168 小时）。"
-        />
         <div className="space-y-1.5">
           <div className="text-dense font-medium text-ink-secondary">
             快捷延长时长
@@ -340,7 +330,7 @@ export function OrderExtendDeadlineModal({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             maxLength={160}
-            placeholder="例如：买家财务次日统一公对公打款"
+            placeholder="选填"
             aria-label="延期付款原因"
           />
         </label>

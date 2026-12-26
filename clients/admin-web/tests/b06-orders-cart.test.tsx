@@ -667,9 +667,7 @@ describe("B06 #419, #420, #422, #461 & #477: Freeze display, multi-parcel detail
       "搜索采购订单",
     ) as HTMLInputElement;
     expect(searchInput.maxLength).toBe(100);
-    expect(searchInput.placeholder).toBe(
-      "搜商品名称 / 订单号 / 运单号 / 店铺…",
-    );
+    expect(searchInput.placeholder).toBe("搜订单/商品/运单号");
 
     fireEvent.change(searchInput, { target: { value: "JD3000000002" } });
     expect(screen.getByText("厂家直发打包带")).toBeTruthy();
@@ -678,7 +676,7 @@ describe("B06 #419, #420, #422, #461 & #477: Freeze display, multi-parcel detail
     expect(screen.getByText("中心仓气泡膜整卷")).toBeTruthy();
 
     fireEvent.change(searchInput, { target: { value: "NO_SUCH_TRACKING" } });
-    expect(screen.getByText("没有匹配的采购订单")).toBeTruthy();
+    expect(screen.getByText("暂无匹配订单")).toBeTruthy();
 
     fireEvent.change(searchInput, { target: { value: "" } });
 

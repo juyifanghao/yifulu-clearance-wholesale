@@ -247,13 +247,8 @@ export function BuyerInquiriesTab({
           {quotesError && quotes.length === 0 ? null : quotes.length === 0 ? (
             <div className={SF_STATE_BOX}>
               <h3 className="text-base font-bold text-ink-storefront">
-                {clearanceEnabled ? "暂无清仓议价单" : "暂无议价单记录"}
+                暂无议价单
               </h3>
-              <p className="text-console text-ink-muted">
-                {clearanceEnabled
-                  ? "在“企业清仓”频道带“可议价”标识的商品详情页可发起出价"
-                  : "当前商城以源头批发直采为主，暂未开放清仓议价频道"}
-              </p>
               <button
                 type="button"
                 className={SF_BTN_PRIMARY}
@@ -461,13 +456,8 @@ export function BuyerInquiriesTab({
             0 ? (
             <div className={SF_STATE_BOX}>
               <h3 className="text-base font-bold text-ink-storefront">
-                暂无预约看货记录
+                暂无预约看货
               </h3>
-              <p className="text-console text-ink-muted">
-                {clearanceEnabled
-                  ? "在清仓商品详情页点击“预约看货”即可免费预约到仓实地查验"
-                  : "当前商城暂未开放清仓看货预约，可前往采购商城选购现货商品"}
-              </p>
               <button
                 type="button"
                 className={SF_BTN_PRIMARY}

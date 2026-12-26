@@ -2,15 +2,6 @@
   padding-bottom: calc(56rpx + env(safe-area-inset-bottom));
 }
 
-.addr-select-tip {
-  padding: 16rpx 24rpx;
-  background: var(--orange-light);
-  color: var(--orange-deep);
-  font-size: 24rpx;
-  font-weight: 600;
-  text-align: center;
-}
-
 .addr-body {
   padding: 20rpx 24rpx;
 }

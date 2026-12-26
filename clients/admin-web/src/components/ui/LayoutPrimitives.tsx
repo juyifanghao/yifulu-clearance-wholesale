@@ -32,7 +32,7 @@ export function PageTitle({
 /** 列表或区块空态占位组件 */
 export function EmptyState({
   title = "暂无数据",
-  desc = "换个筛选条件再试试",
+  desc,
 }: {
   title?: string;
   desc?: string;
@@ -43,7 +43,7 @@ export function EmptyState({
         <Icon name="box" size={28} strokeWidth={1.5} />
       </div>
       <b className="text-console font-semibold text-ink-secondary">{title}</b>
-      <span className="text-dense text-ink-muted">{desc}</span>
+      {desc && <span className="text-dense text-ink-muted">{desc}</span>}
     </div>
   );
 }

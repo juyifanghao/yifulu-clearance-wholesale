@@ -254,7 +254,7 @@ export function PaymentActionModals({
                   setTestTradeNo(e.target.value);
                   setModalError("");
                 }}
-                placeholder="例如：TEST_FACT_20261124_01"
+                placeholder="输入测试流水号"
                 aria-label="模拟渠道流水号"
               />
             </label>
@@ -352,7 +352,7 @@ export function PaymentActionModals({
                   setCloseReference(e.target.value);
                   setModalError("");
                 }}
-                placeholder="请记录网银流水核查时间与未到账核对结论"
+                placeholder="填写未到账核实说明"
                 aria-label="未到账核实凭据"
               />
             </label>

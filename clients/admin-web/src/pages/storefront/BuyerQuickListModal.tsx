@@ -67,8 +67,7 @@ export function BuyerQuickListModal({
         )}
 
         {!isFav && items.length > 0 && (
-          <div className="flex items-center justify-between text-caption text-ink-muted">
-            <span>仅保存在当前浏览器本地，点击货源可快速回到详情页</span>
+          <div className="flex justify-end text-caption text-ink-muted">
             <button
               type="button"
               className={`${SF_BTN_GHOST_SM} text-status-danger hover:bg-status-danger-soft`}
@@ -87,11 +86,6 @@ export function BuyerQuickListModal({
             </span>
             <p className="text-console font-semibold text-ink-storefront">
               {isFav ? "暂无收藏货源" : "暂无浏览足迹"}
-            </p>
-            <p className="text-dense text-ink-muted">
-              {isFav
-                ? "在下方货源卡片右上角点击星标即可收藏常购货源，方便下次快速复购"
-                : "点击任意商品查看详情后，会自动记录到这里方便对比与回访"}
             </p>
           </div>
         ) : (

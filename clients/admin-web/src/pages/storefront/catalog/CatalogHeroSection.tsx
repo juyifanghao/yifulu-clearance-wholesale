@@ -241,9 +241,6 @@ export function CatalogHeroSection({
             <h1 className="text-[26px] leading-tight font-extrabold tracking-tight text-white xl:text-[29px]">
               {bannerTitle}
             </h1>
-            <p className="text-[14px] font-medium text-white/90">
-              · 阶梯批价 · 到店自提免运费
-            </p>
             <div className="pt-1.5">
               <button
                 type="button"
@@ -391,7 +388,7 @@ export function CatalogHeroSection({
             ))}
             {hotWholesaleItems.length === 0 && (
               <div className="flex flex-1 items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
-                {factoryEnabled ? "源头热榜商品上新中" : "热销精选货源上新中"}
+                暂无热榜货源
               </div>
             )}
           </div>
@@ -455,9 +452,7 @@ export function CatalogHeroSection({
             ))}
             {clearanceBentoItems.length === 0 && (
               <div className="col-span-2 row-span-2 flex items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
-                {capabilities.clearanceEnabled
-                  ? "清仓专场货源上新中"
-                  : "优选批发货源上新中"}
+                暂无专场货源
               </div>
             )}
           </div>
@@ -523,7 +518,7 @@ export function CatalogHeroSection({
             ))}
             {fastConsumableItems.length === 0 && (
               <div className="col-span-2 row-span-2 flex items-center justify-center rounded-xl bg-canvas-subtle py-6 text-caption text-ink-muted">
-                爆款耗材货源上新中
+                暂无耗材货源
               </div>
             )}
           </div>

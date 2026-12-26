@@ -100,7 +100,7 @@ export async function runPlatformGovernanceAndRbac({
     await bindDialog.waitFor({ timeout: 10_000 });
 
     await bindDialog
-      .getByPlaceholder("点击上方快捷选择，或粘贴成员账号编号")
+      .getByPlaceholder("输入成员账号编号")
       .fill(fixture.staffCandidate.userId);
 
     // 选择角色下拉（默认若未选中则点选第一项静态平台角色）

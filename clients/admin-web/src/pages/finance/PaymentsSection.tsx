@@ -468,8 +468,7 @@ export function PaymentsSection({
         hasMore={hasMore}
         loadingMore={loadingMore}
         onLoadMore={onLoadMore}
-        emptyTitle="暂无匹配收款单记录"
-        emptyDescription="切换上方状态筛选或等待买家发起订单付款"
+        emptyTitle="暂无收款单"
       />
 
       <PaymentActionModals

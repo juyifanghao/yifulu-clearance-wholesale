@@ -667,7 +667,7 @@ describe("Triage fixes: StoreSettingsPage (#720, #722) & Invoice Modal Lock (#72
     fireEvent.click(screen.getByRole("tab", { name: "主体资质与收款账户" }));
     expect(
       await screen.findByText(
-        "当前岗位仅展示主体核准摘要，资质原件由平台准入档案安全托管。",
+        "资质原件由平台托管，当前岗位仅展示核准摘要。",
       ),
     ).toBeTruthy();
 

@@ -152,7 +152,7 @@ export function UserStatusModal({
               setStatusUserId(e.target.value);
               setStatusError("");
             }}
-            placeholder="选择上方账号或输入用户账号 ID"
+            placeholder="输入用户账号 ID"
           />
           {statusSelectedHint && (
             <div className="mt-1 text-caption text-ink-muted">
@@ -213,7 +213,7 @@ export function UserStatusModal({
                 setStatusReason(e.target.value);
                 setStatusError("");
               }}
-              placeholder="填写操作原因，将记入操作日志"
+              placeholder="填写变更原因"
             />
           </div>
         </div>

@@ -114,8 +114,7 @@
           <view wx:if="{{loaded && !loading && items.length === 0 && !error}}" class="cat-pad">
             <state-panel
               icon="/assets/icons/empty-box.png"
-              title="当前类目暂无货源"
-              desc="试试切换场景或查看全部好货"
+              title="暂无匹配商品"
               actionText="查看全部"
               bindaction="resetAllFilters"
             />

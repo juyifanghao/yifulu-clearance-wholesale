@@ -183,7 +183,7 @@ export function RoleBindingModal({
               setAdminGrantConfirmed(false);
               setBindError("");
             }}
-            placeholder="点击上方快捷选择，或粘贴成员账号编号"
+            placeholder="输入成员账号编号"
           />
           {bindSelectedHint && (
             <div className="mt-1 text-caption text-ink-muted">

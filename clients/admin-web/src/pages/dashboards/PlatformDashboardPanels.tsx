@@ -153,7 +153,7 @@ export function PlatformTodoPanel({
       ) : (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="当前岗位暂无待办审核事项"
+          description="暂无待办事项"
         />
       )}
     </Card>

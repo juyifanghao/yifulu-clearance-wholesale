@@ -197,7 +197,7 @@ export function FinanceOverviewHeader({
           prefix={<SearchOutlined className="text-ink-placeholder" />}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          placeholder="搜索单号、渠道流水号、发票抬头或商家名称"
+          placeholder="搜索单号/流水/商家"
           aria-label="搜索财务单据"
           className="w-80 max-w-full"
         />

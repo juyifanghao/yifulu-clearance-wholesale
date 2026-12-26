@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { ThunderboltOutlined } from "@ant-design/icons";
-import { Alert, Button, Form, Input, Segmented, Space, Tag } from "antd";
+import { InfoCircleOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { Alert, Button, Form, Input, Segmented, Space, Tag, Tooltip } from "antd";
 import { ConsoleThemeProvider } from "../../components/theme/ConsoleThemeProvider";
 import { BRAND_LOGO_SRC } from "../../constants/brandAssets";
 import { BRAND } from "../../generated/brand";
@@ -270,16 +270,11 @@ export function AuthFormCore({
               className="h-full w-full object-cover"
             />
           </span>
-          <div>
-            <strong className="block text-base font-bold text-ink-primary">
-              {BRAND.brandName} · 源头批发清仓网
-            </strong>
-            <span className="text-caption text-ink-muted">
-              {headingContext === "storefront"
-                ? "企业集采 · 门店进货 · 尾货清仓"
-                : "卖家中心与平台运营工作台"}
-            </span>
-          </div>
+          <strong className="text-base font-bold text-ink-primary">
+            {headingContext === "workspace"
+              ? `${BRAND.brandName}工作台`
+              : `${BRAND.brandName} · 源头批发清仓网`}
+          </strong>
         </div>
 
         {isDemoEnv && registrationAllowed && headingContext === "storefront" && (
@@ -309,8 +304,15 @@ export function AuthFormCore({
             onChange={(val) => switchMode(val)}
           />
         ) : (
-          <div className="rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-center text-console font-semibold text-ink-primary">
-            会员登录
+          <div className="flex items-center justify-center gap-1.5 rounded-lg border border-line bg-canvas-subtle px-3 py-2 text-center text-console font-semibold text-ink-primary">
+            <span>会员登录</span>
+            <Tooltip title="当前仅开放内部工作台登录，内部员工账号请联系管理员开通">
+              <InfoCircleOutlined
+                className="cursor-help text-ink-muted"
+                style={{ fontSize: 14 }}
+                aria-label="登录权限说明"
+              />
+            </Tooltip>
           </div>
         )}
 
@@ -328,8 +330,8 @@ export function AuthFormCore({
               aria-label="账号名"
               placeholder={
                 effectiveMode === "register"
-                  ? "请设置 3~80 位字母、数字、_ . - 账号"
-                  : "请输入会员账号"
+                  ? "3~80位字母或数字"
+                  : "输入会员账号"
               }
             />
           </Form.Item>
@@ -353,8 +355,8 @@ export function AuthFormCore({
               aria-label="登录密码"
               placeholder={
                 effectiveMode === "register"
-                  ? "请输入至少 8 位密码（字母、数字或符号至少两种）"
-                  : "请输入登录密码"
+                  ? "8位以上字母数字组合"
+                  : "输入登录密码"
               }
             />
           </Form.Item>
@@ -391,14 +393,6 @@ export function AuthFormCore({
             {effectiveMode === "register" ? "立即免费注册" : "立即登录"}
           </Button>
         </Form>
-
-        {!registrationAllowed && (
-          <Alert
-            type="info"
-            showIcon
-            title="当前仅开放内部工作台登录，内部员工账号请联系管理员开通"
-          />
-        )}
 
         {isDemoEnv && effectiveMode === "login" && (
           <div className="rounded-lg border border-line bg-canvas-subtle p-3">

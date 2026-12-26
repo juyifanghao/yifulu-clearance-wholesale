@@ -422,8 +422,7 @@ export function ProductTable({
       loadingMore={loadingMoreProducts}
       onLoadMore={onLoadMoreProducts}
       loadMoreText="加载更多商品"
-      emptyTitle="没有找到匹配商品"
-      emptyDescription="试试切换状态标签或修改关键词"
+      emptyTitle="暂无匹配商品"
     />
   );
 }

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { UploadOutlined, DownloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Input, Modal, Space, Table, Tag } from "antd";
+import { Button, Input, Modal, Space, Table, Tag } from "antd";
 import {
   downloadBatchWaybillTemplate,
   parseBatchWaybillCsv,
@@ -121,12 +121,6 @@ export function BatchWaybillImportModal({
       }
     >
       <div className="space-y-3">
-        <Alert
-          type="info"
-          showIcon
-          title={`按“${mode === "dispatch" ? "派单号" : "订单号"},快递公司,运单号”三列导入（支持 CSV 或从 Excel 直接粘贴），将自动按可发余额逐单录入并生成回执。`}
-        />
-
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Space wrap>
             <Button

@@ -79,7 +79,7 @@ export async function runBuyerStorefrontCheckout({ browser, entryPrefix, fixture
 
     await confirmDialog.getByPlaceholder("请输入收货人姓名").fill("林采购");
     await confirmDialog.getByPlaceholder("请输入手机或固话号码").fill("13957108866");
-    const addrInput = confirmDialog.getByPlaceholder("省 / 市 / 区 / 街道门牌号");
+    const addrInput = confirmDialog.getByPlaceholder("省市区及街道门牌号");
     await addrInput.fill("浙江省杭州市滨江区江南大道588号");
 
     await Promise.all([

@@ -579,10 +579,10 @@ export function buildPlatformDashboardViewModel({
     (publishedClearanceCount ?? 0) + (publishedWholesaleCount ?? 0);
   const emptyCategoriesMessage =
     summary == null
-      ? "商品分布统计加载中..."
+      ? "统计加载中"
       : knownOnSaleTotal > 0
-        ? "暂无已加载的在售商品类目数据"
-        : "商品上架后将自动统计类目分布";
+        ? "暂无类目数据"
+        : "暂无类目统计";
   const catalogPanelTitle =
     clearanceEnabled && wholesaleEnabled
       ? "双板块与热门类目分布"
