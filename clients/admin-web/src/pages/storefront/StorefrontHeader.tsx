@@ -15,6 +15,7 @@ import {
   User,
   X,
 } from "lucide-react";
+import { BRAND_LOGO_SRC } from "../../constants/brandAssets";
 import { BRAND } from "../../generated/brand";
 import {
   hasPlatformWorkspace,
@@ -340,8 +341,12 @@ export function StorefrontHeader({
                 className="flex shrink-0 items-center gap-2 text-left transition-opacity hover:opacity-95"
                 onClick={onGoHome}
               >
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-white text-[19px] font-black text-[#FF5500] shadow-[0_3px_10px_rgba(180,45,0,0.18)]">
-                  {BRAND.logoMark}
+                <span className="inline-flex h-9 w-9 shrink-0 overflow-hidden rounded-[10px] border-[1.5px] border-white/50 shadow-[0_3px_10px_rgba(140,30,0,0.24)]">
+                  <img
+                    src={BRAND_LOGO_SRC}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
                 </span>
                 <span className="flex flex-col leading-none">
                   <strong className="text-[20px] leading-tight font-extrabold tracking-tight text-white">

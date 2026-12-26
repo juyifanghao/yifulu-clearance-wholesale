@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Eye, EyeOff, Zap } from "lucide-react";
+import { BRAND_LOGO_SRC } from "../../../constants/brandAssets";
 import { BRAND } from "../../../generated/brand";
 import { useStorefrontHealthQuery } from "../../../queries/storefrontQueries";
 import type { LiveUser } from "../../../types";
@@ -295,8 +296,12 @@ export function StorefrontAuthModal({
         {promptText && <div className={SF_ALERT_NOTICE}>{promptText}</div>}
 
         <div className="flex items-center gap-3">
-          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-storefront text-base font-bold text-white shadow-xs">
-            {BRAND.logoMark}
+          <span className="inline-flex h-10 w-10 shrink-0 overflow-hidden rounded-xl shadow-xs">
+            <img
+              src={BRAND_LOGO_SRC}
+              alt=""
+              className="h-full w-full object-cover"
+            />
           </span>
           <div>
             <strong className="block text-base font-bold text-ink-storefront">
