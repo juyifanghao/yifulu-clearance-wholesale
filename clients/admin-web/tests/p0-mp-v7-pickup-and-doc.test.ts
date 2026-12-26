@@ -1252,7 +1252,9 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
 
   describe("4. Placeholder config.apiBase fail-fast guard (utils/api.js)", () => {
     it("immediately rejects with API_BASE_UNCONFIGURED without issuing wx.request / wx.uploadFile / wx.downloadFile when config.apiBase contains REPLACE_WITH_YOUR_API_DOMAIN", async () => {
-      const h = createPageHarness("subpackages/trade/pages/order/index.js");
+      const h = createPageHarness("subpackages/trade/pages/order/index.js", {
+        apiBase: "https://REPLACE_WITH_YOUR_API_DOMAIN",
+      });
       try {
         expect(h.config.apiBase).toContain("REPLACE_WITH_YOUR_API_DOMAIN");
 

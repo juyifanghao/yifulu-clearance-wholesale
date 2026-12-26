@@ -291,10 +291,15 @@ class CheckProdEnvTests(unittest.TestCase):
             self.assertTrue(any("clients/mini-program/config.js" in e for e in errors_strict), errors_strict)
             self.assertEqual(warnings_strict, [])
 
-            # Verify real CLI flags against the live repository (whose config.js currently has REPLACE_WITH_YOUR_API_DOMAIN)
+            # Verify real CLI flags against a placeholder repo copy (must warn by default and fail under --strict-mini-program)
+            fake_tools = repo / "tools"
+            fake_tools.mkdir(parents=True, exist_ok=True)
+            fake_script = fake_tools / "check_prod_env.py"
+            fake_script.write_text((ROOT / "tools" / "check_prod_env.py").read_text(encoding="utf-8"), encoding="utf-8")
+
             cli_default = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_prod_env.py"), "--app-env", str(app_env)],
-                cwd=ROOT,
+                [sys.executable, str(fake_script), "--app-env", str(app_env)],
+                cwd=repo,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -305,6 +310,25 @@ class CheckProdEnvTests(unittest.TestCase):
             self.assertIn("[WARN]", cli_default.stdout)
 
             cli_strict = subprocess.run(
+                [
+                    sys.executable,
+                    str(fake_script),
+                    "--app-env",
+                    str(app_env),
+                    "--strict-mini-program",
+                ],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertNotEqual(cli_strict.returncode, 0)
+            self.assertIn("[FAIL]", cli_strict.stderr)
+
+            # Verify live repository config.js (configured with production HTTPS domain) passes --strict-mini-program cleanly
+            cli_live_strict = subprocess.run(
                 [
                     sys.executable,
                     str(ROOT / "tools" / "check_prod_env.py"),
@@ -319,8 +343,8 @@ class CheckProdEnvTests(unittest.TestCase):
                 errors="replace",
                 check=False,
             )
-            self.assertNotEqual(cli_strict.returncode, 0)
-            self.assertIn("[FAIL]", cli_strict.stderr)
+            self.assertEqual(cli_live_strict.returncode, 0, cli_live_strict.stdout + cli_live_strict.stderr)
+            self.assertIn("[PASS]", cli_live_strict.stdout)
 
     def test_secret_values_never_appear_in_stdout_or_stderr_even_on_failures(self) -> None:
         secrets = [
