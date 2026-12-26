@@ -112,7 +112,7 @@ Page({
     isTakeAll: false,
     images: [],
     swiperIndex: 0,
-    fallbackImage: "/assets/flagship/prod-paper.webp",
+    fallbackImage: "/assets/flagship/prod-paper.png",
 
     specSummary: "",
     specGroups: [],

@@ -51,13 +51,21 @@ describe("Flagship v2 Mini-Program core modules", () => {
     expect(routes.KINGKONG_CATEGORIES).toHaveLength(10);
     expect(routes.KINGKONG_CATEGORIES.at(-1).code).toBe("ALL");
 
-    // Fallback image resolution
+    // Fallback image resolution (must use WeChat .wxapkg-whitelisted .png/.jpg, never local .webp)
     expect(routes.resolveFallbackProductImage({ title: "五层瓦楞打包纸箱" }, "WHOLESALE")).toBe(
-      "/assets/flagship/prod-box.webp",
+      "/assets/flagship/prod-box.png",
     );
     expect(routes.resolveFallbackProductImage({ title: "未知工业资产" }, "CLEARANCE")).toBe(
-      "/assets/flagship/prod-rack.webp",
+      "/assets/flagship/prod-rack.png",
     );
+
+    // Every kingkong icon & local asset under assets/ must exist on disk and never use .webp (stripped by wxapkg uploader)
+    for (const slot of routes.KINGKONG_CATEGORIES) {
+      expect(slot.icon).toMatch(/^\/assets\/flagship\/.+\.png$/);
+      expect(fs.existsSync(path.join(MP_ROOT, slot.icon.slice(1)))).toBe(true);
+    }
+    const flagshipFiles = fs.readdirSync(path.join(MP_ROOT, "assets/flagship"));
+    expect(flagshipFiles.filter((f) => f.endsWith(".webp"))).toEqual([]);
   });
 
   it("wxs/pricing.wxs computes tier match, integer-cents total, next-tier savings and cap state", () => {

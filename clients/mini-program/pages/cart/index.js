@@ -90,7 +90,7 @@ function buildCartViewState(cart) {
         !g.merchantActive ||
         INVALID_STATUS_CODES.has(statusCode) ||
         (isSoldOut && Number(line.available || 0) <= 0);
-      const fallbackThumb = "/assets/flagship/prod-box.webp";
+      const fallbackThumb = "/assets/flagship/prod-box.png";
       const thumb =
         ui.mediaUrl(line.listingId, line.firstImage) ||
         routes.resolveFallbackProductImage(
@@ -340,7 +340,7 @@ Page({
   onLineImgError(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
     if (!id) return;
-    const defaultFallback = "/assets/flagship/prod-box.webp";
+    const defaultFallback = "/assets/flagship/prod-box.png";
     const groups = (this.data.groups || []).map((g) => ({
       ...g,
       lines: (g.lines || []).map((ln) =>

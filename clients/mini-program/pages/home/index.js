@@ -12,15 +12,15 @@ function resolveHomeBrandSub(caps) {
 const SEARCH_DEBOUNCE_MS = 260;
 
 const FLAGSHIP_KINGKONG = Object.freeze([
-  { code: "OFFICE", name: "办公耗材", icon: "/assets/flagship/kk-office.webp", keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"] },
-  { code: "DIGITAL", name: "数码设备", icon: "/assets/flagship/kk-digital.webp", keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "设备", "复合机"] },
-  { code: "SAFETY", name: "劳保安防", icon: "/assets/flagship/kk-safety.webp", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
-  { code: "HARDWARE", name: "五金机电", icon: "/assets/flagship/kk-hardware.webp", keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承"] },
-  { code: "CLEAN", name: "清洁用品", icon: "/assets/flagship/kk-clean.webp", keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"] },
-  { code: "LOGISTICS", name: "仓储物流", icon: "/assets/flagship/kk-logistics.webp", keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"] },
-  { code: "PACKAGING", name: "包装材料", icon: "/assets/flagship/kk-packaging.webp", keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
-  { code: "FURNITURE", name: "办公家具", icon: "/assets/flagship/kk-furniture.webp", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
-  { code: "APPLIANCE", name: "家用电器", icon: "/assets/flagship/kk-appliance.webp", keywords: ["家电", "饮水", "空调", "微波", "日用", "电器"] },
+  { code: "OFFICE", name: "办公耗材", icon: "/assets/flagship/kk-office.png", keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"] },
+  { code: "DIGITAL", name: "数码设备", icon: "/assets/flagship/kk-digital.png", keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "设备", "复合机"] },
+  { code: "SAFETY", name: "劳保安防", icon: "/assets/flagship/kk-safety.png", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
+  { code: "HARDWARE", name: "五金机电", icon: "/assets/flagship/kk-hardware.png", keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承"] },
+  { code: "CLEAN", name: "清洁用品", icon: "/assets/flagship/kk-clean.png", keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"] },
+  { code: "LOGISTICS", name: "仓储物流", icon: "/assets/flagship/kk-logistics.png", keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"] },
+  { code: "PACKAGING", name: "包装材料", icon: "/assets/flagship/kk-packaging.png", keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
+  { code: "FURNITURE", name: "办公家具", icon: "/assets/flagship/kk-furniture.png", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
+  { code: "APPLIANCE", name: "家用电器", icon: "/assets/flagship/kk-appliance.png", keywords: ["家电", "饮水", "空调", "微波", "日用", "电器"] },
   { code: "ALL", name: "全部分类", icon: "/assets/flagship/kk-all.png", keywords: [] },
 ]);
 
@@ -52,7 +52,7 @@ const DEFAULT_BANNERS = Object.freeze([
     targetScene: "CLEARANCE",
     targetCategory: "",
     listingId: "",
-    image: "/assets/flagship/hero-clearance.webp",
+    image: "/assets/flagship/hero-clearance.png",
     theme: "clearance",
   },
   {
@@ -64,7 +64,7 @@ const DEFAULT_BANNERS = Object.freeze([
     targetScene: "WHOLESALE",
     targetCategory: "",
     listingId: "",
-    image: "/assets/flagship/hero-clearance.webp",
+    image: "/assets/flagship/hero-clearance.png",
     theme: "wholesale",
   },
 ]);
@@ -136,7 +136,7 @@ function buildBannerList(serverBanners) {
       targetScene: (b && b.targetScene) || (isClearance ? "CLEARANCE" : "WHOLESALE"),
       targetCategory: (b && b.targetCategory) || "",
       listingId: (b && b.listingId) || "",
-      image: "/assets/flagship/hero-clearance.webp",
+      image: "/assets/flagship/hero-clearance.png",
       theme: isClearance ? "clearance" : "wholesale",
     };
   });

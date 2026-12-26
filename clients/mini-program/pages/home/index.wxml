@@ -229,7 +229,7 @@
             </view>
             <text wx:if="{{dualChannels.wholesaleCount > 0}}" class="ch-meta ch-meta-ws tnum">{{dualChannels.wholesaleCount}}款在售</text>
           </view>
-          <image wx:if="{{!channelImgFailed.wholesale}}" class="ch-pallet-img" src="/assets/flagship/channel-wholesale.webp" mode="aspectFit" data-key="wholesale" binderror="onChannelImgError" />
+          <image wx:if="{{!channelImgFailed.wholesale}}" class="ch-pallet-img" src="/assets/flagship/channel-wholesale.png" mode="aspectFit" data-key="wholesale" binderror="onChannelImgError" />
         </view>
 
         <view
@@ -250,7 +250,7 @@
             <text wx:if="{{dualChannels.clearanceNegotiableCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceNegotiableCount}}批可议价</text>
             <text wx:elif="{{dualChannels.clearanceCount > 0}}" class="ch-meta ch-meta-cl tnum">{{dualChannels.clearanceCount}}批清仓</text>
           </view>
-          <image wx:if="{{!channelImgFailed.clearance}}" class="ch-pallet-img" src="/assets/flagship/channel-clearance.webp" mode="aspectFit" data-key="clearance" binderror="onChannelImgError" />
+          <image wx:if="{{!channelImgFailed.clearance}}" class="ch-pallet-img" src="/assets/flagship/channel-clearance.png" mode="aspectFit" data-key="clearance" binderror="onChannelImgError" />
         </view>
       </view>
 
