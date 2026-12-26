@@ -66,6 +66,12 @@ describe("Flagship v2 Mini-Program core modules", () => {
     }
     const flagshipFiles = fs.readdirSync(path.join(MP_ROOT, "assets/flagship"));
     expect(flagshipFiles.filter((f) => f.endsWith(".webp"))).toEqual([]);
+
+    // Official brand-cube.png must be a valid high-DPI PNG (>= 192x192 IHDR)
+    const brandLogoBuf = fs.readFileSync(path.join(MP_ROOT, "assets/flagship/brand-cube.png"));
+    expect(brandLogoBuf.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(brandLogoBuf.readUInt32BE(16)).toBeGreaterThanOrEqual(192);
+    expect(brandLogoBuf.readUInt32BE(20)).toBeGreaterThanOrEqual(192);
   });
 
   it("wxs/pricing.wxs computes tier match, integer-cents total, next-tier savings and cap state", () => {

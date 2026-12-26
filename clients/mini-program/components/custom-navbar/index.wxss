@@ -39,7 +39,11 @@
   height: 56rpx;
   border-radius: 14rpx;
   flex-shrink: 0;
+  overflow: hidden;
+  box-sizing: border-box;
   background-color: var(--white-alpha-16);
+  border: 2rpx solid var(--white-alpha-45);
+  box-shadow: 0 4rpx 12rpx var(--orange-shadow-dark-18);
 }
 
 .jf-home-copy {

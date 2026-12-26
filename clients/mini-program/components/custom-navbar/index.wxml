@@ -13,7 +13,7 @@
           wx:if="{{!brandImgError}}"
           class="jf-home-cube"
           src="/assets/flagship/brand-cube.png"
-          mode="aspectFit"
+          mode="aspectFill"
           binderror="onBrandImgError"
         />
         <view class="jf-home-copy">
