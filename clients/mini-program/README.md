@@ -13,12 +13,12 @@
   - `pages/orders/index`（订单中心：5 Tab、3 态待付款合并、防竞态分页保护、`#597` 退款冻结屏蔽提货码、`#641` 切号重置）
   - `pages/mine/index`（我的：VIP 工作台、4 列看板、常购清单步长对齐复购 `frequentCart.js`、云端收藏、微信手机号可选绑定、PC 账密绑定/改密与注销）
 - **3 个按需加载分包**（`subpackages/`）：
-  - `catalog` 分包：`pages/detail/index`（批发阶梯价 WXS 滑块 + 清仓瑕疵锚点/子资产分摊/WXS 议价抽屉 + 店铺税票政策披露）、`pages/clearance/index`（企业清仓专场）、`pages/shop/index`（源头店铺主页与税票摘要）
+  - `catalog` 分包：`pages/detail/index`（批发阶梯价节流滑块 + 清仓瑕疵锚点/子资产分摊/议价抽屉 + 店铺税票政策披露）、`pages/clearance/index`（企业清仓专场）、`pages/shop/index`（源头店铺主页与税票摘要）
   - `trade` 分包：`pages/checkout/index`（`POST /api/buyer/checkout-context` 云端结算上下文、重型清仓自提点白名单、防重锁单 `txRecovery.js`）、`pages/order/index`（支付倒计时、`< ¥2,000` 对公转账拦截、8 位提货码、物流轨迹、《采购确认单》）、`pages/approval/index`（`POST /api/buyer/approval-sheet` 采购预算报批单）
   - `service` 分包：`pages/aftersales/index`（退货退款、定额折价协商赔偿、部分子资产退赔 `PARTIAL_ASSET_RETURN`、证据上传防取消误报）、`pages/invoices/index`（13% 数电专票/普票净额拆算预览、抬头档案、卖家不支持类型隔离）、`pages/quotes/index`（清仓议价单与到仓看货预约 `enrich=true` 实时过期）、`pages/addresses/index`（云端收货地址簿）、`pages/login/index`（动态能力副标题、密码空格原样保留）、`pages/privacy/index`（隐私授权引导页）
 - **公共组件与 WXS 引擎**：
-  - `components/`：`custom-navbar`、`fly-cart-orb`、`page-skeleton`、`seller-badge`、`state-panel`
-  - `wxs/pricing.wxs`：60fps 阶梯批价匹配、整数分汇总与下一阶梯立省计算
+  - `components/`：`custom-navbar`、`fly-cart-orb`、`jf-icon`（离线 SVG 图标）、`jf-price`、`jf-product-card`、`page-skeleton`、`seller-badge`、`state-panel`
+  - `wxs/pricing.wxs`：视图层阶梯批价匹配、整数分汇总与下一阶梯立省计算
   - `wxs/bargain.wxs`：整数折扣、省钱额与 `[22, 97]` 区间成交率计算
   - `utils/routes.js`：统一路由常量、12 条旧平铺路径无损 `normalizeRoute` 映射、Tab 意图总线、10 宫格配置与商品兜底图解析
 
@@ -28,7 +28,7 @@
 
 | 接口 | 方法 | 用途 |
 | --- | --- | --- |
-| `/api/buyer/portal-home` | `GET` | 旗舰首页 CQRS 聚合（轮播、10 宫格、双轨计数、限时特价、热销榜、快捷复购） |
+| `/api/portal/home` | `GET` | 旗舰首页 CQRS 聚合（轮播、10 宫格、双轨计数、限时特价、热销榜、快捷复购） |
 | `/api/buyer/checkout-context` | `POST` | 单次拉取云端结算上下文（商品、重型清仓自提点、云端地址、税票政策） |
 | `/api/buyer/approval-sheet` | `POST` | 试算并生成《企业采购预算报批单》（账税守恒含不含税拆分） |
 | `/api/buyer/addresses` | `GET` | 云端收货地址簿查询（配合 `buyer.addressSave` / `buyer.addressDelete`） |
