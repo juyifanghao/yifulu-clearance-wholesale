@@ -986,7 +986,7 @@ test("#611: nextExpiryDelayMs multi-hop cap and order/quotes expiry clocks recom
   }
 });
 
-test("category pull-down refresh preserves kingkongCategories, DISPLAY, EQUIPMENT->DIGITAL, and listingCount badges", async () => {
+test("category pull-down refresh preserves kingkongCategories, DISPLAY, EQUIPMENT, GENERAL, and listingCount badges", async () => {
   const api = require(path.join(mpRoot, "utils/api.js"));
   const origRequest = api.request;
   const origPortalHome = api.portalHome;
@@ -1016,27 +1016,33 @@ test("category pull-down refresh preserves kingkongCategories, DISPLAY, EQUIPMEN
     page.onLoad({});
     await flushPromises();
     assert.equal(portalCalls, 1);
-    assert.equal(page.data.categories.length, 11);
+    assert.equal(page.data.categories.length, 13);
     const beforeAll = page.data.categories.find((c) => c.canonicalCode === "ALL");
-    const beforeDigital = page.data.categories.find((c) => c.canonicalCode === "DIGITAL");
+    const beforeEquipment = page.data.categories.find((c) => c.canonicalCode === "EQUIPMENT");
+    const beforeGeneral = page.data.categories.find((c) => c.canonicalCode === "GENERAL");
     const beforeDisplay = page.data.categories.find((c) => c.canonicalCode === "DISPLAY");
     assert.equal(beforeAll.count, 8);
-    assert.equal(beforeDigital.code, "EQUIPMENT");
-    assert.equal(beforeDigital.count, 2);
+    assert.equal(beforeEquipment.code, "EQUIPMENT");
+    assert.equal(beforeEquipment.name, "商用设备");
+    assert.equal(beforeEquipment.count, 2);
+    assert.equal(beforeGeneral.code, "GENERAL");
+    assert.equal(beforeGeneral.name, "日用百货");
+    assert.equal(beforeGeneral.count, 2);
     assert.equal(beforeDisplay.count, 2);
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "DIGITAL"), undefined);
 
     page.setData({
       activeCategoryCode: "HARDWARE",
-      activeCategoryName: "五金机电",
+      activeCategoryName: "五金工具",
       activeSideScrollId: "cat_side_HARDWARE",
     });
 
     await page.onPullDownRefresh();
     await flushPromises();
     assert.equal(portalCalls, 2);
-    assert.equal(page.data.categories.length, 11);
+    assert.equal(page.data.categories.length, 13);
     assert.equal(page.data.categories.find((c) => c.canonicalCode === "ALL").count, 8);
-    assert.equal(page.data.categories.find((c) => c.canonicalCode === "DIGITAL").code, "EQUIPMENT");
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "EQUIPMENT").code, "EQUIPMENT");
     assert.equal(page.data.categories.find((c) => c.canonicalCode === "DISPLAY").count, 2);
     assert.equal(page.data.activeCategoryCode, "HARDWARE");
     assert.ok(!requestedPaths.some((p) => p.startsWith("/api/categories?scene=")));
@@ -1047,7 +1053,7 @@ test("category pull-down refresh preserves kingkongCategories, DISPLAY, EQUIPMEN
     await flushPromises();
     assert.equal(portalCalls, 3);
     assert.equal(page.data.categories.find((c) => c.canonicalCode === "DISPLAY").count, 2);
-    assert.equal(page.data.categories.find((c) => c.canonicalCode === "DIGITAL").code, "EQUIPMENT");
+    assert.equal(page.data.categories.find((c) => c.canonicalCode === "EQUIPMENT").code, "EQUIPMENT");
     assert.equal(page.data.categories.find((c) => c.canonicalCode === "HARDWARE").count, 2);
   } finally {
     api.request = origRequest;

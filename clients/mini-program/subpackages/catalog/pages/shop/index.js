@@ -15,7 +15,7 @@ function buildTaxText(shop) {
   if (!tp) {
     return shop && shop.sellerType === "SELF_OPERATED"
       ? "支持开具 13% 增值税专票 / 普票"
-      : "开票规则请联系商家客服确认";
+      : "开票规则请联系自营客服确认";
   }
   const types = Array.isArray(tp.supportedInvoiceTypes)
     ? tp.supportedInvoiceTypes
@@ -27,7 +27,7 @@ function buildTaxText(shop) {
   if (hasSpecial && hasNormal) return "支持 13% 增值税专票及电子普票";
   if (hasSpecial) return "支持开具 13% 增值税专票";
   if (hasNormal) return "支持开具增值税电子普票";
-  return "支持合规票据对接（详询商家）";
+  return "支持合规票据对接（详询自营客服）";
 }
 
 function decorateShopItem(raw, names) {
@@ -168,7 +168,7 @@ Page({
         decorateShopItem(raw, this.data.names),
       );
       const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
-      const rawItems = isFirst ? rows : prevRaw.concat(rows);
+      const rawItems = ui.routes.markMultiSpecItems(isFirst ? rows : prevRaw.concat(rows));
       this._rawItems = rawItems;
       this.setData({
         items: rawItems,
@@ -225,7 +225,10 @@ Page({
     if (!id) return;
     const item = detail.item || (this.data.items || []).find((x) => x.id === id);
     if (!item) return;
-    const multiSku = Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1;
+    const multiSku = Boolean(
+      (Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
+        item.multiSpec,
+    );
     if (item.isClearance || item.soldOut || multiSku) {
       ui.go(ui.routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(String(id)));
       return;
@@ -267,7 +270,10 @@ Page({
     if (!id) return;
     const item = (this.data.items || []).find((x) => x.id === id);
     if (!item) return;
-    const multiSku = Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1;
+    const multiSku = Boolean(
+      (Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
+        item.multiSpec,
+    );
     if (item.isClearance || item.soldOut || multiSku) {
       ui.go(ui.routes.ROUTES.DETAIL + "?id=" + encodeURIComponent(String(id)));
       return;

@@ -1,7 +1,7 @@
 <view class="page-shell cl-page">
   <!-- 顶部深靛蓝旗舰 Banner -->
   <view class="cl-hero">
-    <view class="cl-hero-badge">资产处置官方通道</view>
+    <view class="cl-hero-badge">官方自营 · 支持13%专票 · 资产处置通道</view>
     <view class="cl-hero-title">企业清仓 · 资产整批处置专场</view>
     <view class="cl-sell-row">
       <view class="cl-sell-item">

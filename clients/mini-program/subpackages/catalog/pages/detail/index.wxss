@@ -1,5 +1,5 @@
 .detail-page {
-  padding-bottom: calc(188rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(200rpx + env(safe-area-inset-bottom));
 }
 
 .state-wrap {
@@ -67,7 +67,7 @@
 
 /* Wholesale red price banner */
 .ws-price-banner {
-  background: linear-gradient(135deg, var(--red-price) 0%, var(--orange-main) 100%);
+  background: linear-gradient(135deg, #D91E18 0%, #DF4309 100%);
   color: var(--white);
   padding: 24rpx 28rpx 22rpx;
 }
@@ -112,7 +112,7 @@
 .banner-pill {
   padding: 6rpx 14rpx;
   border-radius: 8rpx;
-  background-color: var(--white-alpha-20);
+  background-color: rgba(15, 23, 42, 0.22);
   color: var(--white);
   font-size: 22rpx;
   font-weight: 600;
@@ -440,8 +440,8 @@ button.qty-btn.qty-btn-disabled {
   position: absolute;
   left: 20rpx;
   bottom: 22rpx;
-  padding: 8rpx 16rpx;
-  border-radius: 10rpx;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
   background-color: var(--slate-alpha-78);
   color: var(--white);
   font-size: 21rpx;
@@ -725,6 +725,80 @@ button.qty-btn.qty-btn-disabled {
   flex-shrink: 0;
 }
 
+/* Self-operated guarantee card */
+.guarantee-card {
+  background: linear-gradient(180deg, var(--orange-tint-3) 0%, var(--bg-card) 120rpx);
+  border: 1rpx solid var(--orange-tint-border);
+}
+
+.guarantee-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding-bottom: 16rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.guarantee-badge {
+  padding: 4rpx 12rpx;
+  border-radius: var(--radius-tag);
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
+  color: var(--white);
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
+.guarantee-title {
+  font-size: 28rpx;
+  font-weight: 800;
+  color: var(--text-1);
+}
+
+.guarantee-list {
+  margin-top: 16rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.guarantee-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+}
+
+.guarantee-dot {
+  width: 12rpx;
+  height: 12rpx;
+  margin-top: 12rpx;
+  border-radius: 50%;
+  background-color: var(--orange-main);
+  flex-shrink: 0;
+}
+
+.guarantee-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.guarantee-item-title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: var(--text-1);
+  line-height: 1.35;
+}
+
+.guarantee-item-desc {
+  font-size: 22rpx;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
 .bottom-spacer {
   height: 24rpx;
 }
@@ -732,8 +806,8 @@ button.qty-btn.qty-btn-disabled {
 /* Fixed bottom bar */
 .detail-bottom-bar {
   justify-content: space-between;
-  padding-top: 8rpx;
-  padding-bottom: calc(8rpx + env(safe-area-inset-bottom));
+  padding-top: 14rpx;
+  padding-bottom: calc(14rpx + env(safe-area-inset-bottom));
   gap: 12rpx;
 }
 

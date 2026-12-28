@@ -51,7 +51,10 @@
     />
   </view>
   <view class="jfpc-row-info">
-    <text class="jfpc-row-title ellipsis-2">{{item.title}}</text>
+    <view class="jfpc-row-title ellipsis-2">
+      <seller-badge wx:if="{{item.sellerType}}" class="jfpc-title-badge" source="{{item}}" />
+      <text>{{item.title}}</text>
+    </view>
     <view class="jfpc-row-tags">
       <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-indigo">实拍验货</text>
       <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-emerald">可议价</text>
@@ -77,7 +80,24 @@
         <view class="jfpc-bid-btn {{item.soldOut ? 'jfpc-bid-btn-out' : ''}}">{{item.soldOut ? '已售罄' : '议价'}}</view>
       </view>
       <view
-        wx:if="{{!item.isClearance}}"
+        wx:elif="{{item.soldOut}}"
+        class="jfpc-soldout-hit"
+        catchtap="onTapNoop"
+        aria-disabled="true"
+      >
+        <view class="jfpc-bid-btn jfpc-bid-btn-out">已售罄</view>
+      </view>
+      <view
+        wx:elif="{{(item.siblingSkus && item.siblingSkus.length > 1) || item.multiSpec}}"
+        class="jfpc-spec-hit"
+        hover-class="tap-scale"
+        catchtap="onTapOpen"
+        aria-label="选规格"
+      >
+        <view class="jfpc-spec-btn">选规格</view>
+      </view>
+      <view
+        wx:else=""
         class="jfpc-add-hit"
         hover-class="tap-scale"
         catchtap="onTapAdd"
@@ -110,7 +130,10 @@
     />
   </view>
   <view class="jfpc-grid-info">
-    <text class="jfpc-grid-title ellipsis-2">{{item.title}}</text>
+    <view class="jfpc-grid-title ellipsis-2">
+      <seller-badge wx:if="{{item.sellerType}}" class="jfpc-title-badge" source="{{item}}" />
+      <text>{{item.title}}</text>
+    </view>
     <view class="jfpc-row-tags">
       <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-indigo">实拍验货</text>
       <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-emerald">可议价</text>
@@ -135,7 +158,24 @@
         <view class="jfpc-bid-btn {{item.soldOut ? 'jfpc-bid-btn-out' : ''}}">{{item.soldOut ? '已售罄' : '议价'}}</view>
       </view>
       <view
-        wx:if="{{!item.isClearance}}"
+        wx:elif="{{item.soldOut}}"
+        class="jfpc-soldout-hit"
+        catchtap="onTapNoop"
+        aria-disabled="true"
+      >
+        <view class="jfpc-bid-btn jfpc-bid-btn-out">已售罄</view>
+      </view>
+      <view
+        wx:elif="{{(item.siblingSkus && item.siblingSkus.length > 1) || item.multiSpec}}"
+        class="jfpc-spec-hit"
+        hover-class="tap-scale"
+        catchtap="onTapOpen"
+        aria-label="选规格"
+      >
+        <view class="jfpc-spec-btn">选规格</view>
+      </view>
+      <view
+        wx:else=""
         class="jfpc-add-hit"
         hover-class="tap-scale"
         catchtap="onTapAdd"

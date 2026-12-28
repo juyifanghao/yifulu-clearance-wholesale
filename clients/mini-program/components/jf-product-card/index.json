@@ -2,6 +2,7 @@
   "component": true,
   "usingComponents": {
     "t-icon": "/components/jf-icon/index",
-    "jf-price": "/components/jf-price/index"
+    "jf-price": "/components/jf-price/index",
+    "seller-badge": "/components/seller-badge/index"
   }
 }

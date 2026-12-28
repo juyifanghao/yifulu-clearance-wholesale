@@ -6,7 +6,7 @@
 const SELLER_TYPE_LABELS = {
   SELF_OPERATED: "自营",
   FACTORY: "源头工厂",
-  MERCHANT: "入驻商家",
+  MERCHANT: "精选直供",
 };
 function resolveBadge(source) {
   const code = source && source.sellerType;

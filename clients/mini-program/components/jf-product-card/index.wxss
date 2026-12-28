@@ -36,8 +36,16 @@
   padding: 2rpx 10rpx;
   border-radius: var(--radius-tag);
   line-height: 1.3;
+  max-width: 176rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.jfpc-title-badge {
+  display: inline;
+  vertical-align: middle;
 }
 
 .jfpc-tag-orange {
@@ -127,6 +135,32 @@
 .jfpc-bid-btn-out {
   background: var(--bg-input);
   color: var(--text-3);
+}
+
+.jfpc-soldout-hit,
+.jfpc-spec-hit {
+  min-height: 88rpx;
+  margin: -20rpx -10rpx -20rpx 0;
+  padding: 0 10rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.jfpc-spec-btn {
+  height: 50rpx;
+  padding: 0 18rpx;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
+  box-shadow: var(--shadow-orange);
+  color: var(--white);
+  font-size: 22rpx;
+  font-weight: 700;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Mode 1: Flash card (244rpx horizontal scroll) */
@@ -252,7 +286,7 @@
 .jfpc-grid-thumb {
   position: relative;
   width: 100%;
-  height: 268rpx;
+  height: 336rpx;
   background-color: var(--bg-muted);
   overflow: hidden;
 }
@@ -270,7 +304,9 @@
   margin: -18rpx -16rpx -18rpx 0;
 }
 
-.jfpc-grid-info .jfpc-bid-hit {
+.jfpc-grid-info .jfpc-bid-hit,
+.jfpc-grid-info .jfpc-soldout-hit,
+.jfpc-grid-info .jfpc-spec-hit {
   margin: -18rpx -10rpx -18rpx 0;
 }
 
@@ -279,5 +315,5 @@
   font-weight: 700;
   color: var(--text-1);
   line-height: 1.38;
-  min-height: 70rpx;
+  min-height: 72rpx;
 }
