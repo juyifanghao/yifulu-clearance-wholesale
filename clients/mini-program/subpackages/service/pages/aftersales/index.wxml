@@ -301,7 +301,7 @@
           hover-class="tap-scale"
           data-id="{{item.id}}"
           bindtap="onOpenDisputeModal"
-        >平台介入</button>
+        >申请客服复核</button>
         <button
           wx:if="{{item.canWithdraw}}"
           class="btn-ghost btn-sm af-act-btn"
@@ -349,11 +349,11 @@
       </view>
       <view class="jf-form-row">
         <text class="jf-form-label">物流公司</text>
-        <input class="jf-form-input" data-field="carrier" maxlength="80" value="{{returnCarrier}}" bindinput="onFormInput" />
+        <input class="jf-form-input" data-field="returnCarrier" maxlength="80" value="{{returnCarrier}}" bindinput="onFormInput" />
       </view>
       <view class="jf-form-row">
         <text class="jf-form-label">物流单号</text>
-        <input class="jf-form-input tnum" placeholder="请输入运单号" data-field="trackingNo" maxlength="100" value="{{returnTrackingNo}}" bindinput="onFormInput" />
+        <input class="jf-form-input tnum" placeholder="请输入运单号" data-field="returnTrackingNo" maxlength="100" value="{{returnTrackingNo}}" bindinput="onFormInput" />
       </view>
       <button class="btn-primary-orange btn-block af-modal-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitReturn">确认提交回寄信息</button>
     </view>
@@ -389,7 +389,7 @@
     </view>
   </t-popup>
 
-  <!-- 平台介入抽屉 -->
+  <!-- 客服复核抽屉 -->
   <t-popup
     visible="{{disputeModalOpen}}"
     placement="bottom"
@@ -398,18 +398,18 @@
   >
     <view class="sheet-panel" catchtap="onStopProp">
       <view class="flex-between af-sheet-head">
-        <text class="jf-section-title">申请平台介入</text>
+        <text class="jf-section-title">申请客服复核</text>
         <button class="af-sheet-close" bindtap="onCloseDisputeModal">×</button>
       </view>
       <textarea
         class="af-textarea"
-        placeholder="说明争议原因与诉求"
+        placeholder="请说明售后问题与处理诉求"
         maxlength="1000"
         data-field="disputeReason"
         value="{{disputeReason}}"
         bindinput="onFormInput"
       />
-      <button class="btn-primary-orange btn-block af-modal-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitDispute">提交介入申请</button>
+      <button class="btn-primary-orange btn-block af-modal-btn" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitDispute">提交复核申请</button>
     </view>
   </t-popup>
 </view>

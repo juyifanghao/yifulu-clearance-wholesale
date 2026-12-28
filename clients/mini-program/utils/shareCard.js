@@ -8,7 +8,7 @@ const brand = require("../generated/brand");
 const CONDITION_LABELS = {
   NEW_OVERSTOCK: "全新尾货",
   DISPLAY_SAMPLE: "展示样品",
-  USED_EQUIPMENT: "二手设备",
+  USED_EQUIPMENT: "库存整备设备",
   MIXED_ASSETS: "组合尾货",
   OTHER: "其他成色",
 };

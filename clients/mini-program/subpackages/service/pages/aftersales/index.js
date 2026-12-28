@@ -874,7 +874,7 @@ Page({
   async onSubmitDispute() {
     const reason = String(this.data.disputeReason || "").trim();
     if (!reason) {
-      wx.showToast({ title: "请填写申请平台介入说明", icon: "none" });
+      wx.showToast({ title: "请填写客服复核说明", icon: "none" });
       return;
     }
     await ui.run(this, async () => {
@@ -883,7 +883,7 @@ Page({
         reason,
       });
       this.setData({ disputeModalOpen: false });
-      wx.showToast({ title: "已升级平台介入", icon: "success" });
+      wx.showToast({ title: "已提交客服复核", icon: "success" });
       await this.loadCases();
     });
   },

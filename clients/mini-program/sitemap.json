@@ -7,19 +7,19 @@
     },
     {
       "action": "allow",
-      "page": "pages/clearance/index"
+      "page": "pages/category/index"
     },
     {
       "action": "allow",
-      "page": "pages/wholesale/index"
+      "page": "subpackages/catalog/pages/clearance/index"
     },
     {
       "action": "allow",
-      "page": "pages/detail/index"
+      "page": "subpackages/catalog/pages/detail/index"
     },
     {
       "action": "allow",
-      "page": "pages/shop/index"
+      "page": "subpackages/catalog/pages/shop/index"
     },
     {
       "action": "disallow",
