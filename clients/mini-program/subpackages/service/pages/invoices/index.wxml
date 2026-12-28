@@ -295,10 +295,28 @@
           <text class="jf-form-label">收票邮箱</text>
           <input class="jf-form-input" data-field="email" value="{{requestForm.email}}" bindinput="onRequestFieldInput" />
         </view>
+        <view wx:if="{{requestForm.invoiceType === 'SPECIAL'}}">
+          <view class="jf-form-row">
+            <text class="jf-form-label">开户银行</text>
+            <input class="jf-form-input" placeholder="必填" data-field="bankName" value="{{requestForm.bankName}}" bindinput="onRequestFieldInput" />
+          </view>
+          <view class="jf-form-row">
+            <text class="jf-form-label">银行账号</text>
+            <input class="jf-form-input tnum" placeholder="必填" data-field="bankAccount" value="{{requestForm.bankAccount}}" bindinput="onRequestFieldInput" />
+          </view>
+          <view class="jf-form-row">
+            <text class="jf-form-label">注册地址</text>
+            <input class="jf-form-input" placeholder="必填" data-field="registerAddress" value="{{requestForm.registerAddress}}" bindinput="onRequestFieldInput" />
+          </view>
+          <view class="jf-form-row">
+            <text class="jf-form-label">注册电话</text>
+            <input class="jf-form-input tnum" placeholder="必填" data-field="registerPhone" value="{{requestForm.registerPhone}}" bindinput="onRequestFieldInput" />
+          </view>
+        </view>
       </view>
 
       <view wx:if="{{sheetError}}" class="inv-inline-err">{{sheetError}}</view>
-      <view wx:if="{{requestError}}" class="inv-inline-err">{{requestError}}</view>
+      <view wx:elif="{{requestError}}" class="inv-inline-err">{{requestError}}</view>
       <button class="btn-primary-orange btn-block inv-modal-submit" hover-class="tap-scale" disabled="{{busy}}" bindtap="onSubmitInvoiceRequest">提交开票申请</button>
     </scroll-view>
   </t-popup>

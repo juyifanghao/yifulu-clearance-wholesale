@@ -16,11 +16,13 @@
         </view>
         <view wx:if="{{maskedPhone}}" class="mine-hero-sub tnum">已绑定手机 {{maskedPhone}} · 享13%专票直开</view>
         <view wx:elif="{{!maskedPhone}}" class="mine-phone-row">
-          <button
+          <view
             class="mine-phone-btn"
-            open-type="getPhoneNumber"
-            bindgetphonenumber="onBindPhone"
-          >一键授权绑定微信手机号</button>
+            hover-class="tap-fade"
+            data-url="/subpackages/service/pages/addresses/index"
+            data-auth="1"
+            bindtap="onNavService"
+          >管理收货地址与联系电话 ›</view>
         </view>
       </view>
 
@@ -84,7 +86,7 @@
     <view wx:elif="{{frequentLoading && !frequentItems.length}}" class="text-3 mine-inline-loading">常购清单加载中…</view>
     <view wx:elif="{{!frequentItems.length}}" class="mine-empty-inline">
       <text class="text-3">暂无常购商品</text>
-      <navigator class="mine-empty-link" url="{{emptyBrowseUrl}}">{{emptyBrowseText}}</navigator>
+      <view class="mine-empty-link" data-url="{{emptyBrowseUrl}}" data-auth="0" bindtap="onNavService">{{emptyBrowseText}}</view>
     </view>
 
     <view wx:elif="{{frequentItems.length}}" class="mine-freq-list">
@@ -234,7 +236,7 @@
         <t-icon name="lock-on" size="38rpx" color="#374151" />
       </view>
       <view class="flex-1">
-        <view class="mine-menu-label">PC端账号绑定 / 修改密码</view>
+        <view class="mine-menu-label">采购账号与密码设置</view>
         <view class="mine-menu-desc">{{hasPcLogin ? '已绑定' : '未绑定'}}</view>
       </view>
       <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
@@ -308,7 +310,7 @@
         </view>
         <block wx:else="">
         <view wx:if="{{pwdMode === 'bind'}}" class="jf-form-row">
-          <text class="jf-form-label">PC 登录名</text>
+          <text class="jf-form-label">采购登录账号</text>
           <input
             class="jf-form-input"
             placeholder="4-32位字母/数字/_.-"

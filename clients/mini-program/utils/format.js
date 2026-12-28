@@ -84,7 +84,7 @@ const labels = {
   COUNTER_OFFERED: "商家已还价 · 待确认",
   APPROVED: "退款处理中",
   REJECTED: "商家已驳回",
-  DISPUTED: "平台客服介入中",
+  DISPUTED: "客服复核中",
   REFUNDING: "原路退款中",
   REFUNDED: "已退款",
   WITHDRAWN: "已撤回",
@@ -162,7 +162,7 @@ const enums = {
   condition: {
     NEW_OVERSTOCK: "全新尾货",
     DISPLAY_SAMPLE: "展示样品",
-    USED_EQUIPMENT: "二手设备",
+    USED_EQUIPMENT: "库存整备设备",
     MIXED_ASSETS: "组合尾货",
     OTHER: "其他成色",
   },

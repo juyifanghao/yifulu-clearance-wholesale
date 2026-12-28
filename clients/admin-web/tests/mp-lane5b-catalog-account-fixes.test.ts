@@ -348,7 +348,7 @@ describe("Lane 5B: 小程序登录、隐私文案、详情税票披露、分享�
     const expectedEnums: Array<[string, string]> = [
       ["NEW_OVERSTOCK", "全新尾货"],
       ["DISPLAY_SAMPLE", "展示样品"],
-      ["USED_EQUIPMENT", "二手设备"],
+      ["USED_EQUIPMENT", "库存整备设备"],
       ["MIXED_ASSETS", "组合尾货"],
       ["OTHER", "其他成色"],
     ];

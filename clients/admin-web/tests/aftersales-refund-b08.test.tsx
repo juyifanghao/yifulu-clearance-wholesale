@@ -836,7 +836,7 @@ describe("B08 #464: WeChat Mini-Program unshipped partial refund freight guard &
     );
     const textareaMatches = wxml.match(/<textarea\b[^>]*maxlength="1000"/g) ?? [];
     expect(textareaMatches.length).toBe(2);
-    expect(wxml).toMatch(/data-field="carrier"[^>]*maxlength="80"/);
-    expect(wxml).toMatch(/data-field="trackingNo"[^>]*maxlength="100"/);
+    expect(wxml).toMatch(/data-field="returnCarrier"[^>]*maxlength="80"/);
+    expect(wxml).toMatch(/data-field="returnTrackingNo"[^>]*maxlength="100"/);
   });
 });
