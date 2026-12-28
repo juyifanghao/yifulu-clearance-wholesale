@@ -21,6 +21,7 @@
   <view wx:if="{{!loggedIn}}" class="orders-state-wrap">
     <state-panel
       title="登录后查看订单"
+      desc="登录后可查看自营仓提货核销码、物流进度与 13% 数电专票"
       actionText="微信一键登录"
       bindaction="goLogin"
     />
@@ -137,7 +138,7 @@
             >子资产退差</button>
             <button
               wx:if="{{item.canOpenInvoice}}"
-              class="btn-emerald btn-sm"
+              class="ord-btn-outline btn-sm"
               hover-class="tap-scale"
               data-id="{{item.id}}"
               bindtap="goInvoices"

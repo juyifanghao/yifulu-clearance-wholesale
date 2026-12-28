@@ -47,8 +47,10 @@
   content: "";
   position: absolute;
   bottom: 0;
-  left: 20%;
-  right: 20%;
+  width: 44rpx;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
   height: 5rpx;
   border-radius: 4rpx;
   background: linear-gradient(90deg, var(--orange-bright) 0%, var(--orange-main) 100%);
@@ -226,6 +228,35 @@ button.ord-copy-btn {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 12rpx;
+}
+
+.ord-actions-row .btn-sm {
+  min-height: 62rpx;
+  height: 62rpx;
+  padding: 0 26rpx;
+}
+
+button.ord-btn-outline {
+  margin: 0;
+  width: auto;
+  min-height: 62rpx;
+  height: 62rpx;
+  padding: 0 24rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  line-height: 1.2;
+  border-radius: 999rpx;
+  color: var(--text-1);
+  background: var(--bg-card);
+  border: 1rpx solid var(--slate-300);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+button.ord-btn-outline::after {
+  border: none;
 }
 
 .ord-quote-body {

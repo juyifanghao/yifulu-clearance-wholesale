@@ -1,7 +1,7 @@
 {
   "navigationBarTitleText": "采购账号登录",
-  "navigationBarBackgroundColor": "#FFFFFF",
-  "navigationBarTextStyle": "black",
+  "navigationBarBackgroundColor": "#F35B14",
+  "navigationBarTextStyle": "white",
   "backgroundColor": "#F5F6F8",
   "usingComponents": {
     "state-panel": "/components/state-panel/index",

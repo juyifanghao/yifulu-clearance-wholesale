@@ -196,12 +196,21 @@ function buildCartViewState(cart) {
     });
   }
 
+  const selectedGroups = validGroups.filter((g) => g.selectedCount > 0);
   const allChecked =
     totalValidLineCount > 0 && totalSelectedCount === totalValidLineCount;
+  let canOpenSplitCheckout = false;
   if (totalSelectedCount === 0) {
     checkoutBlockedHint = "请先勾选要结算的商品";
   } else if (selectedMerchantIds.length > 1) {
-    checkoutBlockedHint = "单次结算仅支持同一商家，请取消其他商家勾选";
+    const hasCheckoutable = selectedGroups.some((g) => g.canCheckout);
+    if (hasCheckoutable) {
+      canSubmitCheckout = true;
+      canOpenSplitCheckout = true;
+      checkoutBlockedHint = "已选多个发货批次，点击去结算可分批提交";
+    } else {
+      checkoutBlockedHint = "所选批次暂未满足起订量/混批门槛或库存不足";
+    }
   } else {
     const targetGroup = validGroups.find((g) => g.merchantId === selectedMerchantIds[0]);
     if (targetGroup && !targetGroup.canCheckout) {
@@ -226,8 +235,11 @@ function buildCartViewState(cart) {
     selectedGoodsDec: totalParts.dec,
     allChecked,
     canSubmitCheckout,
+    canOpenSplitCheckout,
     checkoutBlockedHint,
     singleMerchantSelected: selectedMerchantIds.length === 1,
+    splitCheckoutGroups: selectedMerchantIds.length > 1 ? selectedGroups : [],
+    splitCheckoutOpen: false,
     hasMixedBanner: Boolean(primaryMixedBanner),
     isEmpty: validGroups.length === 0 && invalidLines.length === 0,
   };
@@ -255,8 +267,11 @@ Page({
     selectedGoodsDec: ".00",
     allChecked: false,
     canSubmitCheckout: false,
+    canOpenSplitCheckout: false,
     checkoutBlockedHint: "",
     singleMerchantSelected: false,
+    splitCheckoutOpen: false,
+    splitCheckoutGroups: [],
     isEmpty: true,
     deleteMode: false,
   },
@@ -280,6 +295,9 @@ Page({
         selectedGoodsDec: ".00",
         allChecked: false,
         canSubmitCheckout: false,
+        canOpenSplitCheckout: false,
+        splitCheckoutOpen: false,
+        splitCheckoutGroups: [],
         isEmpty: true,
       });
       return;
@@ -573,6 +591,56 @@ Page({
     ui.go("/pages/checkout/index");
   },
 
+  getSelectedMerchantGroups() {
+    return (this.data.groups || []).filter((g) => {
+      if (!g) return false;
+      if (typeof g.selectedCount === "number") return g.selectedCount > 0;
+      return (g.lines || []).some((l) => l && l.selected && !l.isInvalid);
+    });
+  },
+
+  onSplitCheckoutVisibleChange(e) {
+    const visible = Boolean(e && e.detail && e.detail.visible);
+    if (!visible) {
+      this.setData({ splitCheckoutOpen: false });
+    }
+  },
+
+  closeSplitCheckout() {
+    this.setData({ splitCheckoutOpen: false });
+  },
+
+  onCheckoutSingleGroup(e) {
+    if (!api.requireLogin(routes.ROUTES.CART)) return;
+    const merchantId =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.merchantId) ||
+      "";
+    const group = (this.data.groups || []).find((g) => g.merchantId === merchantId);
+    if (!group) return;
+    if (!group.canCheckout) {
+      wx.showToast({
+        title: group.checkoutHint || "该批次暂不满足结算条件",
+        icon: "none",
+      });
+      return;
+    }
+    const selections = (group.lines || [])
+      .filter((l) => l && l.selected && !l.isInvalid && !INVALID_STATUS_CODES.has(l.statusCode))
+      .map((l) => ({
+        listingId: l.listingId,
+        quantity: Number(l.quantity),
+        quotationId: l.quotationId || "",
+      }));
+    if (!selections.length) {
+      wx.showToast({ title: "该批次暂无可结算商品", icon: "none" });
+      return;
+    }
+    wx.setStorageSync(CHECKOUT_SELECTIONS_KEY, selections);
+    wx.setStorageSync(CHECKOUT_FROM_CART_KEY, true);
+    this.setData({ splitCheckoutOpen: false });
+    ui.go(routes.ROUTES.CHECKOUT);
+  },
+
   goCheckout() {
     if (!api.requireLogin(routes.ROUTES.CART)) return;
     const selections = this.collectSelectedSelections();
@@ -580,8 +648,19 @@ Page({
       wx.showToast({ title: "请先勾选需要结算的商品", icon: "none" });
       return;
     }
-    if (!this.data.singleMerchantSelected) {
-      wx.showToast({ title: "单次结算仅支持同一商家商品", icon: "none" });
+    const selectedGroups = this.getSelectedMerchantGroups();
+    if (selectedGroups.length > 1) {
+      if (!selectedGroups.some((g) => g.canCheckout)) {
+        wx.showToast({
+          title: this.data.checkoutBlockedHint || "所选批次暂不满足结算条件",
+          icon: "none",
+        });
+        return;
+      }
+      this.setData({
+        splitCheckoutOpen: true,
+        splitCheckoutGroups: selectedGroups,
+      });
       return;
     }
     if (!this.data.canSubmitCheckout) {

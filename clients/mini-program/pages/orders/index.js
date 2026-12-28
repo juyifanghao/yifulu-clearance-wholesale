@@ -255,7 +255,7 @@ Page({
     stateFilter: "",
     tabCounts: {},
     quoteBadge: 0,
-    quoteTargetUrl: "/pages/quotes/index",
+    quoteTargetUrl: routes.ROUTES.QUOTES,
     aftersalesBadge: 0,
     orders: [],
     items: [],
