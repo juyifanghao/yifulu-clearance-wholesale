@@ -12,27 +12,27 @@ function resolveHomeBrandSub(caps) {
 const SEARCH_DEBOUNCE_MS = 260;
 
 const FLAGSHIP_KINGKONG = Object.freeze([
-  { code: "OFFICE", name: "办公耗材", icon: "/assets/flagship/kk-office.png", keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"] },
-  { code: "DIGITAL", name: "数码设备", icon: "/assets/flagship/kk-digital.png", keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "设备", "复合机"] },
-  { code: "SAFETY", name: "劳保安防", icon: "/assets/flagship/kk-safety.png", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
-  { code: "HARDWARE", name: "五金机电", icon: "/assets/flagship/kk-hardware.png", keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承"] },
-  { code: "CLEAN", name: "清洁用品", icon: "/assets/flagship/kk-clean.png", keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"] },
-  { code: "LOGISTICS", name: "仓储物流", icon: "/assets/flagship/kk-logistics.png", keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"] },
-  { code: "PACKAGING", name: "包装材料", icon: "/assets/flagship/kk-packaging.png", keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
-  { code: "FURNITURE", name: "办公家具", icon: "/assets/flagship/kk-furniture.png", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
-  { code: "APPLIANCE", name: "家用电器", icon: "/assets/flagship/kk-appliance.png", keywords: ["家电", "饮水", "空调", "微波", "日用", "电器"] },
+  { code: "OFFICE", name: "办公文具", icon: "/assets/flagship/kk-office.png", keywords: ["办公", "文具", "打印", "复印", "硒鼓", "墨盒", "纸"] },
+  { code: "CLEAN", name: "个护家清", icon: "/assets/flagship/kk-clean.png", keywords: ["个护", "家清", "清洁", "保洁", "卫生", "洗涤", "消毒", "抽纸", "纸巾", "拖把", "垃圾袋"] },
+  { code: "GENERAL", name: "家居百货", icon: "/assets/flagship/kk-general.png", keywords: ["家居", "百货", "家纺", "床品", "四件套", "收纳", "日用"] },
+  { code: "APPLIANCE", name: "家用电器", icon: "/assets/flagship/kk-appliance.png", keywords: ["家电", "电器", "饮水", "水壶", "空调", "微波", "小家电"] },
+  { code: "PACKAGING", name: "包装耗材", icon: "/assets/flagship/kk-packaging.png", keywords: ["包装", "耗材", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
+  { code: "LOGISTICS", name: "仓储物流", icon: "/assets/flagship/kk-logistics.png", keywords: ["仓储", "物流", "货架", "托盘", "周转箱", "叉车", "手推车"] },
+  { code: "FURNITURE", name: "商用家具", icon: "/assets/flagship/kk-furniture.png", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
+  { code: "HARDWARE", name: "五金工具", icon: "/assets/flagship/kk-hardware.png", keywords: ["五金", "工具", "机电", "螺丝", "电机", "轴承"] },
+  { code: "SAFETY", name: "劳保防护", icon: "/assets/flagship/kk-safety.png", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
   { code: "ALL", name: "全部分类", icon: "/assets/flagship/kk-all.png", keywords: [] },
 ]);
 
 const HOT_KEYWORDS = Object.freeze([
-  "A4复印纸",
-  "硒鼓",
-  "劳保手套",
-  "口罩",
-  "货架",
-  "复合机",
-  "纸箱",
+  "A4打印纸",
+  "电热水壶",
+  "抽纸",
+  "封箱胶带",
+  "登机箱",
+  "四件套",
   "工学椅",
+  "手推车",
 ]);
 
 const FEED_TABS = Object.freeze([
@@ -59,12 +59,12 @@ const DEFAULT_BANNERS = Object.freeze([
     id: "bnr_wholesale_default",
     tag: "源头直供",
     title: "企业批采直降",
-    subtitle: "厂家一手货源 · 阶梯起批 · 混批更省",
+    subtitle: "自营严选货源 · 阶梯起批 · 混批更省",
     ctaText: "逛批发专场",
     targetScene: "WHOLESALE",
     targetCategory: "",
     listingId: "",
-    image: "/assets/flagship/hero-clearance.png",
+    image: "/assets/flagship/channel-wholesale.png",
     theme: "wholesale",
   },
 ]);
@@ -87,6 +87,19 @@ function buildKingkongList(backendList) {
       : FLAGSHIP_KINGKONG;
   const serverItems = Array.isArray(backendList) ? backendList : [];
   const usedServerCodes = new Set();
+  /** @type {Map<string, any>} */
+  const exactMatches = new Map();
+
+  for (const slot of FLAGSHIP_KINGKONG) {
+    if (slot.code === "ALL") continue;
+    const exact = serverItems.find(
+      (s) => s && String(s.code || "").toUpperCase() === slot.code && !usedServerCodes.has(s.code),
+    );
+    if (exact) {
+      usedServerCodes.add(exact.code);
+      exactMatches.set(slot.code, exact);
+    }
+  }
 
   return FLAGSHIP_KINGKONG.map((slot) => {
     if (slot.code === "ALL") {
@@ -98,18 +111,16 @@ function buildKingkongList(backendList) {
       };
     }
     const routeFallback = fallbackList.find((r) => r.code === slot.code);
-    let matched = serverItems.find(
-      (s) => s && String(s.code || "").toUpperCase() === slot.code && !usedServerCodes.has(s.code),
-    );
+    let matched = exactMatches.get(slot.code) || null;
     if (!matched) {
       matched = serverItems.find((s) => {
         if (!s || !s.code || usedServerCodes.has(s.code)) return false;
         const name = String(s.name || "");
         return slot.keywords.some((kw) => name.includes(kw));
       });
-    }
-    if (matched) {
-      usedServerCodes.add(matched.code);
+      if (matched) {
+        usedServerCodes.add(matched.code);
+      }
     }
     return {
       code: matched ? String(matched.code) : slot.code,
@@ -127,16 +138,24 @@ function buildBannerList(serverBanners) {
   }
   const normalized = list.map((b, idx) => {
     const isClearance = String((b && b.targetScene) || "").toUpperCase() === "CLEARANCE";
+    const defaultImg = isClearance
+      ? "/assets/flagship/hero-clearance.png"
+      : "/assets/flagship/channel-wholesale.png";
+    const rawImg = typeof (b && b.image) === "string" ? b.image.trim() : "";
+    const image =
+      rawImg && (/^https?:\/\//i.test(rawImg) || rawImg.startsWith("/assets/"))
+        ? rawImg
+        : defaultImg;
     return {
       id: (b && b.id) || "bnr_" + idx,
       tag: (b && b.tag) || (isClearance ? "限时清仓" : "源头直供"),
       title: (b && b.title) || (isClearance ? "企业清仓专场" : "源头批采专场"),
-      subtitle: (b && b.subtitle) || (isClearance ? "库存尾货 · 整批特卖 · 限时直降" : "厂家一手货源 · 阶梯起批更省"),
+      subtitle: (b && b.subtitle) || (isClearance ? "库存尾货 · 整批特卖 · 限时直降" : "自营严选货源 · 阶梯起批更省"),
       ctaText: (b && b.ctaText) || (isClearance ? "立即抢购" : "逛批发频道"),
       targetScene: (b && b.targetScene) || (isClearance ? "CLEARANCE" : "WHOLESALE"),
       targetCategory: (b && b.targetCategory) || "",
       listingId: (b && b.listingId) || "",
-      image: "/assets/flagship/hero-clearance.png",
+      image,
       theme: isClearance ? "clearance" : "wholesale",
     };
   });
@@ -269,9 +288,9 @@ Page({
 
     wholesaleEnabled: true,
     clearanceEnabled: true,
-    factorySellerEnabled: true,
-    homeWholesalePill: "工厂直供·阶梯价",
-    homeBrandSub: "源头批发 · 企业清仓",
+    factorySellerEnabled: false,
+    homeWholesalePill: "自营严选·阶梯价",
+    homeBrandSub: "官方自营 · 批采直供",
     categories: [],
     category: "",
     sampleOnly: false,
@@ -511,8 +530,10 @@ Page({
 
       if (catRes.status === "fulfilled" && catRes.value) {
         const payload = catRes.value;
-        const list = (Array.isArray(payload.items) ? payload.items : []).map((row) =>
-          decorateFeedItem(row, this.data.names),
+        const list = ui.routes.markMultiSpecItems(
+          (Array.isArray(payload.items) ? payload.items : []).map((row) =>
+            decorateFeedItem(row, this.data.names),
+          ),
         );
         const skuSamples =
           this.data.skuSamples && this.data.skuSamples.length
@@ -607,7 +628,8 @@ Page({
         const rows = (res && Array.isArray(res.items) ? res.items : []).map((row) =>
           decorateFeedItem(row, this.data.names),
         );
-        const rawItems = cursor ? this._rawItems.concat(rows) : rows;
+        const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
+        const rawItems = ui.routes.markMultiSpecItems(cursor ? prevRaw.concat(rows) : rows);
         this._rawItems = rawItems;
         this.setData({
           items: this.applyFeedFilter(rawItems, tabKey),
@@ -882,11 +904,20 @@ Page({
   onQuickAdd(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
     const item = this.data.items.find((x) => x.id === id);
+    const isMultiSpec = Boolean(
+      item &&
+        ((Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
+          item.multiSpec),
+    );
+    if (id && isMultiSpec) {
+      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+      return Promise.resolve();
+    }
     if (
       item &&
       item.scene === "WHOLESALE" &&
       !item.soldOut &&
-      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      !isMultiSpec &&
       ui.api.session()
     ) {
       this.triggerFlyOrb(e);
@@ -904,12 +935,21 @@ Page({
     const detail = (e && e.detail) || {};
     const id = detail.id || "";
     if (!id) return;
-    const item = this.data.items.find((x) => x.id === id);
+    const item = detail.item || this.data.items.find((x) => x.id === id);
+    const isMultiSpec = Boolean(
+      item &&
+        ((Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
+          item.multiSpec),
+    );
+    if (isMultiSpec) {
+      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+      return Promise.resolve();
+    }
     if (
       item &&
       item.scene === "WHOLESALE" &&
       !item.soldOut &&
-      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      !isMultiSpec &&
       ui.api.session()
     ) {
       this.triggerFlyOrb(e);
@@ -996,7 +1036,17 @@ Page({
       ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
       return;
     }
-    if (this.data.items.some((x) => x.id === id)) {
+    const feedHit = this.data.items.find((x) => x.id === id);
+    if (feedHit) {
+      const isMultiSpec = Boolean(
+        (Array.isArray(feedHit.siblingSkus) && feedHit.siblingSkus.length > 1) ||
+          feedHit.multiSpec,
+      );
+      if (isMultiSpec) {
+        this.setData({ sheetType: "" });
+        ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+        return Promise.resolve();
+      }
       if (ui.api.session()) {
         this.triggerFlyOrb(e);
       }

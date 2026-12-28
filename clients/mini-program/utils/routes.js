@@ -160,57 +160,57 @@ function consumeTabIntent(tabPath) {
 const KINGKONG_CATEGORIES = Object.freeze([
   {
     code: "OFFICE",
-    name: "办公耗材",
+    name: "办公文具",
     icon: "/assets/flagship/kk-office.png",
-    keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"],
-  },
-  {
-    code: "PACKAGING",
-    name: "包装物流",
-    icon: "/assets/flagship/kk-packaging.png",
-    keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"],
+    keywords: ["办公", "文具", "打印", "复印", "硒鼓", "墨盒", "纸"],
   },
   {
     code: "CLEAN",
-    name: "清洁卫生",
+    name: "个护家清",
     icon: "/assets/flagship/kk-clean.png",
-    keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"],
+    keywords: ["个护", "家清", "清洁", "保洁", "卫生", "洗涤", "消毒", "抽纸", "纸巾", "拖把", "垃圾袋"],
+  },
+  {
+    code: "GENERAL",
+    name: "家居百货",
+    icon: "/assets/flagship/kk-general.png",
+    keywords: ["家居", "百货", "家纺", "床品", "四件套", "收纳", "日用"],
+  },
+  {
+    code: "APPLIANCE",
+    name: "家用电器",
+    icon: "/assets/flagship/kk-appliance.png",
+    keywords: ["家电", "电器", "饮水", "水壶", "空调", "微波", "小家电"],
+  },
+  {
+    code: "PACKAGING",
+    name: "包装耗材",
+    icon: "/assets/flagship/kk-packaging.png",
+    keywords: ["包装", "耗材", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"],
+  },
+  {
+    code: "LOGISTICS",
+    name: "仓储物流",
+    icon: "/assets/flagship/kk-logistics.png",
+    keywords: ["仓储", "物流", "货架", "托盘", "周转箱", "叉车", "手推车"],
+  },
+  {
+    code: "FURNITURE",
+    name: "商用家具",
+    icon: "/assets/flagship/kk-furniture.png",
+    keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"],
+  },
+  {
+    code: "HARDWARE",
+    name: "五金工具",
+    icon: "/assets/flagship/kk-hardware.png",
+    keywords: ["五金", "工具", "机电", "螺丝", "电机", "轴承"],
   },
   {
     code: "SAFETY",
     name: "劳保防护",
     icon: "/assets/flagship/kk-safety.png",
     keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"],
-  },
-  {
-    code: "HARDWARE",
-    name: "五金机电",
-    icon: "/assets/flagship/kk-hardware.png",
-    keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承", "设备"],
-  },
-  {
-    code: "DIGITAL",
-    name: "数码电脑",
-    icon: "/assets/flagship/kk-digital.png",
-    keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "芯片"],
-  },
-  {
-    code: "FURNITURE",
-    name: "办公家具",
-    icon: "/assets/flagship/kk-furniture.png",
-    keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"],
-  },
-  {
-    code: "APPLIANCE",
-    name: "家电日用",
-    icon: "/assets/flagship/kk-appliance.png",
-    keywords: ["家电", "饮水", "空调", "微波", "日用", "小家电"],
-  },
-  {
-    code: "LOGISTICS",
-    name: "仓储货架",
-    icon: "/assets/flagship/kk-logistics.png",
-    keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"],
   },
   {
     code: "ALL",
@@ -224,11 +224,12 @@ const FALLBACK_PRODUCT_RULES = [
   { pattern: /纸箱|包装|胶带|打包|牛皮|缠绕|气泡/, img: "/assets/flagship/prod-box.png" },
   { pattern: /椅|家具|桌|柜|沙发/, img: "/assets/flagship/prod-chair.png" },
   { pattern: /复印机|打印机|一体机|设备/, img: "/assets/flagship/prod-copier.png" },
-  { pattern: /手套|劳保|防护|工装|安全/, img: "/assets/flagship/prod-gloves.png" },
+  { pattern: /手套|劳保|防护|工装|服饰|箱包|登机箱|行李箱|安全/, img: "/assets/flagship/prod-gloves.png" },
   { pattern: /笔记本|电脑|显示器|数码|电子|平板/, img: "/assets/flagship/prod-laptop.png" },
-  { pattern: /口罩|消毒|清洁|卫生|湿巾/, img: "/assets/flagship/prod-mask.png" },
+  { pattern: /口罩|消毒|清洁|卫生|湿巾|抽纸|家清/, img: "/assets/flagship/prod-mask.png" },
   { pattern: /A4|打印纸|复印纸|纸品|办公|文具/i, img: "/assets/flagship/prod-paper.png" },
-  { pattern: /货架|仓储|托盘|周转|物流/, img: "/assets/flagship/prod-rack.png" },
+  { pattern: /货架|仓储|托盘|周转|物流|展示|陈列/, img: "/assets/flagship/prod-rack.png" },
+  { pattern: /百货|四件套|家纺|床品|家居|收纳/, img: "/assets/flagship/prod-box.png" },
   { pattern: /硒鼓|墨盒|碳粉|耗材/, img: "/assets/flagship/prod-toner.png" },
 ];
 
@@ -268,6 +269,59 @@ function resolveFallbackProductImage(itemOrTitle, scene) {
     : "/assets/flagship/prod-paper.png";
 }
 
+/**
+ * 统计同一商户下共享非空 spuId 的非清仓商品，返回多规格 SPU 键集合。
+ * 对应后端 GET /api/catalog 返回的 WholesaleSummaryView（含 merchantId/spuId 但不含 siblingSkus）。
+ * @param {ReadonlyArray<any>} items
+ * @returns {Set<string>}
+ */
+function buildMultiSkuSpuSet(items) {
+  /** @type {Map<string, number>} */
+  const spuCounts = new Map();
+  const list = Array.isArray(items) ? items : [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const scene = String(item.scene || "").toUpperCase();
+    if (scene === "CLEARANCE" || item.isClearance) continue;
+    const spuId = String(item.spuId || "").trim();
+    if (!spuId) continue;
+    const key = `${item.merchantId || ""}:${spuId}`;
+    spuCounts.set(key, (spuCounts.get(key) || 0) + 1);
+  }
+  /** @type {Set<string>} */
+  const multiSkuKeys = new Set();
+  spuCounts.forEach((count, key) => {
+    if (count > 1) multiSkuKeys.add(key);
+  });
+  return multiSkuKeys;
+}
+
+/**
+ * 为已加载的商品列表补齐 `multiSpec` 标记（支持分页追加后全量重算）。
+ * @template {Record<string, any>} T
+ * @param {ReadonlyArray<T>} items
+ * @returns {Array<T & { multiSpec: boolean }>}
+ */
+function markMultiSpecItems(items) {
+  const list = Array.isArray(items) ? items : [];
+  const multiSkuKeys = buildMultiSkuSpuSet(list);
+  return list.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const scene = String(item.scene || "").toUpperCase();
+    const isClearance = scene === "CLEARANCE" || Boolean(item.isClearance);
+    const spuId = String(item.spuId || "").trim();
+    const key = spuId ? `${item.merchantId || ""}:${spuId}` : "";
+    const multiSpec = Boolean(
+      !isClearance &&
+        ((Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
+          item.multiSpec ||
+          (key && multiSkuKeys.has(key))),
+    );
+    if (item.multiSpec === multiSpec) return item;
+    return Object.assign({}, item, { multiSpec });
+  });
+}
+
 module.exports = {
   ROUTES,
   TAB_PAGES,
@@ -278,4 +332,6 @@ module.exports = {
   setTabIntent,
   consumeTabIntent,
   resolveFallbackProductImage,
+  buildMultiSkuSpuSet,
+  markMultiSpecItems,
 };

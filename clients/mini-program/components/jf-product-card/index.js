@@ -49,6 +49,13 @@ Component({
       if (!id) return;
       this.triggerEvent("open", { id, item: val });
     },
+    onTapOpen() {
+      const val = /** @type {any} */ (this.properties.item || {});
+      const id = val.id || val.listingId || "";
+      if (!id) return;
+      this.triggerEvent("open", { id, item: val });
+    },
+    onTapNoop() {},
     onTapAdd(e) {
       const val = /** @type {any} */ (this.properties.item || {});
       const id = val.id || val.listingId || "";

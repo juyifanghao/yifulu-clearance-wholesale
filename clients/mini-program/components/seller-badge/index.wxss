@@ -1,3 +1,8 @@
+:host {
+  display: inline;
+  vertical-align: middle;
+}
+
 .seller-badge {
   display: inline-flex;
   align-items: center;
@@ -13,6 +18,15 @@
   vertical-align: middle;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+:host(.jfpc-title-badge) .seller-badge {
+  margin-left: 0;
+  margin-right: 8rpx;
+  padding: 2rpx 8rpx;
+  font-size: 18rpx;
+  line-height: 24rpx;
+  transform: translateY(-2rpx);
 }
 
 .seller-badge-self {

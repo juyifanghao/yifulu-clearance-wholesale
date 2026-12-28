@@ -2,7 +2,7 @@
   <custom-navbar
     variant="home"
     title="聚方好货"
-    subtitle="企业采购 · 批发进货 · 库存清仓"
+    subtitle="官方自营 · 批采直供 · 13%专票"
     bindready="onNavbarReady"
   />
 
@@ -32,14 +32,12 @@
           <t-icon name="close-circle-filled" size="34rpx" color="#8F959E" />
         </button>
         <button
-          class="btn-reset camera-icon-btn"
+          class="btn-reset camera-icon-btn sku-lookup-pill"
           hover-class="tap-scale"
           hover-stay-time="70"
           catchtap="openSkuLookupSheet"
           aria-label="货号快查"
-        >
-          <t-icon name="camera" size="38rpx" color="#59606C" />
-        </button>
+        >货号</button>
         <button
           class="btn-reset search-submit-btn"
           hover-class="tap-scale"
@@ -123,7 +121,7 @@
         </view>
         <text class="trust-dot">·</text>
         <view class="trust-cell">
-          <text>批量更优惠</text>
+          <text>自营仓发/自提</text>
         </view>
         <text class="trust-dot">·</text>
         <view class="trust-cell">

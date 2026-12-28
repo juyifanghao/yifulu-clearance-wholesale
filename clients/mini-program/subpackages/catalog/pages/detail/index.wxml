@@ -399,6 +399,43 @@
       </view>
     </view>
 
+    <view class="jf-card detail-card guarantee-card">
+      <view class="guarantee-head">
+        <view class="guarantee-badge">自营保障</view>
+        <text class="guarantee-title">聚方自营 · 采购与开票履约保障</text>
+      </view>
+      <view class="guarantee-list">
+        <view class="guarantee-item">
+          <view class="guarantee-dot"></view>
+          <view class="guarantee-copy">
+            <text class="guarantee-item-title">13% 数电专票直开</text>
+            <text class="guarantee-item-desc">订单实付完成后支持在线提交企业税号抬头，由江西聚方好智能科技有限公司开具正规数电专票/普票。</text>
+          </view>
+        </view>
+        <view class="guarantee-item">
+          <view class="guarantee-dot"></view>
+          <view class="guarantee-copy">
+            <text class="guarantee-item-title">阶梯批采与零买拿样</text>
+            <text class="guarantee-item-desc">系统按采购量实时匹配阶梯批价，同仓混批商品满额自动豁免单品起批量。</text>
+          </view>
+        </view>
+        <view class="guarantee-item">
+          <view class="guarantee-dot"></view>
+          <view class="guarantee-copy">
+            <text class="guarantee-item-title">自营仓配与免运费自提</text>
+            <text class="guarantee-item-desc">支持快递/专线直发，或预约南昌自营中心仓凭 8 位提货码免运费当面核销自提。</text>
+          </view>
+        </view>
+        <view class="guarantee-item">
+          <view class="guarantee-dot"></view>
+          <view class="guarantee-copy">
+            <text class="guarantee-item-title">实拍溯源与售后保障</text>
+            <text class="guarantee-item-desc">正品直供破损包赔；清仓物资按实拍披露锚点透明交接，支持按子资产明细协商退差。</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
     <view class="bottom-spacer"></view>
 
     <!-- ============ 吸底转化栏 ============ -->
@@ -571,7 +608,7 @@
           </view>
           <block wx:elif="{{!visitResult}}">
             <view class="visit-info-box">
-              <view class="visit-loc">验货仓点：{{item.location || '请联系商家确认仓点地址'}}</view>
+              <view class="visit-loc">验货仓点：{{item.location || '请联系自营客服确认仓点地址'}}</view>
             </view>
 
             <view class="jf-form-row">

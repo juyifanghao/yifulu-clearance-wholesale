@@ -1,15 +1,18 @@
 const ui = require("../../utils/ui");
 
 const FLAGSHIP_CATEGORIES = Object.freeze([
-  { code: "OFFICE", name: "办公耗材", keywords: ["办公", "打印", "复印", "硒鼓", "墨盒", "纸", "文具"] },
-  { code: "DIGITAL", name: "数码设备", keywords: ["数码", "电脑", "笔记本", "显示器", "键盘", "电子", "设备", "复合机"] },
-  { code: "SAFETY", name: "劳保安防", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
-  { code: "HARDWARE", name: "五金机电", keywords: ["五金", "机电", "工具", "螺丝", "电机", "轴承"] },
-  { code: "CLEAN", name: "清洁用品", keywords: ["清洁", "保洁", "卫生", "洗涤", "消毒", "拖把", "垃圾袋"] },
-  { code: "LOGISTICS", name: "仓储物流", keywords: ["仓储", "货架", "托盘", "周转箱", "叉车", "物流"] },
-  { code: "PACKAGING", name: "包装材料", keywords: ["包装", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
-  { code: "FURNITURE", name: "办公家具", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
-  { code: "APPLIANCE", name: "家用电器", keywords: ["家电", "饮水", "空调", "微波", "日用", "电器"] },
+  { code: "OFFICE", name: "办公文具", keywords: ["办公", "文具", "打印", "复印", "硒鼓", "墨盒", "纸"] },
+  { code: "CLEAN", name: "个护家清", keywords: ["个护", "家清", "清洁", "保洁", "卫生", "洗涤", "消毒", "抽纸", "纸巾", "拖把", "垃圾袋"] },
+  { code: "GENERAL", name: "家居百货", keywords: ["家居", "百货", "家纺", "床品", "四件套", "收纳", "日用"] },
+  { code: "APPLIANCE", name: "家用电器", keywords: ["家电", "电器", "饮水", "水壶", "空调", "微波", "小家电"] },
+  { code: "APPAREL", name: "箱包服饰", keywords: ["箱包", "服饰", "服装", "工装", "登机箱", "行李箱", "鞋服"] },
+  { code: "PACKAGING", name: "包装耗材", keywords: ["包装", "耗材", "纸箱", "胶带", "打包", "缠绕膜", "牛皮纸"] },
+  { code: "LOGISTICS", name: "仓储物流", keywords: ["仓储", "物流", "货架", "托盘", "周转箱", "叉车", "手推车"] },
+  { code: "FURNITURE", name: "商用家具", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
+  { code: "HARDWARE", name: "五金工具", keywords: ["五金", "工具", "机电", "螺丝", "电机", "轴承"] },
+  { code: "SAFETY", name: "劳保防护", keywords: ["劳保", "防护", "手套", "口罩", "安全", "护目"] },
+  { code: "DISPLAY", name: "展示陈列", keywords: ["展示", "陈列", "展架", "货柜", "灯箱"] },
+  { code: "EQUIPMENT", name: "商用设备", keywords: ["商用设备"] },
 ]);
 
 const SCENE_TABS = Object.freeze([
@@ -27,10 +30,22 @@ const SORT_TABS = Object.freeze([
 function buildSidebarCategories(serverList) {
   const backend = Array.isArray(serverList) ? serverList : [];
   const usedCodes = new Set();
+  /** @type {Map<string, any>} */
+  const exactMatches = new Map();
   const totalCount = backend.reduce(
     (sum, s) => sum + Math.max(0, Number((s && s.listingCount) || 0)),
     0,
   );
+
+  for (const slot of FLAGSHIP_CATEGORIES) {
+    const exact = backend.find(
+      (s) => s && String(s.code || "").toUpperCase() === slot.code && !usedCodes.has(s.code),
+    );
+    if (exact) {
+      usedCodes.add(exact.code);
+      exactMatches.set(slot.code, exact);
+    }
+  }
 
   const items = [
     {
@@ -44,24 +59,22 @@ function buildSidebarCategories(serverList) {
   ];
 
   for (const slot of FLAGSHIP_CATEGORIES) {
-    let matched = backend.find(
-      (s) => s && String(s.code || "").toUpperCase() === slot.code && !usedCodes.has(s.code),
-    );
+    let matched = exactMatches.get(slot.code) || null;
     if (!matched) {
       matched = backend.find((s) => {
         if (!s || !s.code || usedCodes.has(s.code)) return false;
         const name = String(s.name || "");
         return slot.keywords.some((kw) => name.includes(kw));
       });
-    }
-    if (matched) {
-      usedCodes.add(matched.code);
+      if (matched) {
+        usedCodes.add(matched.code);
+      }
     }
     items.push({
       domId: "cat_side_" + slot.code,
       code: matched ? String(matched.code) : slot.code,
       canonicalCode: slot.code,
-      name: slot.name,
+      name: matched && matched.name ? String(matched.name) : slot.name,
       count: matched ? Math.max(0, Number(matched.listingCount) || 0) : 0,
       keywords: slot.keywords,
     });
@@ -266,16 +279,22 @@ Page({
       .then((list) => {
         if (!Array.isArray(list)) return;
         const currentCategory = this.data.activeCategoryCode || "";
+        const sidebar = buildSidebarCategories(list);
         const stillExists =
           !currentCategory ||
-          list.some(
+          sidebar.some(
             (c) =>
               c &&
-              String(c.code || "").toUpperCase() ===
+              c.code &&
+              String(c.code).toUpperCase() ===
                 String(currentCategory).toUpperCase(),
           );
-        const sidebar = buildSidebarCategories(list);
         const names = ui.categoryNames(list);
+        for (const s of sidebar) {
+          if (s && s.code && !names[s.code]) {
+            names[s.code] = s.name;
+          }
+        }
         const resolved = stillExists
           ? resolveCategoryCode(sidebar, currentCategory, this.data.activeCategoryName)
           : { code: "", name: "全部好货", domId: "cat_side_ALL" };
@@ -298,6 +317,11 @@ Page({
 
       const sidebar = buildSidebarCategories(sourceList);
       const names = ui.categoryNames(sourceList);
+      for (const s of sidebar) {
+        if (s && s.code && !names[s.code]) {
+          names[s.code] = s.name;
+        }
+      }
       const targetCode = pendingCode || this.data.activeCategoryCode;
       const targetName = pendingName || this.data.activeCategoryName;
       const resolved = resolveCategoryCode(sidebar, targetCode, targetName);
@@ -350,7 +374,7 @@ Page({
           decorateCategoryItem(row, this.data.names),
         );
         const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
-        const rawItems = isMore ? prevRaw.concat(rows) : rows;
+        const rawItems = ui.routes.markMultiSpecItems(isMore ? prevRaw.concat(rows) : rows);
         this._rawItems = rawItems;
         const items = sortCategoryItems(rawItems, this.data.sortBy);
         this.setData({
@@ -484,12 +508,21 @@ Page({
     const detail = (e && e.detail) || {};
     const id = detail.id || "";
     if (!id) return;
-    const item = this.data.items.find((x) => x.id === id);
+    const item = detail.item || this.data.items.find((x) => x.id === id);
+    const isMultiSpec = Boolean(
+      item &&
+        ((Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
+          item.multiSpec),
+    );
+    if (isMultiSpec) {
+      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+      return Promise.resolve();
+    }
     if (
       item &&
       item.scene === "WHOLESALE" &&
       !item.soldOut &&
-      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      !isMultiSpec &&
       ui.api.session()
     ) {
       const self = /** @type {any} */ (this);
@@ -505,11 +538,20 @@ Page({
   onQuickAdd(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
     const item = this.data.items.find((x) => x.id === id);
+    const isMultiSpec = Boolean(
+      item &&
+        ((Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
+          item.multiSpec),
+    );
+    if (id && isMultiSpec) {
+      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
+      return Promise.resolve();
+    }
     if (
       item &&
       item.scene === "WHOLESALE" &&
       !item.soldOut &&
-      !(Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) &&
+      !isMultiSpec &&
       ui.api.session()
     ) {
       const self = /** @type {any} */ (this);
