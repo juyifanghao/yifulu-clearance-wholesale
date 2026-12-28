@@ -28,9 +28,13 @@
       </view>
     </view>
 
+    <view class="lg-guest-row">
+      <button class="btn-ghost btn-sm lg-guest-btn" hover-class="tap-scale" bindtap="onGoHome">先逛逛首页</button>
+    </view>
+
     <view class="lg-divider-row" bindtap="onTogglePasswordMode">
       <view class="lg-line"></view>
-      <text class="lg-toggle-txt">{{showPasswordForm ? '收起 PC 账密登录' : '使用 PC 账号密码登录'}}</text>
+      <text class="lg-toggle-txt">{{showPasswordForm ? '收起账号密码登录' : '使用采购账号密码登录'}}</text>
       <view class="lg-line"></view>
     </view>
 
@@ -39,7 +43,7 @@
         <text class="jf-form-label">采购账号</text>
         <input
           class="jf-form-input"
-          placeholder="输入 PC 账号"
+          placeholder="输入采购账号"
           data-field="login"
           value="{{login}}"
           bindinput="onFormInput"
@@ -62,10 +66,6 @@
         disabled="{{busy}}"
         bindtap="onPasswordLogin"
       >账号密码登录</button>
-    </view>
-
-    <view class="lg-guest-row">
-      <button class="btn-ghost btn-sm lg-guest-btn" hover-class="tap-scale" bindtap="onGoHome">先逛逛首页</button>
     </view>
   </view>
 

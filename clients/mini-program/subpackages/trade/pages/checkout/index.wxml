@@ -104,7 +104,7 @@
             <view class="co-pp-info tnum" wx:if="{{shopPhone}}">联系电话：{{shopPhone}}</view>
           </view>
           <view wx:elif="{{pickupBlocked}}" class="jf-error-banner">
-            <text>{{pickupUnavailableReason || '当前商品暂无符合条件的自提仓库，请返回更换或联系商家'}}</text>
+            <text>{{pickupUnavailableReason || '当前商品暂无符合条件的自提仓库，请返回更换或联系自营客服'}}</text>
           </view>
           <view wx:elif="{{pickupPoints.length === 0 && (isTakeAllClearance || pickupPointsRestricted)}}" class="jf-notice-bar">
             <text>{{pickupUnavailableReason || '暂无支持重型清仓的自提仓库，请改选快递物流'}}</text>
@@ -262,7 +262,7 @@
           <jf-price wx:if="{{quote}}" intText="{{totalPartsInt}}" decText="{{totalPartsDec}}" size="lg" />
           <text wx:if="{{!quote}}" class="text-price font-bold co-dock-placeholder">¥--</text>
         </view>
-        <text class="text-3" style="font-size: 20rpx;">含13%专票</text>
+        <text class="text-3" style="font-size: 20rpx;">自营仓直发 · 含13%专票</text>
       </view>
       <button
         class="btn-primary-orange co-submit-btn"

@@ -1,5 +1,4 @@
 const brand = require("../../../../generated/brand");
-const config = require("../../../../config");
 const ui = require("../../../../utils/ui");
 const api = require("../../../../utils/api");
 const capabilities = require("../../../../utils/capabilities");
@@ -9,7 +8,7 @@ function resolveLoginSubtitle(wholesaleEnabled, clearanceEnabled) {
   if (wholesaleEnabled && clearanceEnabled) return "源头批发 · 企业清仓";
   if (wholesaleEnabled) return "源头批发 · 直营批采";
   if (clearanceEnabled) return "企业清仓 · 工业尾货";
-  return "企业自营批采与清仓尾货平台 · 含 13% 数电专票";
+  return "企业自营批采商城 · 含 13% 数电专票";
 }
 
 Page({
@@ -23,7 +22,7 @@ Page({
     loginSubtitle: "源头批发 · 企业清仓",
 
     agreedPrivacy: false,
-    showPasswordForm: Boolean(config.allowDevelopmentPassword),
+    showPasswordForm: false,
     login: "",
     password: "",
 
@@ -114,14 +113,39 @@ Page({
   },
 
   ensurePrivacyAgreed() {
-    if (this.data.agreedPrivacy) return true;
-    wx.showToast({ title: "请先阅读并勾选隐私保护指引", icon: "none" });
+    if (this.data.agreedPrivacy) return Promise.resolve(true);
+    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
+      return new Promise((resolve) => {
+        wx.showModal({
+          title: "隐私保护提示",
+          content:
+            "登录前请先阅读并同意《" +
+            this.data.brandName +
+            "隐私保护指引》与企业采购服务协议",
+          confirmText: "同意并登录",
+          cancelText: "暂不同意",
+          confirmColor: "#F35B14",
+          success: (res) => {
+            if (res && res.confirm) {
+              this.setData({ agreedPrivacy: true, error: "" });
+              resolve(true);
+              return;
+            }
+            resolve(false);
+          },
+          fail: () => resolve(false),
+        });
+      });
+    }
+    if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+      wx.showToast({ title: "请先阅读并勾选隐私保护指引", icon: "none" });
+    }
     this.setData({ error: "请先阅读并勾选《隐私保护指引》后再登录" });
-    return false;
+    return Promise.resolve(false);
   },
 
   async onWechatLogin() {
-    if (!this.ensurePrivacyAgreed()) return;
+    if (!(await this.ensurePrivacyAgreed())) return;
     await ui.run(this, async () => {
       const code = await new Promise((resolve, reject) => {
         wx.login({
@@ -138,11 +162,11 @@ Page({
   },
 
   async passwordLogin() {
-    if (!this.ensurePrivacyAgreed()) return;
+    if (!(await this.ensurePrivacyAgreed())) return;
     const login = String(this.data.login || "").trim();
     const password = String(this.data.password || "");
     if (!login || !password) {
-      this.setData({ error: "请输入 PC 采购账号与登录密码" });
+      this.setData({ error: "请输入采购账号与登录密码" });
       return;
     }
     await ui.run(this, async () => {
@@ -176,11 +200,11 @@ Page({
   },
 
   async onPasswordLogin() {
-    if (!this.ensurePrivacyAgreed()) return;
+    if (!(await this.ensurePrivacyAgreed())) return;
     const login = String(this.data.login || "").trim();
     const password = String(this.data.password || "");
     if (!login || !password) {
-      this.setData({ error: "请输入 PC 采购账号与登录密码" });
+      this.setData({ error: "请输入采购账号与登录密码" });
       return;
     }
     await ui.run(this, async () => {

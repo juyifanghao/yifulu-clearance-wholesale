@@ -3,6 +3,7 @@
     <view class="cart-guest-wrap">
       <state-panel
         title="登录后查看购物车"
+        desc="聚方官方自营 · 满额享跨款混批，支持 13% 数电专票"
         actionText="微信一键登录"
         bindaction="goLogin"
       />
@@ -21,6 +22,7 @@
     <view wx:if="{{isEmpty}}" class="cart-empty-wrap">
       <state-panel
         title="购物车为空"
+        desc="聚方官方自营 · 满额享跨款混批，支持 13% 数电专票"
         actionText="去选购"
         bindaction="goHome"
       />
@@ -31,7 +33,7 @@
       <view wx:if="{{hasMixedBanner}}" class="cart-promo-card">
         <view class="flex-between">
           <view class="flex-row" style="gap: 10rpx;">
-            <text class="tag-orange">混批引擎</text>
+            <text class="tag-orange">跨款混批</text>
             <text class="cart-promo-title">{{primaryMixedBanner.merchantName || '跨品类混批门槛'}}</text>
           </view>
           <text class="cart-promo-ratio tnum">{{primaryMixedBanner.curText}} / {{primaryMixedBanner.minText}}</text>
@@ -114,7 +116,7 @@
               <view class="cart-item-info flex-1">
                 <view class="cart-item-title ellipsis-2" hover-class="tap-fade" data-id="{{line.listingId}}" bindtap="openDetail">{{line.title}}</view>
                 <view class="cart-item-meta flex-row">
-                  <text class="tag-outline" wx:if="{{line.specText}}">{{line.specText}}</text>
+                  <text class="tag-outline cart-spec-pill" wx:if="{{line.specText}}">{{line.specText}}</text>
                   <text class="tag-orange">{{line.tierBadgeText}}</text>
                   <text class="cart-stock-warn" wx:if="{{line.lowStock}}">仅剩{{line.available}}{{line.unitText}}</text>
                 </view>
@@ -197,7 +199,7 @@
         </view>
       </view>
 
-      <view wx:if="{{checkoutBlockedHint && selectedCount > 0 && !canSubmitCheckout}}" class="cart-hint-bar">
+      <view wx:if="{{checkoutBlockedHint && selectedCount > 0 && (!canSubmitCheckout || canOpenSplitCheckout)}}" class="cart-hint-bar">
         {{checkoutBlockedHint}}
       </view>
 
@@ -226,5 +228,40 @@
         </view>
       </view>
     </view>
+
+    <!-- 多批次分批结算底部抽屉 -->
+    <t-popup
+      visible="{{splitCheckoutOpen}}"
+      placement="bottom"
+      prevent-scroll-through="{{true}}"
+      close-on-overlay-click="{{true}}"
+      bindvisible-change="onSplitCheckoutVisibleChange"
+    >
+      <view class="sheet-panel cart-split-sheet">
+        <view class="flex-between cart-split-head">
+          <view class="jf-section-title">分批结算</view>
+          <view class="cart-split-close flex-center" hover-class="tap-fade" bindtap="closeSplitCheckout">
+            <t-icon name="close" size="34rpx" color="#59606C" />
+          </view>
+        </view>
+        <view class="cart-split-sub">已选多个发货批次，请逐批提交订单</view>
+        <scroll-view scroll-y="true" class="cart-split-list">
+          <view wx:for="{{splitCheckoutGroups}}" wx:key="merchantId" class="cart-split-row flex-between">
+            <view class="cart-split-info flex-1">
+              <view class="cart-split-name ellipsis-1">{{item.merchantName}}</view>
+              <view class="cart-split-meta tnum">已选 {{item.selectedCount}} 款 · 小计 ¥{{item.selectedGoodsText}}</view>
+              <view wx:if="{{!item.canCheckout && item.checkoutHint}}" class="cart-status-warn">{{item.checkoutHint}}</view>
+            </view>
+            <button
+              class="btn-primary-orange btn-sm cart-split-btn"
+              hover-class="tap-scale"
+              disabled="{{busy || !item.canCheckout}}"
+              data-merchant-id="{{item.merchantId}}"
+              bindtap="onCheckoutSingleGroup"
+            >去结算</button>
+          </view>
+        </scroll-view>
+      </view>
+    </t-popup>
   </view>
 </view>

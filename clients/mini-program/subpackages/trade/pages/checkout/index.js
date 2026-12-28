@@ -45,7 +45,7 @@ function buildSimpleDisclosureView(input) {
   } else if (q.isMixedFreight) {
     items.push("部分商品含专线到付/专车运费，线上仅收可核算预付运费");
   } else if (q.isNegotiatedFreight) {
-    items.push("大宗协商运费，下单先锁货款，待商家核定运费并由您确认后支付");
+    items.push("大宗协商运费，下单先锁货款，待自营仓核定运费并由您确认后支付");
   } else if (safe.method === "PICKUP") {
     items.push("门店/自营仓自提免线上运费，付款后生成8位提货核销码");
   }
