@@ -1,6 +1,6 @@
 # 透明关系型数据库基线与迁移（`db/migration-v2/`）
 
-本目录为“聚方好货（原易富路）B2B 平台”的唯一生产数据库迁移目录（`STORE_BACKEND=mysql-v2`，MySQL 8.0/8.4 InnoDB `utf8mb4`）。全库共 **44 张业务表**（`V1__baseline.sql` 建表 42 张，`V8__buyer_addresses_and_favorites.sql` 新增 2 张），后续通过 **`V2`–`V7` 与 `V9` 零新增表 `ALTER TABLE` 增量迁移**向后兼容演进，全部脚本 SHA-256 锁定于 [db/migration.lock.json](../migration.lock.json)。因项目尚无真实线上存量数据，早期迁移曾压平为单一人类可读基线 `V1__baseline.sql`。
+本目录为“聚方好货（原易富路）B2B 平台”的唯一生产数据库迁移目录（`STORE_BACKEND=mysql-v2`，MySQL 8.0/8.4 InnoDB `utf8mb4`）。全库共 **44 张业务表**（`V1__baseline.sql` 建表 42 张，`V8__buyer_addresses_and_favorites.sql` 新增 2 张），后续通过 **`V2`–`V7` 与 `V9`–`V11` 零新增表 `ALTER TABLE` 增量迁移**向后兼容演进，全部 11 份脚本 SHA-256 锁定于 [db/migration.lock.json](../migration.lock.json)。
 
 ## 1. 设计核心原则
 
@@ -13,17 +13,17 @@
    - 库存三量守恒、订单/包裹/派单履约数量守恒与退款预算守恒全部附加 MySQL 8 `CHECK` 约束；
    - 登录名、微信 OpenID、商家店主/收款主体、店内 SKU、清仓物理资产、报价消费、支付/退款外部流水与微信单号、代发派单、发票票号/凭证/SHA-256 全部由数据库原生 `UNIQUE KEY` 兜底；
    - `cart_item` 引入显式 `sort_order INT NOT NULL DEFAULT 0`，彻底淘汰伪造未来时间戳保序。
-3. **应用层加密收敛（54 列 → 3 类 6 表 6 核心敏感列）**：
-   - 静态落盘加密交由云 RDS TDE 兜底；
-   - 应用层 `FieldCryptoSupport`（AES-256-GCM + `(tableName, primaryKey, columnName)` AAD）仅保留 **收货人手机号**（`trade_order.phone_enc` + `phone_bidx`、`fulfillment_dispatch.phone_enc`、`buyer_address.phone_enc`）、**银行账号**（`invoice_profile.bank_account_enc` + `bank_account_bidx`、`invoice_request.bank_account_enc`）与 **自提取件码**（`shipment.pickup_code_enc`）共 6 表 6 列（`PiiEncryptedColumn` 枚举白名单）；
+3. **应用层加密收敛（54 列 → 3 类 7 表 7 核心敏感列）**：
+   - 静态落盘加密交由云 RDS TDE 或加密云盘兜底；
+   - 应用层 `FieldCryptoSupport`（AES-256-GCM + `(tableName, primaryKey, columnName)` AAD）仅保留 **收货人/账号手机号**（`trade_order.phone_enc` + `phone_bidx`、`fulfillment_dispatch.phone_enc`、`buyer_address.phone_enc`、`user_account.phone_enc` + `phone_bidx`）、**银行账号**（`invoice_profile.bank_account_enc` + `bank_account_bidx`、`invoice_request.bank_account_enc`）与 **自提取件码**（`shipment.pickup_code_enc`）共 7 表 7 列（`PiiEncryptedColumn` 枚举白名单）；
    - 其余 ~50 列恢复透明明文列与常规 SQL 索引。
 4. **P0-4 自提码根治**：
    - 备货时由 `SecureRandom` 生成随机 8 位数字码，密文写入 `shipment.pickup_code_enc`，SHA-256 摘要写入 `shipment.pickup_code_hash`，完全解绑 `PICKUP_SECRET`；
    - 门店核销命中复合索引 `ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)` 执行 O(1) 点查，彻底消除全表扫描与轮换死锁。
 5. **前向增量不可变规范**：
-   - 全部已发布迁移（`V1`–`V9`）永久禁止篡改或回删列；所有新增业务字段与约束必须以新版本号 `V10+` 增量脚本前向追加，并通过 `tools/lock_migrations.py` 更新/校验 `db/migration.lock.json`。
+   - 全部已发布迁移（`V1`–`V11`）永久禁止篡改或回删列；所有新增业务字段与约束必须以新版本号 `V12+` 增量脚本前向追加，并通过 `tools/lock_migrations.py` 更新/校验 `db/migration.lock.json`。
 
-## 2. 迁移脚本清单（V1–V9 · 共 44 张业务表）
+## 2. 迁移脚本清单（V1–V11 · 共 44 张业务表）
 
 | 脚本 | 变更范围 | 核心内容与业务支撑 |
 |---|---|---|
@@ -36,6 +36,8 @@
 | [`V7__commercial_round2_top10.sql`](V7__commercial_round2_top10.sql) | 改表 7 张 | `#703` 第二轮商业化止血：`trade_order.preview_id` + `uk_trade_order_owner_preview` 单次试算锁定；`trade_order_line.ix_order_line_listing`；`pickup_point.supports_heavy_clearance` + `clearance_lot.allowed_pickup_point_ids_json` 重型清仓网点隔离；`payment_voucher.pre_verified_*` 与 `payment_order.claim_maker_*` 大额（`>= ¥5,000`）双人盲输初审；`appointment.contact_phone` |
 | [`V8__buyer_addresses_and_favorites.sql`](V8__buyer_addresses_and_favorites.sql) | 建表 2 张 | 新增 `buyer_address`（手机号 AES-256-GCM + AAD 加密存储）与 `buyer_favorite`，全库业务表增至 44 张 |
 | [`V9__catalog_ngram_fulltext_search.sql`](V9__catalog_ngram_fulltext_search.sql) | 改表 4 张 | 零新增表，在 `wholesale_offer`、`clearance_lot`、`storefront`、`merchant` 建立 InnoDB `ngram FULLTEXT` 全文索引 |
+| [`V10__user_account_phone.sql`](V10__user_account_phone.sql) | 改表 1 张 | `user_account` 新增 `phone_enc`（AES-256-GCM 密文）与 `phone_bidx` 唯一盲索引，支撑微信小程序 `wx.getPhoneNumber` 可选一键授权绑定（全库 PII 升至 7 表 7 列） |
+| [`V11__clearance_flaw_hotspots_and_asset_allocation.sql`](V11__clearance_flaw_hotspots_and_asset_allocation.sql) | 改表 2 张 | `clearance_lot` 新增 `flaw_hotspots_json` 清仓实拍瑕疵热点坐标；`clearance_lot_asset` 新增 `allocated_price_cents` 子资产净值分摊（整批分摊求和守恒） |
 
 ## 3. 迁移托管与锁校验命令
 

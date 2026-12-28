@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 生产部署与运维：[生产部署与运维手册](../operations/01-production-deployment-and-runbook.md) · 四端演示脚本：[混合 B2B 双板块演示手册](../演示手册-混合B2B双板块.md)
 >
-> **对齐基线**：`main @ 15b3d37f`（2026-12-23，已合入 `#612`–`#791`、品牌统一“聚方好货”与正式 AppID、增量迁移 `V1`–`V9` 44 表、`88` 个写命令 / `135` 条路径 / `238` 个 Schema / `18` 个 `@RestController`）。
+> **对齐基线**：`main @ 70af1f40`（2026-12-28，已合入 `#612`–`#809`、品牌统一“聚方好货”与正式 AppID `wxf04b0b4fd86b4a1c`、增量迁移 `V1`–`V11` 44 表、`88` 个写命令 / `138` 条路径 / `248` 个 Schema / `18` 个 `@RestController`、17 页旗舰小程序与全仓微文案脱水）。
 
 本文档提供当前主干的标准化本地开发、一键演示/启动、三层测试金字塔执行、OpenAPI 契约导出同步与 Git Worktree 协作全流程。
 
@@ -39,7 +39,7 @@
 python tools/dev_init.py
 ```
 
-2. **启动后端（`8080`）**：用 IntelliJ IDEA 打开仓库，直接运行已入库的共享配置 **`MarketApplication (local)`**（位于 `.run/MarketApplication (local).run.xml`，自动启用 `-Dspring.profiles.active=local`，Community 与 Ultimate 版均可用）。启动时 Flyway 自动执行 `V1–V9` 迁移建好 44 张业务表。
+2. **启动后端（`8080`）**：用 IntelliJ IDEA 打开仓库，直接运行已入库的共享配置 **`MarketApplication (local)`**（位于 `.run/MarketApplication (local).run.xml`，自动启用 `-Dspring.profiles.active=local`，Community 与 Ultimate 版均可用）。启动时 Flyway 自动执行 `V1–V11` 迁移建好 44 张业务表。
    - 若手动复制模板 [application-local.yml.example](../../market-app/src/main/resources/application-local.yml.example) 为同目录 `application-local.yml`，请确保其中口令与 `.env` 一致；该文件已被 `.gitignore` 与 `.dockerignore` 忽略。
 3. **启动前端热更新（`4173`）**：
 
@@ -156,8 +156,8 @@ npm --prefix clients/admin-web run test:fe-all
 # test:fe-all 按序执行以下 4 项前端与小程序门禁：
 #   - test:arch       (scripts/verify-fe-architecture.mjs AST 架构与双宿主隔离守卫)
 #   - test:mp-checkjs (tsc --noEmit -p ../mini-program/jsconfig.json 小程序类型检查)
-#   - test:unit       (17 组 Node 纯逻辑与跨端对拍单测，覆盖导航/金额/误差目录/Web 与小程序核心逻辑对拍)
-#   - test:vitest     (Vitest + Testing Library 全量组件、双宿主隔离、V2-V9 行为与小程序单测)
+#   - test:unit       (18 组 Node 纯逻辑与跨端对拍单测，共 127 个用例，覆盖导航/金额/误差目录/Web 与小程序核心逻辑对拍)
+#   - test:vitest     (71 份 Vitest + Testing Library 测试文件，共 501 个用例，覆盖全量组件、双宿主隔离、V2-V11 行为与小程序单测)
 
 # 3. 仓库静态交付安全门禁（JSON/XML/JS/Python/WXML 语法、Java 通配符导入禁令、
 #    小程序禁用原始 UTC 切片、秘钥忽略、compose.prod.yaml 安全规则、契约同步与文档断链）
@@ -213,7 +213,7 @@ BASE_URL=http://127.0.0.1:8080 E2E_ADMIN_PASSWORD=<管理员密码> \
 
 ## 4. OpenAPI 导出与客户端强类型契约同步
 
-`docs/api/openapi.json`（当前 **135 条路径 / 88 个写命令 / 238 个 Schema / 18 个 `@RestController`**）、`docs/api/command-registry.json`（88 个写命令）与 `clients/*/generated/`（`clients/admin-web/src/generated/contracts.ts` 与 `clients/mini-program/generated/commands.js`）均为自动生成产物，**严禁手工编辑**。
+`docs/api/openapi.json`（当前 **138 条路径 / 88 个写命令 / 248 个 Schema / 18 个 `@RestController`**）、`docs/api/command-registry.json`（88 个写命令）与 `clients/*/generated/`（`clients/admin-web/src/generated/contracts.ts` 与 `clients/mini-program/generated/commands.js`）均为自动生成产物，**严禁手工编辑**。
 
 修改后端 `market-api` DTO 或 `market-trigger` HTTP 路由后，必须按以下两步重新导出并同步客户端强类型契约：
 
@@ -229,9 +229,9 @@ python tools/generate_client_contracts.py
 python tools/generate_client_contracts.py --check
 ```
 
-### 数据库迁移与 SHA-256 锁（`V1`–`V9`）
+### 数据库迁移与 SHA-256 锁（`V1`–`V11`）
 
-唯一生产数据库迁移目录为 `db/migration-v2/`（共 **44 张业务表**，详情见 [db/migration-v2/README.md](../../db/migration-v2/README.md)），当前包含 9 个前向脚本并全部锁定于 [db/migration.lock.json](../../db/migration.lock.json)：
+唯一生产数据库迁移目录为 `db/migration-v2/`（共 **44 张业务表**，详情见 [db/migration-v2/README.md](../../db/migration-v2/README.md)），当前包含 11 个前向脚本并全部锁定于 [db/migration.lock.json](../../db/migration.lock.json)：
 
 - `V1__baseline.sql`（42 张业务表基线与静态 RBAC / 3 类 5 列加密）
 - `V2__aftersales_partial_compensation.sql`（整批清仓定额协商赔偿 `NEGOTIATED_COMPENSATION`）
@@ -242,6 +242,8 @@ python tools/generate_client_contracts.py --check
 - `V7__commercial_round2_top10.sql`（`trade_order.preview_id` 防重锁、`ix_order_line_listing`、`supports_heavy_clearance` / `allowed_pickup_point_ids_json`、大额对公双人盲输初审、`appointment.contact_phone`）
 - `V8__buyer_addresses_and_favorites.sql`（买家云端收货地址簿 `buyer_address` 与商品收藏 `buyer_favorite`，含 `phone_enc` 应用层加密，全库升至 44 表 / 6 表 6 列加密）
 - `V9__catalog_ngram_fulltext_search.sql`（零新增表，为商品目录与店铺/法人检索建立 InnoDB `ngram FULLTEXT` 全文索引）
+- `V10__user_account_phone.sql`（零新增表，为 `user_account` 新增 `phone_enc` 与 `phone_bidx` 唯一盲索引，支撑小程序 `wx.getPhoneNumber` 可选一键绑定，升至 7 表 7 列加密）
+- `V11__clearance_flaw_hotspots_and_asset_allocation.sql`（零新增表，新增 `clearance_lot.flaw_hotspots_json` 清仓实拍瑕疵热点坐标与 `clearance_lot_asset.allocated_price_cents` 子资产分摊净值）
 
 **严禁篡改已应用迁移脚本**；若需演进表结构，只允许新增更高版本号前向迁移脚本，并通过以下脚本更新并校验 SHA-256 锁文件：
 
@@ -288,4 +290,4 @@ python tools/worktree.py clean
 ### 报告验证证据的诚实原则
 
 每次 PR 与验收汇报须如实标注观测到的证据层级，绝不把仿真或 Mock 报成实测：
-- `coded` → `build` → `unit`（Layer 1）→ `mock / simulate`（`--simulate` / 沙箱模拟器）→ `real MySQL`（Layer 2）→ `browser`（真实 Spring + MySQL + Playwright）→ `real funds / real device`（实付/真机，当前尚未执行）。
+- `coded` → `build` → `unit`（Layer 1）→ `mock / simulate`（`--simulate` / 沙箱模拟器）→ `real MySQL`（Layer 2）→ `browser`（真实 Spring + MySQL + Playwright）→ `real funds / real device`（真机实付核验：小程序 JSAPI `0.01 元` 支付与原路退款已于 2026-12-26 在生产环境实测闭环；每次新改动仍须按当轮实际执行层级如实标注）。

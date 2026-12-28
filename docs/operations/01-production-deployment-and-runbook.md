@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 微信资金红线：[微信接入与资金边界](../微信接入与资金边界.md) · Nginx 模板：[deploy/README.md](../../deploy/README.md)
 >
-> **对齐基线与上线阻断提示**：本文档对齐 `main @ 15b3d37f`（2026-12-23，含 `#612`–`#791`、`V1`–`V9` 44 表迁移、聚方好货品牌与正式 AppID、上线止血、统一 `GatewayHttpClients`/`WechatAccessTokenManager` 及动态 `RestoreIntegrityVerifier`）；第 5.1 节所列 P0 上线硬阻断已随 `#723`（`fix/p0-launch-blockers`，`c66d1ed0`）合入 `main`，上线前仍须完成第 5.3 节外部实境待验收清单与真实云端压测演练。
+> **对齐基线与线上部署进展**：本文档对齐 `main @ 70af1f40`（2026-12-28，含 `#612`–`#809`、`V1`–`V11` 44 表迁移、7 表 7 列 PII 加密、17 页旗舰小程序与微文案脱水）。当前阿里云生产单机拓扑（`https://mall.juyifanghao.com`，`2C2G` + 本机 MySQL 8.0 + `compose.prod.yaml` + `compose.2c2g.yaml` + ZeroSSL 自动续期）已上线并跑通真机微信 `0.01 元` 实付与原路退款、生产加密备份与隔离临时库恢复演练；第 5.3 节保留尚未完成的业务/备案/扩容待办项。
 
 ---
 
@@ -44,14 +44,14 @@ Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，已对齐路由与单 CSP）
 | `LIVE_MODE` | 固定 `true`（强制禁用测试支付、微信支付/发货/订阅模拟器，开启严格校验） |
 | `JDBC_URL` | 生产独立 MySQL 8.0/8.4 连接串，必须启用 TLS（如 `sslMode=VERIFY_IDENTITY`）与 `serverTimezone=UTC` |
 | `DB_USER` / `DB_PASSWORD` | 最小权限业务库账号（仅授业务库 DML 及受控迁移权限，**严禁授予 `DROP` 权限**） |
-| `FLYWAY_ENABLED` | 默认 `true`；启动期由 `MarketFlywayMigrator` 执行 `classpath:db/migration-v2`（44 张业务表，当前包含 **`V1`～`V9`** 共 9 份脚本：`V1__baseline.sql` .. `V9__catalog_ngram_fulltext_search.sql`） |
+| `FLYWAY_ENABLED` | 默认 `true`；启动期由 `MarketFlywayMigrator` 执行 `classpath:db/migration-v2`（44 张业务表，当前包含 **`V1`～`V11`** 共 11 份脚本：`V1__baseline.sql` .. `V11__clearance_flaw_hotspots_and_asset_allocation.sql`） |
 | `TRUSTED_PROXY_CIDRS` | 必填；仅填写前置 TLS 反代实际连接容器的源 IP/CIDR（默认 `compose.prod.yaml` 桥接网关为 `172.30.0.1/32`），防止 `X-Forwarded-For` 伪造绕过限流 |
 
 > **落盘加密策略**：数据库整库静态落盘加密交由云 **RDS TDE** 承担；应用层不重复加密非敏感列。
 
 ### 2.2 应用层 3 类 PII 敏感字段密钥环与在线轮换（必填，Fail-Fast）
 
-应用层 AES-256-GCM 仅加密 3 类强敏感信息（6 张表 6 列：`trade_order.phone_enc`、`fulfillment_dispatch.phone_enc`、`buyer_address.phone_enc`、`invoice_profile.bank_account_enc`、`invoice_request.bank_account_enc`、`shipment.pickup_code_enc`）：
+应用层 AES-256-GCM 仅加密 3 类强敏感信息（**7 张表 7 列**：`trade_order.phone_enc`、`fulfillment_dispatch.phone_enc`、`buyer_address.phone_enc`、`user_account.phone_enc`、`invoice_profile.bank_account_enc`、`invoice_request.bank_account_enc`、`shipment.pickup_code_enc`）：
 
 | 变量 | 说明与安全约束 |
 |---|---|
@@ -154,7 +154,7 @@ curl -fsS http://127.0.0.1:8080/actuator/health/readiness
 python3 tools/backup_market.py --out /var/backups/yifulu/market-$(date -u +%Y%m%dT%H%M%SZ).enc
 
 # 2. 定期在隔离临时库（yifulu_rv_*_restore_verify_test）执行全量解密、清单校验与恢复演练
-python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
+python3 tools/restore_verify.py --backup /var/backups/yifulu/market-<ts>.enc
 ```
 
 > **DR 工具基线（已随 `#723` 合入 `main`）**：`tools/backup_market.py`、`tools/restore_verify.py` 与 `com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier` 已适配 `mysql-v2`、`LocalBlobStore` 分层目录及 `STORAGE_BACKEND=s3`；正式上线前仍须在真实云端环境完成一次加密备份与隔离恢复实操演练。
@@ -187,16 +187,17 @@ python3 tools/restore_verify.py --in /var/backups/yifulu/market-<ts>.enc
 
 - **账号与身份**：已实现登录态自助修改密码（`POST /api/auth/change-password`）、管理员审计重置密码（`POST /api/auth/admin/reset-password`）及小程序 `wx_*` 账号与 PC 账密跨端绑定（`POST /api/auth/bind-credentials`）；尚无短信验证码登录与短信自助找回密码；
 - **支付、证书与对账**：PC 端已支持微信 Native 扫码付（暂无 H5 支付）；财务对账已支持平台级跨商家汇总对账（`merchantId: ""`）与单商家对账，仍无 `tradebill` / `fundflowbill` 自动拉取；微信平台证书依赖静态 PEM 配置，无 `/v3/certificates` 自动轮换；无收付通/自动分账；
-- **微信订阅消息与手机授权**：后端 `ConfigurableWechatSubscriptionNotifier` 已接入真实微信 `stable_token` + `subscribe/send` HTTP 网关，小程序已接入 `wx.requestSubscribeMessage` 订阅引导（需在生产配置正式小程序模板 ID 方可真发）；小程序 `wx.getPhoneNumber` 尚未接入；
+- **微信订阅消息与手机授权**：后端 `ConfigurableWechatSubscriptionNotifier` 已接入真实微信 `stable_token` + `subscribe/send` HTTP 网关，小程序已接入 `wx.requestSubscribeMessage` 订阅引导（需在生产配置正式小程序模板 ID 方可真发）；小程序 `wx.getPhoneNumber` 可选一键绑定已随 `V10`（`#795`）落地；
 - **物流与面单**：仅提供通用 `HTTP_JSON` 协议适配器（无顺丰/中通/菜鸟/快递100 等主流快递公司原生适配器）；
 - **可选云托管 Redis 缓存与单机内存边界**：公开只读目录/店铺/详情/类目已支持通过 `REDIS_ENABLED=true` 接入云托管 Redis（Redisson `3.52.0` + Spring Cache，`MarketCacheConfig` 启用 `lazyInitialization=true`、有界 LRU 容量、严格白名单 JSON 编解码与 `CacheErrorHandler` Fail-Open 自动回源，并通过 Prometheus `market_health_cache` / `market_cache_degraded_total` 观测降级，不阻断 `readiness` 探针）；`LruRateLimiter` 与 `WechatAccessTokenManager` `access_token` 缓存目前仍为单机 JVM 内存、`@EnableScheduling` 共用单线程池，当前 `compose.prod.yaml` 单实例部署与 `deploy/nginx-cdn-oss.conf` 中双上游示例（`app-1` / `app-2`）须待限流/Token 共享改造后再行对齐。
 
-### 5.3 上线前外部待验收清单（诚实未验证边界）
+### 5.3 生产已核验项与剩余开业前置清单
 
-当前仓库已完成核心业务交易闭环、CI Core 4 Gates、真实 MySQL 8.4 并发与 EXPLAIN 集成测试以及 5 条 Playwright 黄金主链路验证，但**以下外部实境项尚未执行，必须作为正式上线前必过签收项**：
+截至 2026-12-28，以下线上实境项已在生产环境（`https://mall.juyifanghao.com`）实测通过，其余外部审批与扩容项如实保留待办：
 
-- [ ] **业务与法务书面签收**：完成 [老板需求确认清单](../product/01-老板需求确认清单.md) 与 [第一阶段试点方案草案](../product/02-第一阶段试点方案草案.md)（D1–D9）拍板，落实 `FUNDS_APPROVAL_REF` 与 `CATEGORY_APPROVAL_REF`；
-- [ ] **真实微信实付与对账闭环**：配置正式微信商户号与证书，完成 0.01 元真钱支付、微信回调验签解密、发货信息录入同步、原路退款与次日账单核对；
-- [ ] **微信小程序真机与提审验收**：在微信开发者工具与 iOS/Android 真机验证全部 15 个页面、HTTPS 合法域名、`wx.uploadFile` 上传、隐私指引与类目提审；
-- [ ] **云端真实生产拓扑与压测**：在真实阿里云/云主机完成 RDS TDE、OSS 公私双桶 + CDN HTTPS、Nginx TLS/限流部署，并开展目标并发量级下的容量压测、故障注入与加密备份恢复实操演练；
-- [ ] **真实物流/电子面单网关对接**：接入真实承运商或聚合电子面单接口，完成取号与轨迹回传验收。
+- [x] **阿里云单机生产部署与每日加密灾备**：完成 `2C2G` 生产宿主机、最小权限 MySQL 8.0（`V1–V11`）、ZeroSSL 自动续期 Nginx 网关部署，实测跑通 `backup_market.py --out` + `restore_verify.py --backup` 隔离恢复演练并配置每日凌晨定时备份；
+- [x] **真实微信实付与原路退款闭环（小程序 JSAPI）**：绑定正式普通商户号（`1003057122`，微信支付公钥模式 `PUB_KEY_ID`），真机跑通 `0.01 元` 实付、异步回调验签（HTTP 204）、真机 `wx.uploadFile` 传图售后、财务双人复核（Maker-Checker）及 `0.01 元` 原路退款到账；
+- [x] **微信小程序真机体验版验证与上传**：17 页旗舰版 `v1.0.3`（主包 `1.0 MB` / 总包 `1.3 MB`，全量 PNG 离线图标）已上传微信后台（`wxf04b0b4fd86b4a1c`）；
+- [ ] **管局小程序 ICP 备案过审与正式提审**：微信企业认证已完成，待管局备案审核通过后在微信后台将 `v1.0.3` 提交官方发版审核；
+- [ ] **业务与法务书面签收及首批真货上架**：完成 [老板需求确认清单](../product/01-老板需求确认清单.md) 与 [第一阶段试点方案草案](../product/02-第一阶段试点方案草案.md)（D1–D9）正式签字（营业执照未增项「旧货销售」前仅开放自营批发），录入首批真实商品并按需在商户平台开通 PC `Native` 扫码支付权限；
+- [ ] **后续规模演进项（v1.1+）**：托管 RDS TDE / OSS 公私双桶 + CDN 切换、容量压测及第三方真实物流/电子面单网关对接。

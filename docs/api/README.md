@@ -2,7 +2,7 @@
 
 # API 契约
 
-[openapi.json](openapi.json)：OpenAPI `3.0.3`（当前 **88 个写命令 `/api/commands/*` / 135 条 HTTP 路径 / 238 个 Schema**，涵盖 `market-trigger/http/` 下 **18 个原生 `@RestController`**）；[command-registry.json](command-registry.json)：当前 **88 个已注册写命令**的 Java 类型与请求/响应元数据。读模型范围矩阵与请求回放基线参见 [read-visibility.md](read-visibility.md) 与 [request-contracts.md](request-contracts.md)（注：该两份专项测试记录附带历史切片计数注释，实时全量路由与 Schema 以 `openapi.json` 及 `command-registry.json` 为唯一权威）。
+[openapi.json](openapi.json)：OpenAPI `3.0.3`（当前 **88 个写命令 `/api/commands/*` / 138 条 HTTP 路径 / 248 个 Schema**，涵盖 `market-trigger/http/` 下 **18 个原生 `@RestController`**）；[command-registry.json](command-registry.json)：当前 **88 个已注册写命令**的 Java 类型与请求/响应元数据。读模型范围矩阵与请求回放基线参见 [read-visibility.md](read-visibility.md) 与 [request-contracts.md](request-contracts.md)（注：该两份专项测试记录附带历史切片计数注释，实时全量路由与 Schema 以 `openapi.json` 及 `command-registry.json` 为唯一权威）。
 
 生成与契约同步（严禁手工编辑 `openapi.json`、`command-registry.json` 或 `clients/*/generated/*`；完整说明见 [本地开发与三层测试金字塔](../development/01-local-dev-and-testing.md#4-openapi-导出与客户端强类型契约同步)）：
 
@@ -31,8 +31,8 @@ GET  /api/resources/orders/{id}
 
 ## 常用非命令端点与扩展能力
 
-- **公开只读**：`GET /api/health`、`GET /api/categories`、`GET /api/shops/{merchantId}`、`GET /api/shops/{merchantId}/logo`、`GET /api/catalog`、`GET /api/catalog/{listingId}`、`GET /api/media/{listingId}/{evidenceId}`
-- **批量查询、采购单据与常购清单**：`GET /api/me`、`GET /api/dashboard`、`GET /api/cart`、`GET /api/frequent-items`（`BuyerFrequentItemsController`）、`GET /api/command-receipts`、`GET /api/query?view=...&scope=...&enrich=true&cursor=...`、`GET /api/resources/{view}/{id}`、`GET /api/orders/{orderId}/aftersales-pools`、`GET /api/orders/{orderId}/document`（`OrderDocumentController`《采购订单确认单》）
+- **公开只读**：`GET /api/health`、`GET /api/portal/home`（旗舰首页 CQRS 聚合）、`GET /api/categories`、`GET /api/shops/{merchantId}`、`GET /api/shops/{merchantId}/logo`、`GET /api/catalog`、`GET /api/catalog/{listingId}`、`GET /api/media/{listingId}/{evidenceId}`
+- **批量查询、买家偏好、采购单据与常购清单**：`POST /api/auth/wechat-phone`（微信手机号可选绑定）、`GET /api/me`、`GET /api/dashboard`、`GET /api/cart`、`GET /api/frequent-items`（`BuyerFrequentItemsController`）、`GET /api/buyer/{addresses,favorites}`、`POST /api/buyer/{checkout-context,approval-sheet}`、`GET /api/command-receipts`、`GET /api/query?view=...&scope=...&enrich=true&cursor=...`、`GET /api/resources/{view}/{id}`、`GET /api/orders/{orderId}/aftersales-pools`、`GET /api/orders/{orderId}/document`（`OrderDocumentController`《采购订单确认单》）
 - **批量导入与媒体直传**：`POST /api/commands/listing.batchImport`（`BulkCatalogImportController`，单次 1～50 行并支持 `dryRun`）、`POST /api/evidence/upload`（`multipart/form-data` 二进制直传，复用 `evidence.upload` 幂等语义）
 - **自提核销与物流/面单**：`GET /api/pickup-code/{shipmentId}`、`POST /api/pickup-code/lookup`（内置 429 防爆破限流）、`GET /api/shipments/{shipmentId}/tracking`（生产未配网关 fail-closed 返回 `503`）、`POST /api/waybills/issue` 客户端按发货批次发送 `Idempotency-Key`（最多 100 字符），同一申请重试复用该键。老客户端省略该键时，按请求内容及同一发货方在该订单的累计已发件数去重。发货进度推进且仍有待发件时，可申请下一批面单。同键异载荷冲突；外呼结果待核实时返回 `WAYBILL_OUTCOME_UNKNOWN` 并保留申请回执。运营通过渠道侧请求号（HTTP 网关收到的 `Idempotency-Key`，即本地回执 ID）核对承运商打单记录。已签发时使用核实的原运单继续履约。渠道核查前保持待核实状态。
 - **合作代发供应商与对账**：`POST /api/suppliers/{supplierId}/api-key`、`POST /api/supplier-api/shipments`（`X-Supplier-Id` + `X-Supplier-Key` 鉴权与 `externalShipmentNo` 幂等）、`GET /api/reports/supplier-reconciliation`（JSON/CSV）
