@@ -178,6 +178,7 @@ public final class WechatAccessTokenManager {
         try {
             CachedToken rechecked = usableCached(cacheKey, clock.instant());
             if (rechecked != null && (!forceRefresh || !Objects.equals(rechecked.accessToken(), failedToken))) {
+                inFlight.remove(cacheKey, mine);
                 mine.future().complete(rechecked);
                 return rechecked;
             }
@@ -186,9 +187,11 @@ public final class WechatAccessTokenManager {
             }
             CachedToken fetched = fetchFromWechat(appId, appSecret, forceRefresh, codec, transport);
             tokenStore.put(cacheKey, fetched);
+            inFlight.remove(cacheKey, mine);
             mine.future().complete(fetched);
             return fetched;
         } catch (Throwable ex) {
+            inFlight.remove(cacheKey, mine);
             mine.future().completeExceptionally(ex);
             if (ex instanceof RuntimeException re) {
                 throw re;
