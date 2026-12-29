@@ -1,6 +1,8 @@
 """Unit tests for `tools/pre_pr_check.py` scope detection and CI-mirror planning."""
 from __future__ import annotations
 
+import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -10,6 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
+import build_console  # noqa: E402
 import pre_pr_check  # noqa: E402
 
 
@@ -244,14 +247,164 @@ class PrePrCheckTest(unittest.TestCase):
         ])
         l2_by_name = {s.name: s for s in pre_pr_check.build_plan(both_scope, tier="l2")}
         self.assertIn("verify-contracts", l2_by_name["generated-zero-drift"].depends_on)
-        self.assertIn("verify-contracts", l2_by_name["fe-build"].depends_on)
-        self.assertIn("verify-contracts", l2_by_name["fe-gates-and-parity"].depends_on)
+        self.assertIn("spotless-check", l2_by_name["verify-contracts"].depends_on)
+        self.assertNotIn("verify-contracts", l2_by_name["fe-build"].depends_on)
+        self.assertNotIn("verify-contracts", l2_by_name["fe-gates-and-parity"].depends_on)
+        self.assertIn("--maxWorkers=4", l2_by_name["fe-gates-and-parity"].command)
+        self.assertIn("verify-contracts", l2_by_name["maven-test"].depends_on)
         self.assertIn("fe-build", l2_by_name["maven-test"].depends_on)
         self.assertIn("fe-build", l2_by_name["delivery-and-migration-lock"].depends_on)
         self.assertNotIn("client-contracts", l2_by_name)
 
         l3_by_name = {s.name: s for s in pre_pr_check.build_plan(both_scope, tier="l3")}
+        self.assertIn("verify-contracts", l3_by_name["maven-verify"].depends_on)
         self.assertIn("http-acceptance", l3_by_name["delivery-and-migration-lock"].depends_on)
+
+        # fe-install must go through build_console.py --install-only to protect shared junctions
+        fe_scope = pre_pr_check.classify_changes(["clients/admin-web/src/App.tsx"])
+        for t in ("l1", "l2"):
+            inst = next(s for s in pre_pr_check.build_plan(fe_scope, tier=t, has_fe_node_modules=False) if s.name == "fe-install")
+            self.assertEqual(inst.command[1:], ("tools/build_console.py", "--install-only"))
+
+    def test_api_markdown_docs_vs_generated_contract_json_and_tool_mappings(self) -> None:
+        md_scope = pre_pr_check.classify_changes([
+            "docs/api/README.md",
+            "docs/api/read-visibility.md",
+            "docs/api/request-contracts.md",
+        ])
+        self.assertFalse(md_scope.api_or_contract)
+        self.assertFalse(md_scope.frontend)
+        self.assertTrue(md_scope.docs_or_migration)
+        self.assertEqual(
+            [s.name for s in pre_pr_check.build_plan(md_scope)],
+            ["worktree-overlap", "delivery-and-migration-lock"],
+        )
+
+        for contract in ("docs/api/openapi.json", "docs/api/command-registry.json"):
+            c_scope = pre_pr_check.classify_changes([contract])
+            self.assertTrue(c_scope.api_or_contract, contract)
+            self.assertTrue(c_scope.frontend, contract)
+            self.assertFalse(c_scope.mini_program, contract)
+
+        self.assertEqual(
+            pre_pr_check.classify_changes(["tools/check_prod_env.py"]).python_test_files,
+            ("verification/python/test_check_prod_env.py",),
+        )
+        self.assertEqual(
+            pre_pr_check.classify_changes(["tools/check_delivery.py"]).python_test_files,
+            ("verification/python/test_ci_scope_and_parallel.py",),
+        )
+
+    def test_mini_program_only_scope_runs_targeted_mp_checks_and_l3_runs_full(self) -> None:
+        mp_scope = pre_pr_check.classify_changes(["clients/mini-program/pages/home/index.js"])
+        self.assertTrue(mp_scope.frontend)
+        self.assertTrue(mp_scope.mini_program)
+
+        l1_names = [s.name for s in pre_pr_check.build_plan(mp_scope, tier="l1")]
+        self.assertEqual(l1_names, ["worktree-overlap", "fe-l1-mp-checkjs"])
+
+        l2_plan = pre_pr_check.build_plan(mp_scope, tier="l2", cwd=ROOT)
+        l2_by_name = {s.name: s for s in l2_plan}
+        self.assertNotIn("fe-build", l2_by_name)
+        self.assertNotIn("fe-arch", l2_by_name)
+        self.assertIn("mp-checkjs", l2_by_name)
+        self.assertIn("mp-unit-tests", l2_by_name)
+        self.assertIn("mp-vitest", l2_by_name)
+        self.assertIn("--maxWorkers=4", l2_by_name["mp-vitest"].command)
+        self.assertTrue(any("mp-wechat-phone-auth.test.mjs" in a for a in l2_by_name["mp-unit-tests"].command))
+        self.assertIn("tests/mp-batch1-compliance-and-service.test.ts", l2_by_name["mp-vitest"].command)
+
+        # Mixed mini-program + admin-web falls back to full FE build/arch/tests
+        mixed = pre_pr_check.classify_changes([
+            "clients/mini-program/pages/home/index.js",
+            "clients/admin-web/src/App.tsx",
+        ])
+        self.assertFalse(mixed.mini_program)
+        mixed_names = [s.name for s in pre_pr_check.build_plan(mixed, tier="l2", cwd=ROOT)]
+        self.assertIn("fe-build", mixed_names)
+        self.assertIn("fe-arch", mixed_names)
+        self.assertIn("fe-gates-and-parity", mixed_names)
+
+        # L3 always runs full FE suite even for mini-program-only diffs
+        l3_names = [s.name for s in pre_pr_check.build_plan(mp_scope, tier="l3", cwd=ROOT)]
+        self.assertIn("fe-build", l3_names)
+        self.assertIn("fe-gates-and-parity", l3_names)
+
+    def test_build_console_node_modules_fresh_checks_content_not_only_mtime(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            web = pathlib.Path(tmp)
+            bin_dir = web / "node_modules" / ".bin"
+            bin_dir.mkdir(parents=True)
+            suffix = ".cmd" if sys.platform == "win32" else ""
+            for tool in ("oxlint", "tsc", "vite"):
+                (bin_dir / f"{tool}{suffix}").write_text("ok", encoding="utf-8")
+
+            pkg_lock, inst_lock = web / "package-lock.json", web / "node_modules" / ".package-lock.json"
+            def write_locks(pkg: dict, inst: dict) -> None:
+                pkg_lock.write_text(json.dumps(pkg), encoding="utf-8")
+                inst_lock.write_text(json.dumps(inst), encoding="utf-8")
+                os.utime(inst_lock, (1000, 1000))
+                os.utime(pkg_lock, (2000, 2000))
+
+            base_pkg = {"lockfileVersion": 3, "packages": {"": {"dependencies": {"react": "19.3.1"}},
+                        "node_modules/react": {"version": "19.3.1", "integrity": "sha512-abc"},
+                        "node_modules/@rollup/rollup-linux-x64-gnu": {"version": "4.0.0", "optional": True}}}
+            base_inst = {"lockfileVersion": 3, "packages": {"node_modules/react": {"version": "19.3.1", "integrity": "sha512-abc"}}}
+            write_locks(base_pkg, base_inst)
+            self.assertTrue(build_console._node_modules_fresh(web))
+
+            write_locks({"lockfileVersion": 3, "packages": {"node_modules/react": {"version": "19.3.2", "integrity": "sha512-def"}}}, base_inst)
+            self.assertFalse(build_console._node_modules_fresh(web))
+
+            # Even when installed_lock mtime is newer, content mismatch must fail
+            os.utime(pkg_lock, (1000, 1000))
+            os.utime(inst_lock, (3000, 3000))
+            self.assertFalse(build_console._node_modules_fresh(web))
+
+            # Missing .package-lock.json must fail when package-lock.json exists
+            inst_lock.unlink()
+            self.assertFalse(build_console._node_modules_fresh(web))
+
+            # Empty packages dicts must be rejected
+            self.assertFalse(build_console._lockfiles_equivalent({"lockfileVersion": 3, "packages": {}}, {"lockfileVersion": 3, "packages": {}}))
+
+            # Optional package matching current host os/cpu must exist; non-matching or negated may be absent
+            opt_win = {"lockfileVersion": 3, "packages": {
+                "node_modules/react": {"version": "19.3.1", "integrity": "sha512-abc"},
+                "node_modules/esbuild-win": {"version": "0.24.0", "optional": True, "os": ["win32"], "cpu": ["x64"]},
+            }}
+            self.assertFalse(build_console._lockfiles_equivalent(opt_win, base_inst, host_os="win32", host_cpu="x64"))
+            self.assertTrue(build_console._lockfiles_equivalent(opt_win, base_inst, host_os="linux", host_cpu="x64"))
+            opt_neg = {"lockfileVersion": 3, "packages": {
+                "node_modules/react": {"version": "19.3.1", "integrity": "sha512-abc"},
+                "node_modules/esbuild-other": {"version": "0.24.0", "optional": True, "os": ["!win32"]},
+            }}
+            self.assertTrue(build_console._lockfiles_equivalent(opt_neg, base_inst, host_os="linux", host_cpu="x64"))
+
+            # Synthetic lockfiles containing packages[""] detect direct-dep specifier changes
+            inst_root = {"lockfileVersion": 3, "packages": {"": {"dependencies": {"react": "19.3.1"}}, "node_modules/react": {"version": "19.3.1", "integrity": "sha512-abc"}}}
+            pkg_root = {"lockfileVersion": 3, "packages": {"": {"dependencies": {"react": "^19.3.1"}}, "node_modules/react": {"version": "19.3.1", "integrity": "sha512-abc"}}}
+            write_locks(pkg_root, inst_root)
+            self.assertFalse(build_console._node_modules_fresh(web))
+
+            write_locks(base_pkg, base_inst)
+            (bin_dir / f"vite{suffix}").unlink()
+            self.assertFalse(build_console._node_modules_fresh(web))
+
+            # --install-only unlinks shared junction/symlink and calls only `npm ci` (no lint/build)
+            calls: list[list[str]] = []
+            unlinked: list[pathlib.Path] = []
+            orig_web, orig_run, orig_unlink, orig_which = build_console.WEB, build_console.run, build_console._unlink_shared_node_modules, build_console.shutil.which
+            try:
+                build_console.WEB = web
+                build_console.run = lambda cmd, env=None: calls.append(cmd)  # type: ignore[assignment]
+                build_console._unlink_shared_node_modules = lambda p: unlinked.append(p)  # type: ignore[assignment]
+                build_console.shutil.which = lambda _n: "npm"  # type: ignore[assignment]
+                build_console.main(["--install-only"])
+            finally:
+                build_console.WEB, build_console.run, build_console._unlink_shared_node_modules, build_console.shutil.which = orig_web, orig_run, orig_unlink, orig_which
+            self.assertEqual(unlinked, [web / "node_modules"])
+            self.assertEqual(calls, [["npm", "ci"]])
 
     def test_missing_executable_returns_127_without_crashing_worker_pool(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

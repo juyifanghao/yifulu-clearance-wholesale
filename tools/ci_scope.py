@@ -40,7 +40,8 @@ FULL_TRIGGER_PREFIXES = (
 
 JAVA_PREFIXES = (
     "market-",
-    "docs/api/",
+    "docs/api/openapi.json",
+    "docs/api/command-registry.json",
     "tools/generate_client_contracts.py",
 )
 
@@ -105,7 +106,7 @@ def _norm(raw: str) -> str:
 
 def _matches_any(path: str, prefixes: Sequence[str]) -> bool:
     for pref in prefixes:
-        if pref.endswith("/"):
+        if pref.endswith(("/", "-")):
             if path.startswith(pref):
                 return True
         elif path == pref or path.startswith(pref + "/"):
