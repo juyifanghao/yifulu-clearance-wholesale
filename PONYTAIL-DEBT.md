@@ -1,10 +1,10 @@
 # 聚方好货（`yifulu-clearance-wholesale`）技术债与架构瘦身总台账（`PONYTAIL-DEBT.md`）
 
-> **建立基线**：`origin/main @ 754ea9e0`（2026-12-29）
+> **状态基线**：`main @ 618ad136`（2026-12-29，已合入 `#823`–`#835`；台账于 `#823` `6453765e` 建立）
 > **治理准则（`/ponytail` + [AGENTS.md](AGENTS.md)）**：
 > 1. **最小完整改动**：删代码优于加代码；优先复用仓内现成实现与已安装依赖（`Redisson`、`wechatpay-java`、`Antd v6`、`parseDelimitedTable`、`utils/csv.ts`），**严禁为几十行逻辑引入新 Maven/npm 依赖**。
 > 2. **有界妥协显式化**：单机阶段够用但存在扩容上限的设计，统一在源码标注 `// shortcut: <上限>, <触发升级条件>`，交由 `/ponytail-debt` 机器扫描监管，杜绝无触发条件的静默腐烂（`no-trigger`）。
-> 3. **多路并行铁律**：每路无头 `agy` CLI 独占一个 `python tools/worktree.py new <type>/<slug>` 隔离工作树（主目录 `main` 保持干净）；**同波次并行分支改动文件集合必须 100% 物理正交**（`python tools/worktree.py overlap` 零冲突），单 PR 手写改动严格控制在 `<= 600` 行预算内；开发期仅跑定向测试（Vitest `--maxWorkers=2` / Maven `-Dtest=...`），合并前串行执行 `python tools/pre_pr_check.py`。
+> 3. **多路并行铁律（`#835` `618ad136`）**：每路无头 `agy` CLI 独占一个 `python tools/worktree.py new <type>/<slug>` 隔离工作树（主目录 `main` 保持干净）；**同波次并行分支改动文件集合必须 100% 物理正交**（`python tools/worktree.py overlap` 零冲突），单 PR 手写改动严格控制在 `<= 600` 行预算内；开发期仅跑定向测试（Vitest `--maxWorkers=2` / Maven `-Dtest=...`），**严禁多工作树并发启动全量 `npm run test:fe-all` 或无限制 `vitest run`**，合并前串行执行 `python tools/pre_pr_check.py`（或显式限制 `--maxWorkers=4`）。
 
 ---
 
@@ -14,22 +14,22 @@
 
 | 状态 | 通道编号与分支名 | 目标问题与精确代码范围 | 实际落地结果（零新增依赖） | 验收门禁 |
 |---|---|---|---|---|
-| **已完成（✅）** | **W1-A**<br>`perf/bulk-import-sql-dedup` | **批量导品全店内存翻页查重炸弹**<br>`market-case/.../BulkCatalogImportCases.java` | 在商品/目录只读仓储与 `CatalogInventoryMappers.xml` 新增按 `merchant_id + IN (...)` 覆盖索引批量点查 `sku_code` 与 `asset_ref`；已移除全店内存翻页水合循环 | 定向单测 + `MyBatisExplainGate`（命中二级索引，零 `ALL`） |
-| **已完成（✅）** | **W1-B**<br>`fix/fe-csv-unify-and-gbk` | **前端 CSV 三套手写分裂、引号逗号错位与 GBK 乱码**<br>`clients/admin-web/src/utils/csv.ts`、`utils/printSheets.ts`、`BulkListingImportDrawer.tsx` | 已统一 RFC-4180 `parseDelimitedTable` 至 `utils/csv.ts` 并增加 `utf-8` 失败自动回退 `gb18030`；已移除私有 `downloadTextAsCsv`，统一带公式注入防护导出 | `npm run lint` + `npm run test:arch` + 定向 Vitest |
-| **已完成（✅）** | **W1-C**<br>`refactor/mybatis-sqlprovider-pii-ops` | **残留手写 `StringBuilder` 的 `*SqlProvider` 清理（第一批：`pii` + `operations`）**<br>`PiiRotationMapper.xml`、`DashboardQueryMapper.xml` | 已迁入标准 MyBatis XML 并物理删除 `PiiRotationSqlProvider.java` 与 `DashboardQuerySqlProvider.java` | `MyBatisExplainGate` + PII 轮换与看板单测 |
-| **已完成（✅）** | **W1-D**<br>`feat/redisson-wechat-token-and-shortcuts` | **微信 `stable_token` 共享存储与 `shortcut:` 治理**<br>`WechatAccessTokenManager.java`、`MarketExternalPortsConfig.java`、`LruRateLimiter.java`、`JobLeaseCoordinator.java`、`StrictRecordJsonHttpMessageConverter.java`、`ReadRepository.java` | 已接入可选 `RedissonWechatTokenStore`（`market.redis.enabled=true` 多实例共享，`false` 自动回退内存），并补齐规范 `// shortcut:` 有界妥协台账 | 微信凭证并发单测 + Redisson 降级测试 + `/ponytail-debt` |
+| **已完成（✅）** | **W1-A**<br>`perf/bulk-import-sql-dedup`<br>（`#824` `56c24139`） | **批量导品全店内存翻页查重炸弹**<br>`market-case/.../BulkCatalogImportCases.java` | 在只读仓储与 `ClearanceLotMapper.xml` / `WholesaleOfferMapper.xml` 新增按 `merchant_id + IN (...)` 覆盖索引批量点查 `sku_code` 与 `asset_ref`；已移除全店内存翻页水合循环 | 定向单测 + `MyBatisExplainGate`（命中二级索引，零 `ALL`） |
+| **已完成（✅）** | **W1-B**<br>`fix/fe-csv-unify-and-gbk`<br>（`#825` `dfd91735`） | **前端 CSV 三套手写分裂、引号逗号错位与 GBK 乱码**<br>`clients/admin-web/src/utils/csv.ts`、`utils/printSheets.ts`、`BulkListingImportDrawer.tsx`、`BatchWaybillImportModal.tsx` | 已统一 RFC-4180 `parseDelimitedTable` 至 `utils/csv.ts` 并增加 `utf-8` 失败自动回退 `gb18030`；已移除私有 `downloadTextAsCsv`，统一带公式注入防护导出 | `npm run lint` + `npm run test:arch` + 定向 Vitest |
+| **已完成（✅）** | **W1-C**<br>`refactor/mybatis-sqlprovider-pii-ops`<br>（`#830` `f7beea4b`） | **残留手写 `StringBuilder` 的 `*SqlProvider` 清理**<br>`PiiRotationMapper.xml`、`DashboardQueryMapper.xml`、`AggregateCursorQueryMapper.xml` | 全部 3 个动态 `*SqlProvider`（`PiiRotationSqlProvider`、`DashboardQuerySqlProvider`、`AggregateCursorSqlProvider`）已于 `#830`（`f7beea4b`）一次性迁入标准分域 XML 并物理删除（全仓 **41 份标准 XML，0 `*SqlProvider` / 0 注解 SQL**） | `MyBatisExplainGate` + PII 轮换与看板单测 |
+| **已完成（✅）** | **W1-D**<br>`feat/redisson-wechat-token-and-shortcuts`<br>（`#826` `780bc2c3`） | **微信 `stable_token` 共享存储与 `shortcut:` 治理**<br>`MarketDefaultPortsConfig.java`、`MarketCacheConfig.java`、`LruRateLimiter.java`、`JobLeaseCoordinator.java`、`StrictRecordJsonHttpMessageConverter.java`、`WechatV3Gateway.java` | 已接入可选 `RedissonWechatTokenStore`（`REDIS_ENABLED=true` 多实例共享，`false` 自动回退内存），并补齐规范 `// shortcut:` 有界妥协台账 | 微信凭证并发单测 + Redisson 降级测试 + `/ponytail-debt` |
 
 ---
 
-### Wave 2：底层残余 Provider、双契约瘦身与分布式限流（当前批次：可行项已全部完成 ✅，支付证书轮换留待 v1.1）
+### Wave 2：底层残余 Provider、双契约瘦身与分布式限流（可行项已全部完成 ✅，支付证书轮换留待 v1.1）
 
 | 状态 | 通道编号与分支名 | 目标问题与精确代码范围 | 实际落地结果 | 备注 / 升级触发 |
 |---|---|---|---|---|
-| **已完成（✅）** | **W2-A**<br>`refactor/mybatis-cursor-xml` | 最后一个手写 SQL 生成器 `AggregateCursorSqlProvider.java` | 3 个 `*SqlProvider`（含 `AggregateCursorSqlProvider`）已全部迁入标准 XML 并物理删除，全仓 `*SqlProvider` 归零（0 残留） | `MyBatisExplainGate` 全表枚举校验 |
-| **已完成（✅）** | **W2-B**<br>`refactor/slim-dual-command-deserialization` | `StrictRecordJsonHttpMessageConverter.java` 中 9 条 `DUAL_CONTRACT_PUBLISHED_TYPES` 单请求 3 次解析/转换 | 正常请求改为 1 次 `codec.decode(rawUtf8, clazz)` + `CommandRequestMapper.validatePublishedDomainContract` 纯 Java 领域值对象构造校验（0 次 `parse`/`convert`）；仅 DTO 解码拒绝慢路径回退复核历史 `publishedType` 错误码优先级；已移除对应 `// shortcut:` 标记并新增 `StrictDualCommandFastPathTest`（保留 `Commands.java` 存量兼容构造器供 150+ 集成测试调用） | 待主控侧跑 Spotless + 定向 Maven 测试验收 |
-| **已完成（✅）** | **W2-B 关联并发修复** | `WechatAccessTokenManager` singleflight 唤醒竞态 | 已修复 singleflight 唤醒竞态条件，避免并发刷新下的虚假阻塞或重复请求 | 当前批次合入 |
+| **已完成（✅）** | **W2-A**<br>`refactor/mybatis-cursor-xml`<br>（`#830` `f7beea4b`） | 最后一个手写 SQL 生成器 `AggregateCursorSqlProvider.java` | 与 W1-C 合并于 `#830`（`f7beea4b`）：3 个 `*SqlProvider`（含 `AggregateCursorSqlProvider`）一次性迁入标准 XML 并物理删除，全仓 `*SqlProvider` 与注解 SQL 双归零 | `MyBatisExplainGate` 全表枚举校验 |
+| **已完成（✅）** | **W2-B**<br>`refactor/slim-dual-command-deserialization`<br>（`#834` `e29c9f9f`） | `StrictRecordJsonHttpMessageConverter.java` 中 9 条 `DUAL_CONTRACT_PUBLISHED_TYPES` 单请求 3 次解析/转换 | 正常请求改为 1 次 `codec.decode(rawUtf8, clazz)` + `CommandRequestMapper.validatePublishedDomainContract` 纯 Java 领域值对象构造校验（0 次 `parse`/`convert`）；仅 DTO 解码拒绝慢路径回退复核历史 `publishedType` 错误码优先级；已移除对应 `// shortcut:` 标记并新增 `StrictDualCommandFastPathTest`（保留 `Commands.java` 存量兼容构造器供 150+ 集成测试调用） | 已随 `#834` 合入 `main` |
+| **已完成（✅）** | **W2-B 关联并发修复**<br>（`#829` `e6887f3e`） | `WechatAccessTokenManager` singleflight 唤醒竞态 | 已修复 singleflight 强刷唤醒早于 `inFlight` 清理的并发竞态，避免并发刷新下的虚假阻塞或重复请求 | 已随 `#829` 合入 `main` |
 | **暂缓（⏳ v1.1）** | **W2-C**<br>`feat/wechatpay-sdk-convergence` | `WechatV3Gateway.java` 静态 PEM 公钥验签 | 保留有界妥协 `// shortcut:`；待 v1.1 多商户 `/v3/certificates` 自动轮换接入时收敛至官方 `wechatpay-java` 证书管理组件 | v1.1 支付通道加固阶段 |
-| **已完成（✅）** | **W2-D**<br>`feat/redisson-rate-limiter` | `ApiRateLimiters` 单 JVM 内存限流多实例配额放大 | 已接入 Redisson 分布式 `ApiRateLimiters` 后端（`market.redis.enabled=true` 时生效，单机默认回退内存实现） | 当前批次合入 |
+| **已完成（✅）** | **W2-D**<br>`feat/redisson-rate-limiter`<br>（`#832` `26c94e23`） | `ApiRateLimiters` 单 JVM 内存限流多实例配额放大 | 已在 `MarketCacheConfig` 接入 Redisson Fail-Open Lua 分布式限流与防爆破后端（覆盖 16 个限流/失败桶，键名全量 SHA-256 哈希；`REDIS_ENABLED=true` 生效，单机默认回退内存实现） | 已随 `#832` 合入 `main` |
 
 ---
 
@@ -37,9 +37,9 @@
 
 | 状态 | 通道编号与分支名 | 目标问题与精确代码范围 | 实际落地结果 |
 |---|---|---|---|
-| **已完成（✅）** | **W3-A**<br>`refactor/split-merchant-queries` | `clients/admin-web/src/queries/merchantQueries.ts`（2,292 行）巨型模块 | `#827` 已按单向职责 DAG 完成拆分，原文件保留 re-export 零调用方破坏 |
-| **已完成（✅）** | **W3-B**<br>`refactor/split-merchant-shipping-offers` | `ShippingPage.tsx`（1,582 行）、`OffersPage.tsx`（1,547 行）、`WholesaleCreateDrawer.tsx`（1,215 行）职责过载 | 当前批次已完成按子组件/职责拆分瘦身 |
-| **已完成（✅）** | **W3-C**<br>`refactor/shared-client-domain-rules` | `clients/admin-web/src/domain/` 与 `clients/mini-program/utils/` 双份手写纯领域规则 | 当前批次已落地 TS → CommonJS 同源同步脚本并接入 `sync_shared_client_domain.py --check` 门禁 |
+| **已完成（✅）** | **W3-A**<br>`refactor/split-merchant-queries`<br>（`#827` `ec56f147`） | `clients/admin-web/src/queries/merchantQueries.ts`（2,292 行）巨型模块 | 已按单向职责 DAG 完成拆分，原文件保留 433 行门面 re-export，零调用方破坏 |
+| **已完成（✅）** | **W3-B**<br>`refactor/split-merchant-shipping-offers`<br>（`#833` `fe7a7eb4`） | `ShippingPage.tsx`（1,646 行）、`OffersPage.tsx`（1,594 行）、`WholesaleCreateDrawer.tsx`（1,270 行）职责过载 | 已按子组件与 hook 职责拆分为 19 个清晰模块（门面降至 502 / 544 / 464 行） |
+| **已完成（✅）** | **W3-C**<br>`refactor/shared-client-domain-rules`<br>（`#831` `abae7485`） | `clients/admin-web/src/domain/` 与 `clients/mini-program/utils/` 双份手写纯领域规则 | 已将 `afterSalesPoolCap` / `checkoutCartSync` 收敛至 Web TS 单一源，经 `tools/sync_shared_client_domain.py` 生成小程序 JS 并接入 `check_delivery.py` 防漂移门禁 |
 
 ---
 

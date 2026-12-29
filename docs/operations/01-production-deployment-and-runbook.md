@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 微信资金红线：[微信接入与资金边界](../微信接入与资金边界.md) · Nginx 模板：[deploy/README.md](../../deploy/README.md)
 >
-> **对齐基线与线上部署进展**：本文档对齐 `main @ 70af1f40`（2026-12-28，含 `#612`–`#809`、`V1`–`V11` 44 表迁移、7 表 7 列 PII 加密、17 页旗舰小程序与微文案脱水）。当前阿里云生产单机拓扑（`https://mall.juyifanghao.com`，`2C2G` + 本机 MySQL 8.0 + `compose.prod.yaml` + `compose.2c2g.yaml` + ZeroSSL 自动续期）已上线并跑通真机微信 `0.01 元` 实付与原路退款、生产加密备份与隔离临时库恢复演练；第 5.3 节保留尚未完成的业务/备案/扩容待办项。
+> **对齐基线与线上部署进展**：本文档对齐 `main @ 618ad136`（2026-12-29，含 `#612`–`#835`、`V1`–`V11` 44 表迁移、7 表 7 列 PII 加密、17 页旗舰小程序、Redisson 分布式缓存/微信 Token/16 桶 Lua 限流与 `#813` 移除收费手机号按钮）。当前阿里云生产单机拓扑（`https://mall.juyifanghao.com`，`2C2G` + 本机 MySQL 8.0 + `compose.prod.yaml` + `compose.2c2g.yaml`（宿主机本地资源覆写文件，未入库） + ZeroSSL 自动续期）已上线并跑通真机微信 `0.01 元` 实付与原路退款（2026-12-26）、生产加密备份与隔离临时库恢复演练；第 5.3 节保留尚未完成的业务/备案/扩容待办项。
 
 ---
 
@@ -25,7 +25,8 @@
 Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，已对齐路由与单 CSP）
   ├── 公开商品图片 ──► CDN ──► OSS 公有桶（WebP 转换 + HTTPS CDN 源）
   └── /api/* & /console/* ──► compose.prod.yaml 生产应用容器 (127.0.0.1:8080, mysql-v2)
-                                ├── 托管 RDS MySQL 8.0/8.4（VPC 内网 + RDS TDE + 44 表 V1–V9）
+                                ├── 托管 RDS MySQL 8.0/8.4（VPC 内网 + RDS TDE + 44 表 V1–V11）
+                                ├── 可选云托管 Redis（REDIS_ENABLED=true 时启用 Redisson 缓存/Token/Lua 限流）
                                 ├── 对象存储（STORAGE_BACKEND=s3 公私双桶 + <=60s 预签名，compose.prod.yaml 已透传）
                                 └── 微信支付 APIv3（wechatpay-java）/ 通用 HTTP_JSON 物流网关
 ```
@@ -69,7 +70,7 @@ Nginx / 云 SLB（deploy/nginx-cdn-oss.conf，已对齐路由与单 CSP）
 
 ### 2.3 对象存储公私分桶（`STORAGE_BACKEND=s3`）与严格 CSP
 
-Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SDK v2 S3 `2.60.1`，兼容阿里云 OSS S3 协议端点与 MinIO）已支持公私双桶对象存储；`BrowserSecurityFilter` 会自动读取 `CDN_PUBLIC_ORIGIN` / `S3_PUBLIC_CDN_BASE_URL` / `S3_PUBLIC_BASE_URL` 中严格校验通过的 `https://host[:port]` 追加到 `Content-Security-Policy` 的 `img-src`。
+Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SDK v2 S3 `2.60.1`，兼容阿里云 OSS S3 协议端点与 MinIO）已支持公私双桶对象存储；`BrowserSecurityFilter` 会自动读取 `CDN_PUBLIC_ORIGIN` / `S3_PUBLIC_CDN_BASE_URL` / `S3_PUBLIC_BASE_URL` 中严格校验通过的 `https://host[:port]` 追加到 `Content-Security-Policy` 的 `img-src`，同时将 `S3_ENDPOINT`、上述源以及（`S3_PATH_STYLE_ACCESS=false` 时的）公私桶 Virtual-Host HTTPS 源安全追加到 `connect-src`。
 
 > **生产编排校验（已随 `#723` 合入 `main`）**：`compose.prod.yaml`、`.env.prod.example` 与 `tools/check_prod_env.py` 已完整透传并预检下表环境变量；启用 `STORAGE_BACKEND=s3` 时若缺少任一必填项，`check_prod_env.py` 会在发布前直接阻断。
 
@@ -80,7 +81,7 @@ Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SD
 | `S3_REGION` | 必填；S3/OSS 区域标识（如 `oss-cn-hangzhou`） |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | 必填；最小权限 RAM/IAM 访问凭据（`S3StorageConfig#toString()` 强制脱敏） |
 | `S3_PUBLIC_BUCKET` / `S3_PRIVATE_BUCKET` | 必填；**严禁公私桶同名**（同名启动即报错），公有桶放商品图/店铺 Logo，私有桶放银行水单、资质、发票与售后凭证 |
-| `CDN_PUBLIC_ORIGIN` / `S3_PUBLIC_CDN_BASE_URL` / `S3_PUBLIC_BASE_URL` | 公开商品图 CDN 域名（生产强制 `https://`）；`BrowserSecurityFilter` 仅提取安全源追加至 `img-src`，同时**永久锁死 `default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`** |
+| `CDN_PUBLIC_ORIGIN` / `S3_PUBLIC_CDN_BASE_URL` | 公开商品图 CDN 域名（生产强制 `https://`）；`compose.prod.yaml` 与 `.env.prod.example` 仅透传此两项。`BrowserSecurityFilter` 仅提取安全源追加至 `img-src`，同时**永久锁死 `default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`**（`S3_PUBLIC_BASE_URL` 仅由后端 `MarketConfiguration` / `RelationalEngineFactory` / `BrowserSecurityFilter` 兼容读取，且 `check_prod_env.py` 若检测到该变量亦执行 `https://` 校验） |
 | `S3_WEBP_TRANSFORM_QUERY` | 可选；默认 `x-oss-process=image/format,webp` |
 | `S3_MAX_PRESIGN_TTL_SECONDS` | 可选；私有桶预签名 URL 最大有效期，硬上限 **`<= 60` 秒** |
 | `S3_MAX_OBJECT_BYTES` / `S3_PATH_STYLE_ACCESS` | 可选；单对象默认上限 10 MiB；阿里云 OSS 通常设 `false`（Virtual-Hosted Style） |
@@ -94,7 +95,7 @@ Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SD
 | `BOOTSTRAP_ADMIN_LOGIN` / `BOOTSTRAP_ADMIN_PASSWORD` | 首次启动引导初始管理员；正式管理员创建完毕后，必须在 `app.env` 中将两项置空关闭引导 |
 | `FUNDS_APPROVAL_REF` / `CATEGORY_APPROVAL_REF` | 必填；对应资金与品类业务审批单编号 |
 | `ENABLED_SCENES` / `ALLOWED_SELLER_TYPES` / `ALLOWED_CATEGORIES` | `compose.prod.yaml` 与 `.env.prod.example` 默认保守收敛为 `WHOLESALE`、`SELF_OPERATED`、`GENERAL,EQUIPMENT,PACKAGING`（若完全省略环境变量，`MarketRuntimeConfig` 默认为 `CLEARANCE,WHOLESALE` / `SELF_OPERATED,FACTORY,MERCHANT`） |
-| `PC_STOREFRONT_ENABLED` | `compose.prod.yaml` 默认 `false`，`.env.prod.example` 默认 `true`；仅在明确开放 PC 商城时显式配置 |
+| `PC_STOREFRONT_ENABLED` | `compose.prod.yaml` 与 `.env.prod.example` 默认均为 `false`（Mode-A Fail-Closed；若完全省略环境变量，`MarketRuntimeConfig` 兜底回退为 `true`）；仅在明确开放 PC 商城时显式设为 `true` |
 | `SITE_NOTICE` | 可选；全站公告横幅文案（留空不展示），通过 `/api/health` 下发至 PC 商城与微信小程序首页 |
 | `BANK_TRANSFER_ENABLED` / `BANK_ACCOUNT_NAME` / `BANK_OPEN_BRANCH` / `BANK_ACCOUNT_NO` | 对公转账默认 `false`；仅限 `SELF_OPERATED` 自营订单使用，水单上传不等于到账，须由 `FINANCE` 人工核对真实银行流水后放行 |
 | `BANK_DUAL_CHECK_THRESHOLD_CENTS` | 大额对公银行转账双人盲输复核阈值（单位：分，默认 **`500000` 即 ¥5,000**）；达到或超过该金额时，水单核验（`payment.verifyBank`）与银行无水单认领（`payment.claimBank`）强制要求初审与另一名 `FINANCE` 复核员盲输二次核验 |
@@ -107,6 +108,23 @@ Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SD
 > 1. PC 商城已支持**微信 Native 扫码支付**（通过 `POST /api/wechat/native-prepay` 生成扫码二维码，并结合订单读取与低频主动查单同步到账状态；H5 支付暂未实现），同时保留对公银行转账（自营订单开启时）与微信小程序支付；
 > 2. 当前**未实现微信平台收付通、自动分账或自动提现**；普通商户号不得未经法务/合规审批默认代收所有第三方商家货款（详见 [微信接入与资金边界](../微信接入与资金边界.md)）。
 
+### 2.5 可选云托管 Redis / Redisson 分布式状态（`REDIS_*`）
+
+`compose.prod.yaml` 与 `.env.prod.example` 均已透传全部 10 项 `REDIS_*` 环境变量（当前单机生产默认 `REDIS_ENABLED=false`）。启用 `REDIS_ENABLED=true` 时，[tools/check_prod_env.py](../../tools/check_prod_env.py) 会在发布前执行以下强校验：
+
+| 变量 | 默认值（`compose.prod.yaml`） | `check_prod_env.py` 与运行期约束 |
+|---|---|---|
+| `REDIS_ENABLED` | `false` | 仅允许 `true` / `false`；设为 `true` 时同时启用只读目录缓存、`RedissonWechatTokenStore` 与 `RedissonRateLimitBackend` |
+| `REDIS_HOST` | 空 | 启用时必填；仅允许 `[A-Za-z0-9._:\[\]-]{1,255}`，**禁止**本地或占位域名（`localhost` / `127.0.0.1` / `::1` / `example.com`） |
+| `REDIS_PORT` | `6379` | 整数，范围 `1`–`65535` |
+| `REDIS_DATABASE` | `0` | 整数，范围 `0`–`15` |
+| `REDIS_USERNAME` | 空 | 可选（云 Redis ACL 用户名） |
+| `REDIS_PASSWORD` | 空 | 启用时在生产环境（`LIVE_MODE=true`）必填非空 |
+| `REDIS_TIMEOUT_MS` | `300` | 整数，范围 `50`–`10000`（连接与命令超时毫秒数） |
+| `REDIS_SSL` | `true` | 仅允许 `true` / `false`；生产跨网络访问托管 Redis 非 `true` 时输出 `[WARN]` 提示（若不经 `compose.prod.yaml` 直接裸跑 `application.yml`，代码默认回退 `false`） |
+| `REDIS_KEY_PREFIX` | `yifulu:prod:` | 仅允许 `[A-Za-z0-9._:-]{1,64}`（本地 `compose.yaml` 默认 `yifulu:dev:`；`application.yml` 裸跑默认 `yifulu:cache:`） |
+| `REDIS_POOL_MAX` | `16` | 整数，范围 `2`–`256`（Redisson 线程池收敛至 4，适配容器 `pids_limit: 256`） |
+
 ---
 
 ## 3. 定时任务运行与运维观察（`market-trigger/job/` · 4 个 `@Scheduled` 任务 + `SchedulerHeartbeat`）
@@ -117,7 +135,7 @@ Java 后端（`RelationalEngineFactory` + `S3ObjectStorageAdapter` 基于 AWS SD
 |---|---|---|---|
 | `OrderExpirationJob` | 30 秒（`market.jobs.delay:30000`） | 扫描超时未支付订单、到期库存预占与超时未自提包裹并释放/关单 | 走 `shipment` / `trade_order` / `stock_reservation` 复合索引分页；关注超时释放堆积与死锁重试日志 |
 | `WechatReconcileJob` | 30 秒（`market.jobs.wechat-reconcile-delay:30000`） | 补偿查询不确定状态的微信支付单与退款单，避免掉单或重复退款 | 走 `ix_payment_order_channel_state_id`、`ix_refund_order_state_id_payment` 索引；遇长期滞留 `CLOSING` / `ABNORMAL` 须人工向微信商户平台查单核实，**严禁直接改库放货** |
-| `WechatShippingSyncJob` | 30 秒（`market.jobs.wechat-shipping-delay:30000`） | 将已发货订单状态同步至微信支付发货信息管理接口并处理退避重试 | 关注 `wechat_shipping_sync` 失败重试计数与外部 API 限流/超时日志；`access_token` 由统一 `WechatAccessTokenManager` 缓存在单机 JVM 内存 |
+| `WechatShippingSyncJob` | 30 秒（`market.jobs.wechat-shipping-delay:30000`） | 将已发货订单状态同步至微信支付发货信息管理接口并处理退避重试 | 关注 `wechat_shipping_sync` 失败重试计数与外部 API 限流/超时日志；`access_token` 在 `REDIS_ENABLED=true` 时由 `RedissonWechatTokenStore`（`#826`/`#829` singleflight 修复）跨实例共享并支持本地快照 Fail-Open，`REDIS_ENABLED=false` 时使用进程内有界内存实现 |
 | `RetentionCleanupJob` | 1 小时（`market.jobs.cleanup-delay:3600000`） | 租约 `job:retention.cleanup`；按 `LIMIT 500` 独立短事务循环清理过期 `user_session` 与超过 30 天的 `command_receipt`（单轮最多 100 批） | 关注结构化日志 `job.retention_cleanup.summary` 与 `job.retention_cleanup.lease_lost`；防止高频表无限增长 |
 | `SchedulerHeartbeat` | 随任务周期更新 | 隔离捕获单任务异常并维护调度存活心跳，向 `MarketHealthMonitor` 暴露调度健康状态 | 通过 `GET /api/health` 与 `/actuator/health/readiness` 持续监控 |
 
@@ -177,23 +195,23 @@ python3 tools/restore_verify.py --backup /var/backups/yifulu/market-<ts>.enc
    - `tools/backup_market.py`、`tools/restore_verify.py` 与 `RestoreIntegrityVerifier` 已适配 `mysql-v2` 全表清单、加密证据分层归档与 `STORAGE_BACKEND=s3`；
 2. **生产编排 S3/CDN 环境变量与 Nginx 路由 / CSP 对齐（已落地）**：
    - `compose.prod.yaml`、`.env.prod.example` 与 `tools/check_prod_env.py` 已补齐 `STORAGE_BACKEND`、`S3_*`、`CDN_PUBLIC_ORIGIN` 透传与防呆校验；
-   - `deploy/nginx-cdn-oss.conf` 已对齐 `/api/wechat/(native-)?prepay|query|refund`、`/api/commands/payment.*`、`/api/pickup-code/lookup` 高敏限流、`/console/` 路由，并移除静态 CSP 以避免与后端 `BrowserSecurityFilter` 动态 CSP 双重头冲突；
+   - [deploy/nginx-cdn-oss.conf](../../deploy/nginx-cdn-oss.conf) 当前按三级 `limit_req_zone` 覆盖路由：`yifulu_auth_strict`（`15r/m, burst=20`）覆盖 `^/api/(auth/|wechat/((native-)?prepay|close|refund))`（刻意排除 `/api/wechat/notify/{accountKey}` 防腾讯回调 429）；`yifulu_trade_ops`（`60r/m, burst=30`）覆盖 `^/api/(wechat/query|commands/(payment|aftersales|refund)\.)`；`yifulu_api_general`（`30r/s, burst=60`）覆盖 `/api/` 与 `/`（`/api/pickup-code/lookup` 当前归入 `/api/` 常规限流，由应用层 `pickupActorFailures` / `pickupIpFailures` 滑动失败桶兜底）。各反代 `location` 均配置 `proxy_hide_header Content-Security-Policy` 等指令消除上游重复头，但模板本身在 `server` 与各 `location` 块仍保留静态 `Content-Security-Policy`（含 `https://cdn.example.com`），上线替换真实域名时须与 `/etc/yifulu/app.env` 的 `CDN_PUBLIC_ORIGIN` / `S3_PUBLIC_CDN_BASE_URL` 保持同步；
 3. **S3 并发快速健康探针、Prometheus 指标与阻断式 Trivy 门禁（已落地）**：
    - `S3ObjectStorageAdapter.healthy()` 已改为 2s 级超时并发双桶探针，匹配 `compose.prod.yaml` `HEALTHCHECK` 5s 窗口；
-   - `application.yml` 已暴露 `prometheus` 指标并配齐自定义健康 Gauge；
-   - `.github/workflows/security-gate.yml` 中 Trivy 扫描已启用 `--exit-code 1` 阻断；`httpcore5` 通过排除无用 `aws-sdk:apache5-client` 并在根 `pom.xml` 锁定 `5.4.4` 修复 `CVE-2026-54399`/`CVE-2026-54428`；Spring Framework `6.2.19`（OSS 末版）不可达 CVE（`CVE-2026-47884` XsltView / `CVE-2026-47890` SSE 视图片段 / `CVE-2026-47889` WebFlux+Jetty Cookie SameSite）通过 PURL+期限受控的 `.trivyignore.yaml` 配合 `--show-suppressed` 透明治理，待后续专项升级至 Spring Boot 4.x / Spring Framework 7.x 后移除。
+   - `application.yml` 已暴露 `prometheus` 指标并配齐自定义健康 Gauge；仓库告警模板 [deploy/prometheus-alerts.yml](../../deploy/prometheus-alerts.yml) 当前包含 **6 条基础告警**（`YifuluServiceDown`、`YifuluStorageOrDiskUnhealthy`、`YifuluSchedulerStalled`、`YifuluWechatShippingSyncDead`、`YifuluHighHttp5xxRate`、`YifuluHighHttp429Burst`），后续在生产开启 `REDIS_ENABLED=true` 时建议增补 `market_cache_degraded_total` 降级告警；
+   - `.github/workflows/security-gate.yml` 中 Trivy 扫描已启用 `--exit-code 1` 阻断；`httpcore5` 通过排除无用 `aws-sdk:apache5-client` 并在根 `pom.xml` 锁定 `5.4.4` 修复 `CVE-2026-54399`/`CVE-2026-54428`；Spring Framework `6.2.19`（OSS 末版）不可达 CVE（`CVE-2026-47884` XsltView / `CVE-2026-47890` SSE 视图片段 / `CVE-2026-47889` WebFlux+Jetty Cookie SameSite / `CVE-2026-59282` WebDataBinder `@ModelAttribute` / `CVE-2026-59313` `SseEmitter` SSE，共 5 条）通过 PURL+期限受控的 `.trivyignore.yaml` 配合 `--show-suppressed` 透明治理，待后续专项升级至 Spring Boot 4.x / Spring Framework 7.x 后移除。
 
 ### 5.2 P1 / P2 已知能力边界（后续演进与审批约束）
 
 - **账号与身份**：已实现登录态自助修改密码（`POST /api/auth/change-password`）、管理员审计重置密码（`POST /api/auth/admin/reset-password`）及小程序 `wx_*` 账号与 PC 账密跨端绑定（`POST /api/auth/bind-credentials`）；尚无短信验证码登录与短信自助找回密码；
 - **支付、证书与对账**：PC 端已支持微信 Native 扫码付（暂无 H5 支付）；财务对账已支持平台级跨商家汇总对账（`merchantId: ""`）与单商家对账，仍无 `tradebill` / `fundflowbill` 自动拉取；微信平台证书依赖静态 PEM 配置，无 `/v3/certificates` 自动轮换；无收付通/自动分账；
-- **微信订阅消息与手机授权**：后端 `ConfigurableWechatSubscriptionNotifier` 已接入真实微信 `stable_token` + `subscribe/send` HTTP 网关，小程序已接入 `wx.requestSubscribeMessage` 订阅引导（需在生产配置正式小程序模板 ID 方可真发）；小程序 `wx.getPhoneNumber` 可选一键绑定已随 `V10`（`#795`）落地；
+- **微信订阅消息与手机授权**：后端 `ConfigurableWechatSubscriptionNotifier` 已接入真实微信 `stable_token` + `subscribe/send` HTTP 网关，小程序已接入 `wx.requestSubscribeMessage` 订阅引导（需在生产配置正式小程序模板 ID 方可真发）；`V10` 加密手机号列与接口保留在后端，但 `#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮，改为纯 `wx.login` 一点即登 + 收货地址维护联系电话；
 - **物流与面单**：仅提供通用 `HTTP_JSON` 协议适配器（无顺丰/中通/菜鸟/快递100 等主流快递公司原生适配器）；
-- **可选云托管 Redis 缓存与单机内存边界**：公开只读目录/店铺/详情/类目已支持通过 `REDIS_ENABLED=true` 接入云托管 Redis（Redisson `3.52.0` + Spring Cache，`MarketCacheConfig` 启用 `lazyInitialization=true`、有界 LRU 容量、严格白名单 JSON 编解码与 `CacheErrorHandler` Fail-Open 自动回源，并通过 Prometheus `market_health_cache` / `market_cache_degraded_total` 观测降级，不阻断 `readiness` 探针）；`LruRateLimiter` 与 `WechatAccessTokenManager` `access_token` 缓存目前仍为单机 JVM 内存、`@EnableScheduling` 共用单线程池，当前 `compose.prod.yaml` 单实例部署与 `deploy/nginx-cdn-oss.conf` 中双上游示例（`app-1` / `app-2`）须待限流/Token 共享改造后再行对齐。
+- **Redisson 分布式状态与单机默认边界（已对齐 `#826`/`#829`/`#832`）**：`REDIS_ENABLED=true` 时，`MarketCacheConfig` 同时启用三项共享能力——① 公开只读目录/店铺/详情/类目 Spring Cache（Redisson `3.52.0`，`lazyInitialization=true`、有界 LRU 容量、严格白名单 JSON 编解码）；② `RedissonWechatTokenStore`（`#826`/`#829` 微信 `stable_token` 多实例共享与 singleflight 强刷竞态修复）；③ `RedissonRateLimitBackend`（`#832` 覆盖 `ApiRateLimiters` 全部 **16 个**限流/防爆破桶的 Lua `RScript` 后端，所有业务键先经 **SHA-256 哈希**，Redis 与降级日志零明文 IP/账号）。三者遇 Redis 故障均 Fail-Open 无缝降级回退本地内存/本地桶并上报 Counter `market.cache.degraded`（Prometheus `market_cache_degraded_total`），同时由 `MarketHealthMonitor` 暴露 Gauge `market.health.cache`（Prometheus `market_health_cache`），不阻断 `readiness` 探针。当前单机生产默认 `REDIS_ENABLED=false`，使用进程内有界内存实现；`@EnableScheduling` 仍共用单线程池，双上游示例（`app-1`/`app-2`）须待开启托管 Redis 并完成调度线程池评估后再行切换。
 
 ### 5.3 生产已核验项与剩余开业前置清单
 
-截至 2026-12-28，以下线上实境项已在生产环境（`https://mall.juyifanghao.com`）实测通过，其余外部审批与扩容项如实保留待办：
+截至 2026-12-29，以下线上实境项已在生产环境（`https://mall.juyifanghao.com`）实测通过（真机实付验收日期为 2026-12-26），其余外部审批与扩容项如实保留待办：
 
 - [x] **阿里云单机生产部署与每日加密灾备**：完成 `2C2G` 生产宿主机、最小权限 MySQL 8.0（`V1–V11`）、ZeroSSL 自动续期 Nginx 网关部署，实测跑通 `backup_market.py --out` + `restore_verify.py --backup` 隔离恢复演练并配置每日凌晨定时备份；
 - [x] **真实微信实付与原路退款闭环（小程序 JSAPI）**：绑定正式普通商户号（`1003057122`，微信支付公钥模式 `PUB_KEY_ID`），真机跑通 `0.01 元` 实付、异步回调验签（HTTP 204）、真机 `wx.uploadFile` 传图售后、财务双人复核（Maker-Checker）及 `0.01 元` 原路退款到账；

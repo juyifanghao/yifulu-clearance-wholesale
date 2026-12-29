@@ -1,6 +1,6 @@
 # 易富路独立双板块平台｜四色模型与 DDD 修订确认 v1.1
 
-> 本文件对应 PRD v1.1 和本包 v2.0 实现。结论是**本轮工程一致性复审通过，可进入候选实现验证**，不是经营方/财务/法务批准，也不是生产验收。原 v1.0 保留在 `baseline/`；旧 PNG 不作为本版图。
+> **状态更正（2026-12-29 / `main @ 618ad136`）：** 本文件为 **v1.1 核心四色建模历史基线**（对应早期 PRD v1.1 与 `v2.0` 核心实现），原 v1.0 保留在 `archive/baseline/`，旧 PNG 不作为本版图。现行代码已演进至 **`market-domain` 14 子域**、**MyBatis 41 份分域 XML + Flyway `db/migration-v2/V1–V11`（44 张业务表）** 以及 **18 个 Spring MVC `@RestController`（88 个写命令 / 138 条 HTTP 路径 / 248 个 Schema）**；增量架构与二/三阶段领域扩展详见 [七模块 DDD 全景架构](architecture/01-ddd-7module-architecture.md) 与 [SDD-017](sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md)。本文不是经营方/财务/法务批准。
 
 ## 1. 系统边界与方法
 
@@ -211,13 +211,15 @@ stateDiagram-v2
 | 售后/退款 | 订单RefundBudget+AfterSalesCase+RefundOrder+回执事实 | 微信退款HTTP | 额度行锁/CAS、原退款单号重试 |
 | 事件投递 | Outbox进度+各Inbox去重记录 | 首期同库本地Inbox；不是MQ | 至少一次+接收者/eventId唯一 |
 
-生产候选JdbcUnitOfWork使用MySQL事务、FOR UPDATE及版本条件更新，保存`新version`、匹配`旧expectedVersion`，不是固定`version=version+1`。SQLite/H2未用于冒充MySQL。本地Memory/File验证并非分布式验证。
+> **现行持久化注记（2026-12-29 / `main @ 618ad136`）**：早期 `JdbcUnitOfWork` 手写 JDBC 已演进为 **MyBatis 41 份分域 XML 映射（零动态 `SqlProvider`）+ Flyway `db/migration-v2/V1–V11`（44 张业务表）**，`market-domain` 现包含 **14 个子域**（`aftersales`、`cart`、`catalog`、`fulfillment`、`identity`、`inventory`、`invoice`、`merchant`、`operations`、`payment`、`quotation`、`shared`、`trade`、`wholesale`）。
+
+生产 MySQL 8.4 持久化继续维持事务、`FOR UPDATE` 及版本条件更新（保存新 `version`、匹配旧 `expectedVersion`），本地内存/文件仓储测试不冒充分布式验证。
 
 ## 7. 事件契约
 
-Outbox含id/type/aggregateId/aggregateVersion/actorId/merchantId/occurredAt/payload/接收者与重试字段；稳定eventId作为Inbox去重键。敏感图、会话令牌、提货码原文不得作为公共事件传播。当前事件承载站内通知和审计，不承诺已接微信订阅消息或RocketMQ。
+Outbox含id/type/aggregateId/aggregateVersion/actorId/merchantId/occurredAt/payload/接收者与重试字段；稳定eventId作为Inbox去重键。敏感图、会话令牌、提货码原文不得作为公共事件传播。事件承载站内通知、审计与微信订阅消息通知网关触发（`ConfigurableWechatSubscriptionNotifier`，待配生产正式模板 ID），不承诺已接 RocketMQ。
 
-命令表以`docs/api/openapi.json`和`ApiRouter.commandTypes()`为可核对输入契约，模型不另外维护一套未使用DTO。对应蓝命令、棕聚合、黄色事件与负向用例见各SDD。
+命令表以现行 [openapi.json](api/openapi.json) 与 [command-registry.json](api/command-registry.json)（**18 个 Spring MVC `@RestController`、88 个写命令、138 条 HTTP 路径**；原 `ApiRouter.commandTypes()` 已随 Spring MVC 迁移退役）为唯一权威输入契约，模型不另外维护一套未使用 DTO。对应蓝命令、棕聚合、黄色事件与负向用例见各 SDD。
 
 ## 8. 复审结论
 

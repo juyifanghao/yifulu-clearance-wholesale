@@ -1,12 +1,12 @@
 # 通用读接口的许可矩阵
 
-`GET /api/query` 按下表选择列表范围。商家和平台列中的权限简称分别带 `merchant.` 和 `platform.` 前缀，逗号表示满足其中之一。带完整前缀的单元格表示该视图优先检查固定权限，与传入 scope 无关。所有路径均要求账号有效。判断顺序见 `ReadAccessPolicy.listScope`，行过滤与字段投影见 `ResourceQueryService` 和 `ReadContracts`。
+`GET /api/query` 按下表选择列表范围（现行 `ReadView` / `ReadAccessPolicy.MATRIX` 共 **28 个活跃视图**；早期中转 `outbox` 视图已随站内信与微信发货同步同事务直写而退役）。商家和平台列中的权限简称分别带 `merchant.` 和 `platform.` 前缀，逗号表示满足其中之一。带完整前缀的单元格表示该视图优先检查固定权限，与传入 scope 无关。所有路径均要求账号有效。判断顺序见 `ReadAccessPolicy.listScope`，行过滤与字段投影由 `ResourceQueryService`、`market-trigger` 的 `ReadContracts` 及 `market-trigger/http/` 下 18 个原生 `@RestController` 执行（原 `ApiRouter` 已于 Spring MVC 迁移中拆解退役）。
 
 | view | 买家 / 默认 | 商家 | 平台 | 供应商 |
 | --- | --- | --- | --- | --- |
 | orders | 本人 | order.read, order.ship, pickup.verify | order.read, aftersales.decide, payment.verify | 拒绝 |
 | merchants | platform.merchant.review | platform.merchant.review | platform.merchant.review | platform.merchant.review |
-| storefronts | 拒绝 | shop.edit, staff.manage | merchant.review | 拒绝 |
+| storefronts | 拒绝 | 本店任一合法商家权限（`PermissionCatalog.merchantAll()`） | merchant.review | 拒绝 |
 | pickupPoints | 拒绝 | shop.edit, order.read, order.ship, pickup.verify, staff.manage | merchant.review, order.read, catalog.manage | 拒绝 |
 | suppliers | 拒绝 | staff.manage, order.read, order.ship, wholesale.create, wholesale.edit, clearance.create, clearance.edit | merchant.review, order.read, reconciliation.read | 拒绝 |
 | categories | platform.catalog.manage | platform.catalog.manage | platform.catalog.manage | platform.catalog.manage |
@@ -14,65 +14,51 @@
 | roles | 拒绝 | staff.manage | role.manage | 拒绝 |
 | roleBindings | 拒绝 | staff.manage | role.manage | 拒绝 |
 | listings | 拒绝 | clearance.create, clearance.edit, wholesale.create, wholesale.edit, inventory.read | clearance.review, wholesale.review, catalog.manage | 拒绝 |
-| lots | 拒绝 | clearance.create, clearance.edit, inventory.read | clearance.review, catalog.manage | 拒绝 |
+| lots | 拒绝 | clearance.create, clearance.edit, inventory.read, quote.read, quote.reply | clearance.review, catalog.manage | 拒绝 |
 | offers | 拒绝 | wholesale.create, wholesale.edit, inventory.read | wholesale.review, catalog.manage | 拒绝 |
 | mixed | 拒绝 | wholesale.create, wholesale.edit, inventory.read | wholesale.review, catalog.manage | 拒绝 |
 | inventory | 拒绝 | inventory.read, inventory.adjust | 拒绝 | 拒绝 |
 | quotes | 本人 | quote.read, quote.reply | 拒绝 | 拒绝 |
-| appointments | 本人 | quote.read, quote.reply | 拒绝 | 拒绝 |
+| appointments | 本人 | quote.read, quote.reply, clearance.edit | 拒绝 | 拒绝 |
 | payments | 本人 | aftersales.read, aftersales.review, refund.request | payment.verify, reconciliation.read | 拒绝 |
 | vouchers | 本人 | 拒绝 | payment.verify, reconciliation.read | 拒绝 |
 | refunds | 本人 | aftersales.read, aftersales.review, refund.request | payment.verify, reconciliation.read | 拒绝 |
 | shipments | 本人 | order.read, order.ship, pickup.verify | order.read, aftersales.decide | 所属派单或包裹 |
 | dispatches | 拒绝 | order.read, order.ship | order.read, reconciliation.read | 所属派单或包裹 |
 | wechatShipping | 拒绝 | order.read, order.ship | payment.verify, order.read | 拒绝 |
-| aftersales | 本人 | aftersales.read, aftersales.review, refund.request | aftersales.decide | 拒绝 |
+| aftersales | 本人 | aftersales.read, aftersales.review, refund.request | aftersales.decide, payment.verify | 拒绝 |
 | invoiceProfiles | 本人 | 拒绝 | 拒绝 | 本人 |
-| invoices | 本人 | order.read | payment.verify, reconciliation.read | 拒绝 |
+| invoices | 本人 | order.read, refund.request, shop.edit | payment.verify, reconciliation.read | 拒绝 |
 | reconciliation | platform.reconciliation.read | platform.reconciliation.read | platform.reconciliation.read | platform.reconciliation.read |
 | inbox | 本人 | 本人 | 本人 | 本人 |
 | audit | platform.audit.read | platform.audit.read | platform.audit.read | platform.audit.read |
-| outbox | ADMIN | ADMIN | ADMIN | ADMIN |
 
 普通商家分支按指定商家过滤。供应商派单和包裹分支要求指定供应商的有效成员资格，省略供应商时按当前有效成员关系列表过滤。平台商品列表按可审核场景过滤；平台自提点列表支持指定商家。公共商品目录、类目和店铺走各自的专用路由。异常 scope 值沿用既有分支顺序，不从此表推导新权限。
 
-## 逐路由执行证据
+## 路由规模与历史测试基线
 
-[机器可读覆盖表](response-coverage.csv) 的主键是 `kind, method, path, view`。表中有 73 项注册命令、32 条专用路由、29 个列表和 29 个详情。后两组分别展开同一个列表和详情入口，共对应 107 个 HTTP 操作。字段许可基线为 `e347345`。主体、授权源和模型列描述生产契约；每项动态断言另列测试 ID 和实际观测范围。
+当前实时路由规模以 [openapi.json](openapi.json) 与 [command-registry.json](command-registry.json) 为唯一权威：**88 个写命令（`/api/commands/*`）+ 50 个非命令 HTTP 端点 = 138 条 HTTP 路径、248 个 Schema、18 个原生 `@RestController`**。
 
-- `allowed_models` 引用 OpenAPI 的组件名，`inline:` 标识该操作成功信封的内联 `data` 结构。列表行列出 `items[]` 允许的模型。各响应码和媒体类型见 `success_formats`，包括面向同一已授权供应商对账报表的 CSV 分支。
-- `first` 为成功首响；`replay` 为原请求回执重放（供应商业务单号及渠道通知按其业务身份识别重复）；`cross_role` 记录不同角色或业务关系的可见性；`cross_merchant` 要求有两个商家身份或已归属两个商家的资源；`revoked` 要求权限、绑定、账号或凭证变更后重新发起请求。普通同键测试只覆盖正常回执路径，异常回查的独立修复及其交错测试另见本页末节。
-- `PASS:<ID>` 表示在生产路由上验证了 `observed_scope` 所列的数据或拒绝结果；一项字段断言只为所列场景提供证据。`STATUS:<ID>` 只为该维度的响应状态提供证据。重复请求两次均为 200 而未比较返回数据的测试也归入 STATUS。多个证据用竖线分隔。
-- `NA:<原因>` 表示协议无此维度（如 GET 没有命令回执）。`GAP` 表示尚未关联到在本分支执行且足以核对该维度的 HTTP 测试。`case_witness` 提供已执行的用例层补充证据，单独计数。例如 T124 验证了供应商回传的重放、冲突、禁用和密钥撤销，T160 验证了财务双人复核。数据库锁调度、真实渠道、浏览器、自定义权限任意组合及业务字符串内容均超出本表的执行范围。
+> 历史切片注记：早期迁移基线 `e347345` 曾记录 73 项注册命令、32 条专用路由、29 个列表视图和 29 个详情视图（合计 107 个 HTTP 操作）的专项矩阵。原 CSV 矩阵文件（`response-coverage.csv`、`command-http-matrix.csv`）及校验脚本（`tools/verify.py`、`tools/check_response_coverage.py`、`tools/check_command_http_matrix.py`）已随契约导出自动化与 Spring MVC 迁移退役删除；现行契约零漂移由 `OpenApiExportRunnerTest`、`generate_client_contracts.py --check` 及 `python tools/pre_pr_check.py` 统一守卫。
 
-发票抬头保留 `e25b22d` 的权限差异。平台范围列表拒绝 ADMIN，ADMIN 可以按 ID 查看他人抬头，保存及删除仍要求抬头本人。商家商品列表的批发编辑权限允许读取 `_detail`，读取 `_inventory` 另需库存读、库存调整权限或 ADMIN。
+- 历史审计中确立的权限语义与断言维度（`first` 首响、`replay` 同键重放、`cross_role` 跨角色、`cross_merchant` 跨商家、`revoked` 撤权复核）仍由 `market-app/src/test/java/` 下的现行控制器、用例及安全测试持续覆盖。
+- 发票抬头保留 `e25b22d` 的权限差异。平台范围列表拒绝 ADMIN，ADMIN 可以按 ID 查看他人抬头，保存及删除仍要求抬头本人。商家商品列表的批发编辑权限允许读取 `_detail`，读取 `_inventory` 另需库存读、库存调整权限或 ADMIN。
+- 专用路由的幂等重放路径包括供应商发货的外部单号（`externalShipmentNo`）、微信通知的重复渠道事实、异常退款处置的幂等键与电子面单申请的 `Idempotency-Key`。微信通知使用合成签名、两个配置商户及移除收款账户后的相同通知做回归；真实 MySQL 调度、浏览器交互、微信真机及生产资金流水由各自集成与生产演练独立验收。
+- `aftersales.review` 的商家审核和独立平台仲裁均支持同键回放。客服将 DISPUTED 裁定为 APPROVED 后，以原会话、载荷和键重试得到 200，整份裁定与首响相同。移除客服的平台权限后，同一请求得到 403，且均未新增命令回执。
+- 无渠道或收款方筛选的 `finance.reconcile` 首响及回放都保留 `channel: null`、`payeeRef: null`，两个键仍为必需字段。导出器和生成的客户端类型已与此既有响应对齐。
 
-专用路由的 32 行分别统计首响、回执重放、跨角色、跨商家和撤权。适用回执重放的三条路径为供应商发货的外部单号、微信通知的重复渠道事实，以及异常退款处置的幂等键。查单、模拟支付和常规退款的重复结果在对应行的观测说明中记录。凭证签发、公开目录和当前状态读取各按自身协议标出 NA。三个 admin 路由沿用维护门禁的见证。
-
-专路测试将请求交给 ApiRouter，并核验响应数据、二进制正文或拒绝结果。微信通知使用合成签名、两个配置商户及移除收款账户后的相同通知；物流、预支付和退款使用本地适配器或模拟器。真实 MySQL 调度、浏览器交互、外部物流、微信真机及资金流水需要各自的验收记录。
-
-[写命令逐主体实测记录](command-http-matrix.csv) 的每一行列出命令、JUnit 测试 ID、场景、主体、请求阶段、HTTP 状态、业务结果和已断言字段。测试直接调用生产 `ApiRouter.handle`，在内存仓储中准备已审核商品、有效成员绑定、订单、收退款和发票。每个成功命令的实际 JSON 都按发布契约递归核对对象键、数组元素和已出现的字典值类型，业务用例另行断言业务字段值。字典业务键和字符串内部语义以具体用例为限。
-
-- `first` 和 `replay` 使用原请求、相同会话及幂等键，成功回放要求整份 `data` 相同。普通回执还在该业务场景结束时重试一次，见 `replay-after-workflow`。例如停用供应商、调整商品价格、确认退款、发票红冲后回读早期版本。
-- `different-role-first`、`other-merchant-first` 在原主体首次成功前检查拒绝。后续 `different-role`、`other-merchant` 使用另一主体的有效会话和相同业务载荷、幂等键。购物车、普通上传和新建抬头等按主体创建资源的命令返回各自的所有者和不同 ID。全局权限的测试中，另一商家老板的身份只验证该角色缺少相应权限。主体为 `target-merchant-staff` 时具备 CATALOG、FULFILLMENT、AFTERSALES 预设；同店低权限成员只具备库存读取权限。
-- `revoked` 行的 `ACCOUNT_DISABLED` 表示原账号已停用。其他用例实际移除商家成员权限、平台角色或分配供应商的成员资格。账号自助注销首响成功后原会话已撤销，同键重试得到 401。实际的权限撤销点、业务阶段和外部适配器替身见对应测试方法。
-- `aftersales.review` 的商家审核和独立平台仲裁均支持同键回放。客服将 DISPUTED 裁定为 APPROVED 后，以原会话、载荷和键重试得到 200，整份裁定与首响相同。移除客服的平台权限后，同一请求得到 403。两次重试均未新增命令回执。
-- 无渠道或收款方筛选的 `finance.reconcile` 首响及回放都保留 `channel: null`、`payeeRef: null`。两个键仍为必需字段。导出器和生成的客户端类型已与此既有响应对齐。
-
-在仓库根目录运行以下本地检查。Maven 生成 Surefire XML，离线验证编译契约清单，最后一条命令按维度统计单元格。它逐视图比较编译后的响应模型，按操作检查注册表、OpenAPI 和媒体类型，并在测试报告中逐一查找 PASS 或 STATUS 引用。测试 ID 对应哪些业务断言仍需随测试变更复核。
+在仓库根目录运行以下现行权威校验：
 
 ```sh
-mvn -o spotless:check test
-python tools/verify.py
-python tools/check_response_coverage.py --classes .build --reports market-app/target/surefire-reports
-python tools/check_command_http_matrix.py --reports market-app/target/surefire-reports
+mvn -B -ntp test
+python tools/pre_pr_check.py
 ```
 
 ## 资源详情与行字段
 
-`GET /api/resources/{view}/{id}` 按实际资源判断，没有 scope 参数。有效账号本人拥有的资源可以读取，但 suppliers、dispatches、reviews、reconciliation、audit、outbox、roles、roleBindings 排除这条捷径。ADMIN 可读详情。其余授权由 `ReadAccessPolicy.authorizeResource` 针对资源类型、所属商家及场景裁决。以下差异影响客户端。
+`GET /api/resources/{view}/{id}` 按实际资源判断，没有 scope 参数。有效账号本人拥有的资源可以读取，但 suppliers、dispatches、reviews、reconciliation、audit、roles、roleBindings 排除这条捷径。ADMIN 可读详情。其余授权由 `ReadAccessPolicy.authorizeResource` 针对资源类型、所属商家及场景裁决。以下差异影响客户端。
 
-- 商家详情允许目标商家有任一权限的成员读取。vouchers、reconciliation、inbox、audit、outbox 没有按商家权限读取详情的分支。角色和绑定按目标的实际作用域检查管理权限。
+- 商家详情允许目标商家有任一权限的成员读取。vouchers、reconciliation、inbox、audit 没有按商家权限读取详情的分支。角色和绑定按目标的实际作用域检查管理权限。
 - 平台订单列表和非买家、非商家读者的订单详情均遮盖买家手机号。仅有核款权限时，同时遮盖收件人、地址及供应商标识和 SKU。订单读取或售后裁决人员保留履约所需的交付字段。商家订单权限、ADMIN 或平台对账权限决定采购成本可见性。买家订单 DTO 省略供应商字段。平台订单行保留可空成本的契约。
 - shipments 的平台列表与详情均允许订单读取或售后裁决权限。供应商只能读分配给自己的代发包裹和派单。供应商派单视图隐藏采购成本。平台订单读取人员撤去对账权限后，平台派单列表与详情的行成本均为 null，可发和冻结件数仍按同一订单计算。
 - 商品详情的审核权限按实际场景判定。enrich 的库存要求 ADMIN 或当前商家的库存读/调整权限。报价的买家扩展只交付公开批次披露，售后的关联订单沿用查询服务对当前读者的处理。
@@ -103,9 +89,11 @@ python tools/check_command_http_matrix.py --reports market-app/target/surefire-r
 
 独立运营以平台权限查询售后详情并请求 `enrich=true` 时，`_historicalShipmentOptions` 按订单行返回可核实归属的包裹及数量。`_historicalShipmentEvidenceOptions` 列出缺少时间顺序证据、需要原退款回单和承运凭证的候选。买家及商家售后视图均省略这两个字段。包裹归属写响应与重放返回同一包裹投影，内部退款事实、候选快照及核对凭证保存在服务端。
 
+> **历史已退役命令注记**：以下 `inventory.recordLegacyStocktake`、`inventory.verifyLegacyFulfillment`、`inventory.verifyLegacyRestockUnit` 三条命令属于早期旧清仓盘点过渡设计，**现行 [command-registry.json](command-registry.json) 已移除，不再作为活跃写命令暴露**；仅保留下文背景说明供历史回溯。
+
 旧清仓盘点的订单清单仅供持有 `platform.aftersales.decide`、与原售后买卖双方独立的运营人员使用。平台售后查询指定 `enrich=true` 时，`_legacyStockReviews` 按售后行返回库存 ID、版本、在库及预占数量、可核实额度、是否需要实盘和待核订单 ID。买家及商家售后列表不包含此字段。盘点照片、实物标签和判定依据不进入库存命令响应。
 
-运营先在原售后页通过 `inventory.recordLegacyStocktake` 登记仓内实盘总数，再通过 `inventory.verifyLegacyFulfillment` 核实已有订单的实物。两个命令均要求当前库存版本、运营本人上传的售后凭证、核实理由和幂等键。仍有可核实的旧额度时，`inventory.verifyLegacyRestockUnit` 继续按原售后行、件序号及实物标签办理。
+（历史已退役命令）原流程中运营先在原售后页通过 `inventory.recordLegacyStocktake` 登记仓内实盘总数，再通过 `inventory.verifyLegacyFulfillment` 核实已有订单的实物。两个命令均要求当前库存版本、运营本人上传的售后凭证、核实理由和幂等键。仍有可核实的旧额度时，`inventory.verifyLegacyRestockUnit` 继续按原售后行、件序号及实物标签办理。
 
 盘点命令的可选 `units` 明细记录原售后编号、订单行、行内件序号、实物标签及来源。`PREVIOUSLY_BOOKED` 用于有历史入账依据的件，`NEW_RETURN` 用于本次盘点确认的新增旧售后返仓件，`REFUND_CREDIT` 用于已有明确退款额度对应的实物。
 
@@ -115,7 +103,7 @@ python tools/check_command_http_matrix.py --reports market-app/target/surefire-r
 
 有找回件等待成色复审时，清仓审核员在平台 `listings` 增强列表收到 `_conditionReviewRequired=true`，原库存读权限继续单独校验。工作台从批量通过列表排除该挂牌，审核员打开详情核实成色后确认上架。找回件登记会推进挂牌内容版本，登记前的审核请求不能批准新版本。
 
-- `OutboxEvent.payload` 的历史及现行生产者 `CaseSupport.emit` 写入 `ownerId`，`ReliabilityJobs` 用它定位收件人。ADMIN 的 outbox 列表和详情仅投影这个键，空载荷仍为空对象。
+- （历史已退役机制）早期 `OutboxEvent.payload` 曾由 `CaseSupport.emit` 写入 `ownerId` 供中转派发定位收件人；现行站内信（`inbox_entry`）与微信发货同步（`wechat_shipping_sync`）均已在主业务事务内直写完成，原 `outbox` 读视图与中转表已下线（仅保留 `OutboxEventType` 事件类型枚举）。
 - 面单适配器 `HTTP_JSON` 从承运商 JSON 信封提取 `printPayload` 字符串，内容可以是 ZPL。模拟器自行编码标签 JSON。面单响应均逐字返回原字符串。微信预支付返回各自签名字段，通知原始报文用于入站验签。证据下载的二进制内容走独立响应。
 - 订单行数量、金额分摊及绑定版本的字典以行或资源标识为键；商品规格、旧成员角色表也使用业务键。字段许可约束值的结构，无法判断业务字符串本身的含义。变更角色授权或增加历史生产者需另外审核。库内快照、命令回执及指纹继续使用原编码路径。
 
