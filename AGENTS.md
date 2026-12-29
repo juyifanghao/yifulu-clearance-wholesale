@@ -7,4 +7,4 @@
 - Never fake business success, weaken test assertions, edit applied migrations, or hand-edit generated contracts (`docs/api/openapi.json`, `clients/*/generated`).
 - Report observed verification tiers honestly (coded / build / unit / mock / real MySQL / browser / real funds).
 - MyBatis XML 统一路径：`market-infrastructure/src/main/resources/mybatis/mapper/{domain}/{MapperName}.xml`（`{domain}` 严格对应 `catalog / fulfillment / identity / merchant / operations / payment / pii / trade / tx`，驼峰文件名如 `CatalogQueryMapper.xml`）；严禁新增手写 `StringBuilder` 拼 SQL 的 `*SqlProvider` 或注解嵌套 `<script>`。
-- 存量注解 Mapper 采用渐进清理：不专门停工重构，新增复杂多条件动态查询或改动触及高重复/动态老 Mapper 时顺手迁入标准 XML（用 `<sql>`/`<where>`/`<if>`/`<foreach>`），且所有 XML SQL 必须通过 `MyBatisExplainGate` 真实 MySQL `EXPLAIN` 校验。
+- 全仓 41 份 Mapper 已于 `#830` 100% 收口为标准分域 XML（`*SqlProvider` 与注解 SQL 均为 0）；新增或修改 SQL 必须编写标准分域 XML（用 `<sql>`/`<where>`/`<if>`/`<foreach>`），且所有 XML SQL 必须通过 `MyBatisExplainGate` 真实 MySQL `EXPLAIN` 校验。

@@ -36,7 +36,7 @@
 | [`V7__commercial_round2_top10.sql`](V7__commercial_round2_top10.sql) | 改表 7 张 | `#703` 第二轮商业化止血：`trade_order.preview_id` + `uk_trade_order_owner_preview` 单次试算锁定；`trade_order_line.ix_order_line_listing`；`pickup_point.supports_heavy_clearance` + `clearance_lot.allowed_pickup_point_ids_json` 重型清仓网点隔离；`payment_voucher.pre_verified_*` 与 `payment_order.claim_maker_*` 大额（`>= ¥5,000`）双人盲输初审；`appointment.contact_phone` |
 | [`V8__buyer_addresses_and_favorites.sql`](V8__buyer_addresses_and_favorites.sql) | 建表 2 张 | 新增 `buyer_address`（手机号 AES-256-GCM + AAD 加密存储）与 `buyer_favorite`，全库业务表增至 44 张 |
 | [`V9__catalog_ngram_fulltext_search.sql`](V9__catalog_ngram_fulltext_search.sql) | 改表 4 张 | 零新增表，在 `wholesale_offer`、`clearance_lot`、`storefront`、`merchant` 建立 InnoDB `ngram FULLTEXT` 全文索引 |
-| [`V10__user_account_phone.sql`](V10__user_account_phone.sql) | 改表 1 张 | `user_account` 新增 `phone_enc`（AES-256-GCM 密文）与 `phone_bidx` 唯一盲索引，支撑微信小程序 `wx.getPhoneNumber` 可选一键授权绑定（全库 PII 升至 7 表 7 列） |
+| [`V10__user_account_phone.sql`](V10__user_account_phone.sql) | 改表 1 张 | `user_account` 新增 `phone_enc`（AES-256-GCM 密文）与 `phone_bidx` 唯一盲索引，支撑微信小程序手机号绑定存储与回显（全库 PII 升至 7 表 7 列；注：`#813` 已从小程序 UI 移除收费 `getPhoneNumber` 按钮，后端保留 `V10` 加密列、接口与脱敏回显） |
 | [`V11__clearance_flaw_hotspots_and_asset_allocation.sql`](V11__clearance_flaw_hotspots_and_asset_allocation.sql) | 改表 2 张 | `clearance_lot` 新增 `flaw_hotspots_json` 清仓实拍瑕疵热点坐标；`clearance_lot_asset` 新增 `allocated_price_cents` 子资产净值分摊（整批分摊求和守恒） |
 
 ## 3. 迁移托管与锁校验命令

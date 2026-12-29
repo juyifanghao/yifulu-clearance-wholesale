@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 生产部署与运维：[生产部署与运维手册](../operations/01-production-deployment-and-runbook.md) · 四端演示脚本：[混合 B2B 双板块演示手册](../演示手册-混合B2B双板块.md)
 >
-> **对齐基线**：`main @ 70af1f40`（2026-12-28，已合入 `#612`–`#809`、品牌统一“聚方好货”与正式 AppID `wxf04b0b4fd86b4a1c`、增量迁移 `V1`–`V11` 44 表、`88` 个写命令 / `138` 条路径 / `248` 个 Schema / `18` 个 `@RestController`、17 页旗舰小程序与全仓微文案脱水）。
+> **对齐基线**：`main @ 618ad136`（2026-12-29，已合入 `#612`–`#835`、品牌统一“聚方好货”与正式 AppID `wxf04b0b4fd86b4a1c`、增量迁移 `V1`–`V11` 44 表、`88` 个写命令 / `138` 条路径 / `248` 个 Schema / `18` 个 `@RestController`、17 页旗舰小程序、Redisson 分布式缓存/微信 Token/16 桶 Lua 限流与多工作树并行测试规范）。
 
 本文档提供当前主干的标准化本地开发、一键演示/启动、三层测试金字塔执行、OpenAPI 契约导出同步与 Git Worktree 协作全流程。
 
@@ -110,20 +110,20 @@ python tools/run_local.py
 
 ### 2.4 备用：全容器 Docker Compose 沙箱冒烟（`compose.yaml`）
 
-根目录 [compose.yaml](../../compose.yaml) 仅供本地依赖编排与容器冒烟使用（内置 `mysql:8.4` 暴露 `127.0.0.1:3307` 与 `redis:7.4-alpine` 暴露 `127.0.0.1:6379`，`app` 服务强制 `LIVE_MODE=false`、`STORE_BACKEND=mysql-v2`）：
+根目录 [compose.yaml](../../compose.yaml) 仅供本地依赖编排与容器冒烟使用（内置 `mysql:8.4` 暴露 `127.0.0.1:3307` 与 `redis:7.4-alpine` 暴露 `127.0.0.1:6379`，`app` 服务强制 `LIVE_MODE=false`、`STORE_BACKEND=mysql-v2`，并默认开启 Redisson 配置：`REDIS_ENABLED=true`、`REDIS_HOST=redis`、`REDIS_PORT=6379`、`REDIS_DATABASE=0`、`REDIS_KEY_PREFIX=yifulu:dev:`、`REDIS_TIMEOUT_MS=300`、`REDIS_POOL_MAX=16`）：
 
 ```bash
 python tools/dev_init.py --no-docker
 docker compose up --build -d
 ```
 
-### 2.5 `tools/` 脚本职责速查（避免新手迷路）
+### 2.5 `tools/` 脚本职责速查（共 20 个 `.py` 脚本）
 
 | 分类 | 脚本 | 用途 |
 |---|---|---|
-| **日常开发** | `dev_init.py`、`worktree.py`、`generate_client_contracts.py`、`lock_migrations.py`、`build_console.py` | 初始化 Docker 依赖与 `application-local.yml`、建/查隔离 worktree、同步契约、锁定迁移 SHA-256、构建同源静态资源 |
-| **PR 门禁与验证** | `pre_pr_check.py`、`check_delivery.py`、`run_python_tests_parallel.py`、`ci_scope.py`、`git_policy.py`、`http_acceptance.py`、`docker_smoke.py` | 推前门禁、静态安全交付检查、Python 并发单测、CI 范围判定、分支/提交校验、HTTP 与容器冒烟 |
-| **演示与生产运维** | `run_demo.py`、`seed_demo.py`、`run_local.py`、`check_prod_env.py`、`backup_market.py`、`restore_verify.py` | 老板/业务演示启动与灌数、命令行启动、生产环境变量预检、加密备份与恢复核验 |
+| **日常开发（7）** | `dev_init.py`、`worktree.py`、`generate_client_contracts.py`、`sync_shared_client_domain.py`、`sync_brand_config.py`、`lock_migrations.py`、`build_console.py` | 初始化 Docker 依赖与 `application-local.yml`、建/查隔离 worktree、同步 OpenAPI 客户端契约、同步双端共享领域规则（`afterSalesPoolCap`/`checkoutCartSync`）、同步品牌配置（`brand.config.json`）、锁定迁移 SHA-256、构建同源静态资源 |
+| **PR 门禁与验证（7）** | `pre_pr_check.py`、`check_delivery.py`、`run_python_tests_parallel.py`、`ci_scope.py`、`git_policy.py`、`http_acceptance.py`、`docker_smoke.py` | 推前门禁、静态安全交付检查、Python 并发单测、CI 范围判定、分支/提交校验、HTTP 与容器冒烟 |
+| **演示与生产运维（6）** | `run_demo.py`、`seed_demo.py`、`run_local.py`、`check_prod_env.py`、`backup_market.py`、`restore_verify.py` | 老板/业务演示启动与灌数、命令行启动、生产环境变量预检、加密备份与恢复核验 |
 
 ---
 
@@ -135,7 +135,7 @@ docker compose up --build -d
                 ┌────────────────────────────────────────────────────┐
                 │  Layer 3 · 5 条 Playwright 黄金主链路 E2E           │  分钟级，端到端浏览器闭环
                 ├────────────────────────────────────────────────────┤
-                │  Layer 2 · 真实 MySQL 8.4 集成测试 (-Pmysql-it-core) │ 并发/资金守恒/EXPLAIN/V1-V9
+                │  Layer 2 · 真实 MySQL 8.4 集成测试 (-Pmysql-it-core) │ 并发/资金守恒/EXPLAIN/V1-V11
                 ├────────────────────────────────────────────────────┤
                 │  Layer 1 · 领域单测 + 39条 ArchUnit + MockMvc        │  毫秒~秒级，高频快速反馈
                 │            + 前端 Lint/Build/单测 + Python 并发测试  │
@@ -153,17 +153,18 @@ mvn -B -ntp test
 npm --prefix clients/admin-web run lint
 npm --prefix clients/admin-web run build
 npm --prefix clients/admin-web run test:fe-all
-# test:fe-all 按序执行以下 4 项前端与小程序门禁：
+# test:fe-all 按序执行以下 4 项前端与小程序门禁（clients/admin-web/tests/ 共 96 个测试文件）：
 #   - test:arch       (scripts/verify-fe-architecture.mjs AST 架构与双宿主隔离守卫)
 #   - test:mp-checkjs (tsc --noEmit -p ../mini-program/jsconfig.json 小程序类型检查)
-#   - test:unit       (18 组 Node 纯逻辑与跨端对拍单测，共 127 个用例，覆盖导航/金额/误差目录/Web 与小程序核心逻辑对拍)
-#   - test:vitest     (71 份 Vitest + Testing Library 测试文件，共 501 个用例，覆盖全量组件、双宿主隔离、V2-V11 行为与小程序单测)
+#   - test:unit       (18 份 Node --test `.test.mjs` 纯逻辑与跨端对拍单测，覆盖导航/金额/误差目录/Web 与小程序核心逻辑对拍)
+#   - test:vitest     (78 份 Vitest + Testing Library `.test.ts/.tsx` 测试文件，覆盖全量组件、双宿主隔离、V2-V11 行为与小程序单测)
 
 # 3. 仓库静态交付安全门禁（JSON/XML/JS/Python/WXML 语法、Java 通配符导入禁令、
-#    小程序禁用原始 UTC 切片、秘钥忽略、compose.prod.yaml 安全规则、契约同步与文档断链）
+#    小程序禁用原始 UTC 切片、秘钥忽略、compose.prod.yaml 安全规则、契约同步、
+#    sync_shared_client_domain.py --check 零漂移校验与 5 份核心入口文档断链检查）
 python tools/check_delivery.py
 
-# 4. Python 治理/CI范围/容器冒烟/演示幂等并发单测（多进程并发执行 verification/python/ 5 个套件）
+# 4. Python 治理/CI范围/容器冒烟/演示幂等并发单测（多进程并发执行 verification/python/ 8 个套件）
 python tools/run_python_tests_parallel.py
 # 等价单进程标准 unittest 入口：
 python -m unittest discover -s verification/python -p "test_*.py" -v
@@ -171,7 +172,7 @@ python -m unittest discover -s verification/python -p "test_*.py" -v
 
 ### Layer 2：真实 MySQL 8.4 集成测试（`gate-mysql-it`）
 
-真库套件强制连接库名以 `_test` 结尾的隔离 MySQL 8.4 库（连接失败直接阻断，绝不静默降级至内存库），覆盖 `Flyway V1–V9` 迁移、高并发抢库存/防超卖、资金与退款预算守恒、`MyBatisExplainGate` 执行计划门禁、六大子表真 Diff 更新、多实例租约围栏及 P0/P1/V7–V9 全量回归：
+真库套件强制连接库名以 `_test` 结尾的隔离 MySQL 8.4 库（连接失败直接阻断，绝不静默降级至内存库），覆盖 `Flyway V1–V11` 迁移（44 张业务表）、高并发抢库存/防超卖、资金与退款预算守恒、`MyBatisExplainGate` 执行计划门禁、六大子表真 Diff 更新、多实例租约围栏及全量回归：
 
 ```powershell
 $env:ALLOW_TEST_DATABASE = 'true'
@@ -194,7 +195,7 @@ mvn -B -ntp -Pmysql-it verify
 # 仿真契约模式一键冒烟 5 条黄金主链路（支持 --filter G01 跑单条）
 node clients/admin-web/e2e/run-golden-e2e.mjs --simulate
 
-# 对接本地真实 Spring Boot + MySQL 8.4 实例运行
+# 对接本地真实 Spring Boot + MySQL 8.4 实例运行（bash 示例；PowerShell 请先设置 $env:BASE_URL 与 $env:E2E_ADMIN_PASSWORD）
 BASE_URL=http://127.0.0.1:8080 E2E_ADMIN_PASSWORD=<管理员密码> \
   node clients/admin-web/e2e/run-golden-e2e.mjs --spring-mysql
 ```
@@ -229,6 +230,11 @@ python tools/generate_client_contracts.py
 python tools/generate_client_contracts.py --check
 ```
 
+### 双端共享纯领域模块与 CSV 工具
+
+- **双端共享领域同步（`tools/sync_shared_client_domain.py`）**：以 `clients/admin-web/src/domain/{afterSalesPoolCap,checkoutCartSync}.ts` 为单一 TS 源，确定性生成 `clients/mini-program/generated/{afterSalesPoolCap,checkoutCartSync}.js`（严禁手工编辑生成产物），并由 `tools/check_delivery.py` 执行 `python tools/sync_shared_client_domain.py --check` 零漂移守卫。
+- **CSV / TSV 统一解析与防注入工具（`clients/admin-web/src/utils/csv.ts`）**：统一提供公式注入转义、RFC-4180 双引号字段解析与 `decodeCsvBytes` 编码自动识别（优先严格 UTF-8，失败时自动回退 GB18030/GBK 并剥离前导 BOM）。
+
 ### 数据库迁移与 SHA-256 锁（`V1`–`V11`）
 
 唯一生产数据库迁移目录为 `db/migration-v2/`（共 **44 张业务表**，详情见 [db/migration-v2/README.md](../../db/migration-v2/README.md)），当前包含 11 个前向脚本并全部锁定于 [db/migration.lock.json](../../db/migration.lock.json)：
@@ -242,7 +248,7 @@ python tools/generate_client_contracts.py --check
 - `V7__commercial_round2_top10.sql`（`trade_order.preview_id` 防重锁、`ix_order_line_listing`、`supports_heavy_clearance` / `allowed_pickup_point_ids_json`、大额对公双人盲输初审、`appointment.contact_phone`）
 - `V8__buyer_addresses_and_favorites.sql`（买家云端收货地址簿 `buyer_address` 与商品收藏 `buyer_favorite`，含 `phone_enc` 应用层加密，全库升至 44 表 / 6 表 6 列加密）
 - `V9__catalog_ngram_fulltext_search.sql`（零新增表，为商品目录与店铺/法人检索建立 InnoDB `ngram FULLTEXT` 全文索引）
-- `V10__user_account_phone.sql`（零新增表，为 `user_account` 新增 `phone_enc` 与 `phone_bidx` 唯一盲索引，支撑小程序 `wx.getPhoneNumber` 可选一键绑定，升至 7 表 7 列加密）
+- `V10__user_account_phone.sql`（零新增表，为 `user_account` 新增 `phone_enc` 与 `phone_bidx` 唯一盲索引，升至 7 表 7 列加密；注：`#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮，保留后端 `V10` 加密字段、接口与脱敏回显）
 - `V11__clearance_flaw_hotspots_and_asset_allocation.sql`（零新增表，新增 `clearance_lot.flaw_hotspots_json` 清仓实拍瑕疵热点坐标与 `clearance_lot_asset.allocated_price_cents` 子资产分摊净值）
 
 **严禁篡改已应用迁移脚本**；若需演进表结构，只允许新增更高版本号前向迁移脚本，并通过以下脚本更新并校验 SHA-256 锁文件：
@@ -286,6 +292,13 @@ mvn -B -ntp spotless:apply
 # 合并后安全清理已合入的 worktree（默认 dry-run）
 python tools/worktree.py clean
 ```
+
+### 多 Worktree 并行测试资源卫生规范（`#835`）
+
+在同一台开发机上并行运行多个 agent / worktree 时，须遵守以下测试并发约束（与根目录 `AGENTS.md` 一致）：
+- **开发期仅跑定向测试并限制 worker 数**：前端例如 `npx vitest run <file> --maxWorkers=2`，避免无约束并行拉满 CPU 与内存；
+- **避免跨 worktree 并发跑全量测试**：不要在多个并行 worktree 中同时启动全量 `npm run test:fe-all` 或无约束 `vitest run`；
+- **终态全量验证串行执行或显式限流**：合入前全量测试统一串行执行，或显式传递 `--maxWorkers=4`。
 
 ### 报告验证证据的诚实原则
 

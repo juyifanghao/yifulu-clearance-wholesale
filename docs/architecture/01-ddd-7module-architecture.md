@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 配套基线说明：[db/migration-v2/README.md](../../db/migration-v2/README.md) · 本地开发与测试：[本地开发与三层测试金字塔](../development/01-local-dev-and-testing.md) · 生产部署与运维：[生产部署与运维手册](../operations/01-production-deployment-and-runbook.md)
 >
-> **基线说明**：本文档对齐当前 `main @ 70af1f40`（2026-12-28，已合入 `#612`–`#809`、品牌统一“聚方好货”与正式 AppID `wxf04b0b4fd86b4a1c`、MyBatis 全分域 XML 迁移、`V1–V11` 44 表与 7 表 7 列 PII 加密、小程序 17 页 TDesign 旗舰重构与微文案脱水；技术栈：Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` / MySQL 8.0+ `V1–V11` 44 表 / React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` / 17 页原生微信小程序 `tdesign-miniprogram@1.9.4`），涵盖七模块 DDD 边界与 ArchUnit 强守卫、44 表透明关系基线与增量演进、真 CQRS 读写分离与六大子表真 Diff 增量更新、交易可信与并发稳定性防线、Web 双宿主隔离与小程序分包架构，以及面向后续阶段的模块化单体领域演进蓝图（配套 [SDD-017](../sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md)）。
+> **基线说明**：本文档对齐当前 `main @ 618ad136`（2026-12-29，已合入 `#612`–`#835`：品牌统一“聚方好货”与正式 AppID `wxf04b0b4fd86b4a1c`、**41 份标准分域 MyBatis XML**（`#830` 归零 `*SqlProvider` 与注解 SQL）、`V1–V11` 44 表与 7 表 7 列 PII 加密、小程序 17 页 TDesign 旗舰重构与 `#812`–`#822` 双端精修（`#813` 移除小程序收费 `open-type="getPhoneNumber"` 按钮）、`#823`–`#835` 架构瘦身与 Redisson Fail-Open 加固；技术栈：Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` / MySQL 8.0+ `V1–V11` 44 表 / React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` / 17 页原生微信小程序 `tdesign-miniprogram@1.9.4`），涵盖七模块 DDD 边界与 ArchUnit 强守卫、44 表透明关系基线与增量演进、真 CQRS 读写分离与六大子表真 Diff 增量更新、交易可信与并发稳定性防线、Web 双宿主隔离与小程序分包架构，以及面向后续阶段的模块化单体领域演进蓝图（配套 [SDD-017](../sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md)）。
 >
 > **工程与生产进展说明**：阿里云生产环境（`https://mall.juyifanghao.com`）已部署上线并完成真机微信小程序 `0.01 元` 真钱支付与原路退款闭环及加密备份恢复演练，小程序 `v1.0.3` 已上传微信后台待备案过审提审。
 
@@ -21,13 +21,13 @@
             ▼                                        ▼
   ┌───────────────────┐                    ┌───────────────────────┐
   │   market-trigger  │                    │ market-infrastructure │
-  │ 18 @RestController│                    │ MyBatis 44表(V1–V11)+CQRS│
+  │ 18 @RestController│                    │ 41 XML (0 Provider)+CQRS│
   │ 5 trigger/job 组件 │                    │ Jackson / S3 / 微信v3 │
   └─────────┬─────────┘                    └───────────┬───────────┘
             │                                          │
             ▼                                          │
   ┌───────────────────┐                                │
-  │    market-case    │  38 @Service + 声明式切面       │
+  │    market-case    │  42 @Service + 声明式切面       │
   │ 仅 spring-context │  @Transactional / @RetryOnDeadlock
   │   + spring-tx     │  / @IdempotentCommand          │
   └────┬─────────┬────┘                                │
@@ -35,7 +35,7 @@
        ▼                            ▼                  ▼
   ┌──────────────┐          ┌────────────────────────────────┐
   │  market-api  │          │         market-domain          │
-  │ 184 扁平DTO  │          │ 纯 JDK 不可变聚合、策略与 Port  │
+  │ 204 扁平DTO  │          │ 纯 JDK 不可变聚合、策略与 Port  │
   │ Jakarta 校验 │          │ 零框架 / 零时钟 / 零 I/O       │
   └──────┬───────┘          └───────────────┬────────────────┘
          │                                  │
@@ -50,23 +50,23 @@
 
 | 模块 | 核心职责与源码实测规模 | 编译期允许依赖 | ArchUnit 强制红线 |
 |---|---|---|---|
-| `market-types` | 10 个基础原语：`BusinessException`、`Checks`、`Codec`、`CodedEnum`、`CommonErrorCode`、`DatabaseRetryableConflict`、`ErrorCategory`、`ErrorCode`、`ErrorCodeRegistry`、`OmitIfNull` | 纯 JDK 17（零第三方依赖） | 严禁出现 Spring、Servlet、MyBatis、JDBC、日志框架或业务域概念 |
-| `market-api` | `com.yifulu.market.api.dto.*` 下 10 个业务子域（`aftersales`、`cart`、`catalog`、`fulfillment`、`identity`、`inventory`、`merchant`、`operations`、`payment`、`trade`）+ `common`，共 **190 个源文件 / 184 个扁平 `public record` DTO** | `market-types` + `jakarta.validation-api` | 严禁嵌入领域对象、持久化行对象或 `float`/`double` 金额字段；严禁使用 `VO`/`PO`/`BO`/`Entity` 后缀 |
-| `market-domain` | 14 个子域包（`aftersales`、`cart`、`catalog`、`fulfillment`、`identity`、`inventory`、`invoice`、`merchant`、`operations`、`payment`、`quotation`、`shared`、`trade`、`wholesale`）共 203 个纯 Java 文件；不可变聚合、值对象、计价/退款/运费/税票策略与仓储/外部通道 Port 接口 | 仅 `market-types`（纯 JDK 17） | 零 Spring / SLF4J / Flyway / SQL / 网络 / 文件 I/O；严禁调用 `Instant.now()`、`System.currentTimeMillis()`、`UUID.randomUUID()`、`Math.random()`（时间与标识通过注入 Port 传入）；金额全量 `long *Cents` |
-| `market-case` | `com.yifulu.market.cases.*` 下 11 个业务子域（`aftersales`、`cart`、`catalog`、`commerce`、`fulfillment`、`identity`、`invoice`、`merchant`、`operations`、`payment`、`trade`）+ `shared`，共 80 个源文件 / **38 个 `@Service`**；编排写命令、只读查询、显式角色权限校验（`AccessPolicy` / `ReadAccessPolicy`）、标准 Spring Cache 公开目录旁路缓存（`MarketCacheNames`）与后台用例 | `market-api`、`market-domain`、`spring-context`、`spring-tx` | 严禁依赖 Web/Servlet、MyBatis、JDBC、具体 Redis/Redisson 实现、日志框架或外层模块；严禁在 `cases` 根包平铺业务类；统一使用 `@Service` + `@Transactional` / `@Cacheable` / `@RetryOnDeadlock` / `@IdempotentCommand` 原生声明式切面 |
-| `market-infrastructure` | MyBatis `3.0.4` 关系型仓储与真 CQRS 投影、AES-256-GCM 字段加密与盲索引、`StrictJacksonJsonCodec`（Jackson `2.21.9`）、`S3ObjectStorageAdapter`（AWS SDK v2 S3 `2.60.1`）、`WechatV3Gateway`（`wechatpay-java` `0.2.17`）及 `HttpJson*` 物流适配器 | `market-domain` + 上述官方 SDK | 严禁反向依赖 `market-case` / `market-trigger` / `market-app`；MyBatis 全局强制 `LocalCacheScope.STATEMENT`（`MyBatisConfigurationGuard`） |
-| `market-trigger` | `trigger/http/`：**18 个原生 Spring MVC `@RestController`** + `GlobalApiExceptionHandler`（`@RestControllerAdvice`）+ `ApiRequestPreflightFilter` + `StrictRecordJsonHttpMessageConverter`；`trigger/job/`：**5 个后台调度组件**（4 个 `@Scheduled` 触发器 + `SchedulerHeartbeat`） | `market-case`、`market-api`、`spring-boot-starter-web`、`spring-boot-starter-validation` | 严禁直接开启事务或依赖 `UnitOfWork` / `Repository`；严禁通配映射 `/api/**` 或 `/api/commands/{...}`；全部 `@Scheduled` 必须归位 `trigger/job/` |
-| `market-app` | 唯一运行宿主 `MarketApplication`、分层原生 Spring DI（`MarketConfiguration`、`MarketPersistenceConfig`、`MarketCacheConfig`、`MarketExternalPortsConfig`、`MarketDefaultPortsConfig`、`MarketAspectConfig`、`DeclarativeTransactionConfig`、`MarketWebMvcConfig`、`MarketOpenApiConfig`、`RelationalEngineFactory`）、`MarketFlywayMigrator`（`V1–V9`）、`BrowserSecurityFilter`、`ConsoleController` | 聚合 `market-trigger`、`market-infrastructure`、Actuator、Spring Cache + Redisson `3.52.0`（可选 `REDIS_ENABLED`）、springdoc OpenAPI `2.8.9`、HikariCP、Flyway、MySQL Connector | 负责运行期安全红线校验（`MarketRuntimeConfig`）、生产 Fail-Fast、可选 Redis 只读缓存 Fail-Open 降级与全量集成测试编排 |
+| `market-types` | 11 个基础原语：`BusinessException`、`Checks`、`Codec`、`CodedEnum`、`CommonErrorCode`、`DatabaseRetryableConflict`、`ErrorCategory`、`ErrorCode`、`ErrorCodeRegistry`、`OmitIfEmpty`、`OmitIfNull` | 纯 JDK 17（零第三方依赖） | 严禁出现 Spring、Servlet、MyBatis、JDBC、日志框架或业务域概念 |
+| `market-api` | `com.yifulu.market.api.dto.*` 下 10 个业务子域（`aftersales`、`cart`、`catalog`、`fulfillment`、`identity`、`inventory`、`merchant`、`operations`、`payment`、`trade`）+ `common`，共 **210 个源文件 / 204 个扁平 `public record` DTO** | `market-types` + `jakarta.validation-api` | 严禁嵌入领域对象、持久化行对象或 `float`/`double` 金额字段；严禁使用 `VO`/`PO`/`BO`/`Entity` 后缀 |
+| `market-domain` | 14 个子域包（`aftersales`、`cart`、`catalog`、`fulfillment`、`identity`、`inventory`、`invoice`、`merchant`、`operations`、`payment`、`quotation`、`shared`、`trade`、`wholesale`）共 **208 个纯 Java 文件**；不可变聚合、值对象、计价/退款/运费/税票策略与仓储/外部通道 Port 接口 | 仅 `market-types`（纯 JDK 17） | 零 Spring / SLF4J / Flyway / SQL / 网络 / 文件 I/O；严禁调用 `Instant.now()`、`System.currentTimeMillis()`、`UUID.randomUUID()`、`Math.random()`（时间与标识通过注入 Port 传入）；金额全量 `long *Cents` |
+| `market-case` | `com.yifulu.market.cases.*` 下 11 个业务子域（`aftersales`、`cart`、`catalog`、`commerce`、`fulfillment`、`identity`、`invoice`、`merchant`、`operations`、`payment`、`trade`）+ `shared`，共 **84 个源文件 / 42 个 `@Service`**；编排写命令、只读查询、显式角色权限校验（`AccessPolicy` / `ReadAccessPolicy`）、标准 Spring Cache 公开目录旁路缓存（`MarketCacheNames`）与后台用例 | `market-api`、`market-domain`、`spring-context`、`spring-tx` | 严禁依赖 Web/Servlet、MyBatis、JDBC、具体 Redis/Redisson 实现、日志框架或外层模块；严禁在 `cases` 根包平铺业务类；统一使用 `@Service` + `@Transactional` / `@Cacheable` / `@RetryOnDeadlock` / `@IdempotentCommand` 原生声明式切面 |
+| `market-infrastructure` | MyBatis `3.0.4` 关系型仓储（**41 份标准分域 XML**，`#830` 后 `*SqlProvider` 与注解 SQL 均为 0）与真 CQRS 投影、AES-256-GCM 字段加密与盲索引、`StrictJacksonJsonCodec`（Jackson `2.21.9`）、`S3ObjectStorageAdapter`（AWS SDK v2 S3 `2.60.1`）、`WechatV3Gateway`（`wechatpay-java` `0.2.17`）及 `HttpJson*` 物流适配器 | `market-domain` + 上述官方 SDK | 严禁反向依赖 `market-case` / `market-trigger` / `market-app`；MyBatis 全局强制 `LocalCacheScope.STATEMENT`（`MyBatisConfigurationGuard`） |
+| `market-trigger` | `trigger/http/`：**18 个原生 Spring MVC `@RestController`** + `GlobalApiExceptionHandler`（`@RestControllerAdvice`）+ `ApiRequestPreflightFilter` + `StrictRecordJsonHttpMessageConverter`（`#834` 双契约单次解码快路径）；`trigger/job/`：**5 个后台调度组件**（4 个 `@Scheduled` 触发器 + `SchedulerHeartbeat`） | `market-case`、`market-api`、`spring-boot-starter-web`、`spring-boot-starter-validation` | 严禁直接开启事务或依赖 `UnitOfWork` / `Repository`；严禁通配映射 `/api/**` 或 `/api/commands/{...}`；全部 `@Scheduled` 必须归位 `trigger/job/` |
+| `market-app` | 唯一运行宿主 `MarketApplication`、分层原生 Spring DI（`MarketConfiguration`、`MarketPersistenceConfig`、`MarketCacheConfig`、`MarketExternalPortsConfig`、`MarketDefaultPortsConfig`、`MarketAspectConfig`、`DeclarativeTransactionConfig`、`MarketWebMvcConfig`、`MarketOpenApiConfig`、`RelationalEngineFactory`）、`MarketFlywayMigrator`（`V1–V11`）、`BrowserSecurityFilter`、`ConsoleController` | 聚合 `market-trigger`、`market-infrastructure`、Actuator、Spring Cache + Redisson `3.52.0`（可选 `REDIS_ENABLED`）、springdoc OpenAPI `2.8.9`、HikariCP、Flyway、MySQL Connector | 负责运行期安全红线校验（`MarketRuntimeConfig`）、生产 Fail-Fast、`REDIS_ENABLED=true` 时经 `MarketCacheConfig` 托管 **3 类** Redisson Fail-Open 能力（只读目录缓存 + 微信 `stable_token` 共享 + 分布式限流与防爆破 Lua 后端）及全量集成测试编排 |
 
 ### 1.2 原生声明式切面与 18 个控制器分布
 
-- **声明式切面（`MarketAspectConfig` / `DeclarativeTransactionConfig`）**：
-  - `@Transactional`（12 个业务类、15 处声明）：主要用于各只读查询服务（`CatalogQueryService`、`QueryFacade`、`DashboardQueryService`、`ResourceQueryService`、`FrequentPurchaseQueryService`、`OrderProcurementDocumentQueryService`、`CommandReceiptQueryService`、`IdentityQueryService`、`SupplierReconciliationQueryService`）及部分显式事务编排（`IdentityCases`、`SupplierCases`、`PlatformMaintenanceCases`），其余写用例由 `DefaultCommandKernel` 内部委托 `UnitOfWork` 管理数据库事务；
-  - `@RetryOnDeadlock`（17 个用例类、85 处声明，`RetryOnDeadlockAdvisor`）：捕获 `DatabaseRetryableConflict`（MySQL 死锁/锁等待/乐观锁版本冲突）自动有界退避重试；
-  - `@IdempotentCommand`（`DefaultCommandKernel` 及各业务用例类，`IdempotentCommandAdvisor`）：基于 `command_receipt` 同事务写入与结果重放，保障 **88 个写命令**（含专用端点复用的命令语义）的幂等与防重放语义。
+- **声明式切面（`MarketAspectConfig` / `DeclarativeTransactionConfig`，剥离注释真实声明统计）**：
+  - `@Transactional`（**15 个业务类、32 处声明**）：涵盖各只读查询服务与部分显式事务编排，其余写用例由 `DefaultCommandKernel` 内部委托 `UnitOfWork` 管理数据库事务；
+  - `@RetryOnDeadlock`（**18 个用例类、93 处声明**，`RetryOnDeadlockAdvisor`）：捕获 `DatabaseRetryableConflict`（MySQL 死锁/锁等待/乐观锁版本冲突）自动有界退避重试；
+  - `@IdempotentCommand`（**18 个类、86 处声明**，`IdempotentCommandAdvisor`）：基于 `command_receipt` 同事务写入与结果重放，保障 **88 个写命令**（含专用端点复用的命令语义）的幂等与防重放语义。
 - **18 个原生 `@RestController`（对应 `docs/api/openapi.json` 的 138 条 HTTP 路径 / 88 个 `/api/commands/*` 写命令 / 248 个 Schema）**：
-  - **10 个命令控制器**（`@RequestMapping("/api/commands")`）：`AfterSalesCommandController`、`BulkCatalogImportController`、`CommerceCommandController`、`FulfillmentCommandController`、`GovernanceCommandController`、`InvoiceCommandController`、`ListingCommandController`、`MerchantCommandController`、`PaymentCommandController`、`SupplierCommandController`（配合专用端点复用的 `@CommandEndpoint`，精确注册 **88 个写命令**）；
-  - **8 个专用 REST 控制器**：`AuthController`（`/api/auth`，含 `V10` `wechat-phone`）、`BuyerFrequentItemsController`（`/api/frequent-items`）、`BuyerPreferenceController`（云端地址簿/收藏、单次 `checkout-context` 与 `V11` 企采预算报批单 `approval-sheet`）、`OrderDocumentController`（`/api/orders/{orderId}/document`）、`PlatformOpsController`（`/api/admin`，含 PII 状态巡检与在线轮换）、`PublicCatalogController`（公开健康、`V11` 旗舰首页 `/api/portal/home`、类目/店铺/目录与媒体）、`QueryResourceController`（鉴权查询/看板/购物车/幂等回执/对账报表/订单媒体与 multipart 直传 `POST /api/evidence/upload`）、`WechatLogisticsController`（微信支付/Native 扫码/回调/异常退款/供应商发货 API/自提核销/物流/面单）。
+  - **10 个命令控制器**（`@RequestMapping("/api/commands")`）：`AfterSalesCommandController`、`BulkCatalogImportController`、`CommerceCommandController`、`FulfillmentCommandController`、`GovernanceCommandController`、`InvoiceCommandController`、`ListingCommandController`、`MerchantCommandController`、`PaymentCommandController`、`SupplierCommandController`（84 条 `/api/commands/*`，配合 `BuyerPreferenceController` 的 4 条 `/api/commands/buyer.*` 精确注册 **88 个写命令**；另 `QueryResourceController` / `WechatLogisticsController` 在 3 条专用端点复用 `@CommandEndpoint` 语义）；
+  - **8 个专用 REST 控制器**：`AuthController`（`/api/auth`，含后端保留的 `V10` `wechat-phone`，小程序 `#813` 已移除收费触发按钮）、`BuyerFrequentItemsController`（`/api/frequent-items`）、`BuyerPreferenceController`（云端地址簿/收藏、单次 `checkout-context` 与 `V11` 企采预算报批单 `approval-sheet`）、`OrderDocumentController`（`/api/orders/{orderId}/document`）、`PlatformOpsController`（`/api/admin`，含 PII 状态巡检与在线轮换）、`PublicCatalogController`（公开健康、`V11` 旗舰首页 `/api/portal/home`、类目/店铺/目录与媒体）、`QueryResourceController`（鉴权查询/看板/购物车/幂等回执/对账报表/订单媒体与 multipart 直传 `POST /api/evidence/upload`）、`WechatLogisticsController`（微信支付/Native 扫码/回调/异常退款/供应商发货 API/自提核销/物流/面单）。
 
 ---
 
@@ -142,7 +142,7 @@ erDiagram
 | `V7__commercial_round2_top10.sql` | `#703` 第二轮商业化止血：`trade_order.preview_id` + `uk_trade_order_owner_preview` 单次消费试算锁；`trade_order_line.ix_order_line_listing` 支撑零成交废品归档；`pickup_point.supports_heavy_clearance` + `clearance_lot.allowed_pickup_point_ids_json` 重型清仓仓点隔离；`payment_voucher.pre_verified_*` 与 `payment_order.claim_maker_*` 大额（`>= ¥5,000`）对公入账双人盲输初审；`appointment.contact_phone` 预约联系电话 |
 | `V8__buyer_addresses_and_favorites.sql` | `#787` 新增买家云端收货地址簿 `buyer_address`（`phone_enc` 应用层 AES-256-GCM 加密）与商品收藏 `buyer_favorite`，彻底替换浏览器本地明文存储 |
 | `V9__catalog_ngram_fulltext_search.sql` | `#791` 零新增表，为 `wholesale_offer`、`clearance_lot`、`storefront`、`merchant` 建立 InnoDB `ngram FULLTEXT` 全文检索索引，消除 `LIKE '%kw%'` 全表扫描 |
-| `V10__user_account_phone.sql` | `#795` 零新增表，为 `user_account` 新增 `phone_enc` 与 `phone_bidx` 唯一盲索引，支撑小程序 `wx.getPhoneNumber` 可选一键授权绑定（PII 升至 7 表 7 列） |
+| `V10__user_account_phone.sql` | `#795` 零新增表，为 `user_account` 新增 `phone_enc` 与 `phone_bidx` 唯一盲索引及 `POST /api/auth/wechat-phone` 接口（PII 升至 7 表 7 列）；注：`#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮，改为 `wx.login` 一点即登 + 地址簿维护联系电话，后端表结构与接口仍保留 |
 | `V11__clearance_flaw_hotspots_and_asset_allocation.sql` | `#797` 零新增表，为 `clearance_lot` 新增 `flaw_hotspots_json` 清仓实拍瑕疵热点坐标、为 `clearance_lot_asset` 新增 `allocated_price_cents` 子资产分摊净值 |
 
 ---
@@ -200,7 +200,7 @@ com.yifulu.market.infrastructure
 | 编号 | 风险类别 | 落地实现与机械守卫 |
 |---|---|---|
 | **P0-1** | 容器与运行配置漂移 | 根目录唯一 [Dockerfile](../../Dockerfile) 默认 `STORE_BACKEND=mysql-v2`、非特权用户 `10001:10001`、`JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"` 与 `HEALTHCHECK /actuator/health/readiness`；由 `check_delivery.py` 与 CI `gate-docker-smoke` 持续验证 |
-| **P0-2** | 认证爆破、大包 DoS 与账号时序枚举 | `ApiRequestPreflightFilter` 在读取请求体前完成 IP 级限流（`ApiRateLimiters` + `TrustedProxyResolver` 防 `X-Forwarded-For` 伪造）与请求体上限截断；`IdentityCases` 登录路径对不存在账号执行等价恒定时间密码哈希校验，阻断时序枚举 |
+| **P0-2** | 认证爆破、大包 DoS 与账号时序枚举 | `ApiRequestPreflightFilter` 在读取请求体前完成 IP 级限流（`ApiRateLimiters` 16 个限流/失败桶 + `TrustedProxyResolver` 防 `X-Forwarded-For` 伪造；`#832` 已接入 Redisson Fail-Open Lua 分布式后端，键名全量 SHA-256 哈希，`REDIS_ENABLED=false` 回退本地内存）与请求体上限截断；`IdentityCases` 登录路径对不存在账号执行等价恒定时间密码哈希校验，阻断时序枚举 |
 | **P0-3** | 多实例定时任务并发重入与脑裂 | `JobLeaseCoordinator` 基于 `scheduler_lease` 表实现默认 60 秒 TTL 的分布式租约抢占；批次推进时调用 `JobProgress.advanced()` 持续检验租约归属，失锁立即抛出 `LeaseLostException` 中止写入 |
 | **P0-4** | 自提码全表解密与密钥轮换死锁 | 备货时由 `SecureRandom` 生成 8 位随机数字取件码，密文存 `shipment.pickup_code_enc`、SHA-256 摘要存 `shipment.pickup_code_hash`，完全解绑 `PICKUP_SECRET`；门店核销命中 `ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)` 实现 O(1) 点查 |
 | **P1-5** | 后台任务全表扫描与模块越界 | 全部 4 个 `@Scheduled` 触发器统一归位 `market-trigger/.../job/`（ArchUnit 强制守护）；订单/自提过期、微信支付补偿、微信发货同步全部改走复合索引游标分页查询，由 `BackgroundJobsExplainAndCleanupMySqlIT` 校验 EXPLAIN 计划 |
@@ -220,11 +220,11 @@ com.yifulu.market.infrastructure
 | **`StorefrontHost`** | `/`（`#market`）PC 1688 风格免登录买家商城 | Tailwind CSS v4 + `@base-ui/react@1.9.0` + `lucide-react@1.89.0` | **首页首屏 0 KB `antd` / `vendor-antd`**（`App.tsx` 顶层 `lazy()` + `vite.config.ts` `codeSplitting` 物理隔离，Playwright `G01` 自动断言；`BuyerOrderCard` 已通过 `React.lazy` 懒加载 `OrderProcurementDocumentModal`，仅在查看《采购订单确认单》时按需拉入）；品牌色沿用 1688 橙红 `#ff5000` |
 | **`ConsoleHost`** | `#platform`（平台治理与财务）、`#merchant`（商家工作台）、`#supplier`（合作代发供应商门户） | `antd@6.7.3` + `@ant-design/icons@6.3.4` + Tailwind CSS v4 | 通过 `ConsoleThemeProvider` + Antd v6 `cssVar`（`yifulu-platform` / `yifulu-merchant`）隔离双主题：**平台端飞书蓝 `#2563eb`**、**商家与代发端千牛橙 `#ff5000`** |
 
-前端同时内置 AST 级架构守卫 `clients/admin-web/scripts/verify-fe-architecture.mjs`（纳入 `npm run test:fe-all`）：机械禁止 `generated/` 越界、禁止裸 `any` 与非空断言 `!`、禁止绕过 `domain/money.ts` 做浮点 `toFixed(2)` 或元转分取整、禁止裸截断 UTC 时间戳（必须经 `domain/dateTime.ts` 转 `Asia/Shanghai`）、禁止零散硬编码权限判断或订单中文态分支。
+前端同时内置 AST 级架构守卫 `clients/admin-web/scripts/verify-fe-architecture.mjs`（纳入 `npm run test:fe-all`，全仓 **96 个测试文件**：78 个 Vitest `.test.ts/.tsx` + 18 个 Node `.test.mjs`）：机械禁止 `generated/` 越界、禁止裸 `any` 与非空断言 `!`、禁止绕过 `domain/money.ts` 做浮点 `toFixed(2)` 或元转分取整、禁止裸截断 UTC 时间戳（必须经 `domain/dateTime.ts` 转 `Asia/Shanghai`）、禁止零散硬编码权限判断或订单中文态分支。`#825` 已将 CSV 解析统一为 RFC-4180 + GB18030 自动回退，`#827`/`#833` 已将 `merchantQueries.ts`、`OffersPage.tsx`、`ShippingPage.tsx` 与 `WholesaleCreateDrawer.tsx` 千行模块按职责拆分。
 
 ### 5.2 原生微信小程序（`clients/mini-program` · 17 页旗舰版 v2.0）
 
-- 共 **17 个已注册原生页面**（**5 个主包 `tabBar` 页**：`home`、`category`、`cart`、`orders`、`mine` + **3 个懒加载功能分包共 12 个子页**：`catalog` 分包 `detail/clearance/shop`、`trade` 分包 `checkout/order/approval`、`service` 分包 `aftersales/invoices/quotes/addresses/login/privacy`），基于白名单裁剪的 `tdesign-miniprogram@1.9.4`（仅保留 6 目录约 72 KB）与离线 SVG 图标组件 `jf-icon`、全量 PNG 本地旗舰图标（杜绝 `.wxapkg` 过滤 `.webp` 丢图），已配置正式 AppID（`wxf04b0b4fd86b4a1c`）与生产域名 `https://mall.juyifanghao.com`，经 `tsc --noEmit -p ../mini-program/jsconfig.json` 与跨端逻辑对拍单测守护；
+- 共 **17 个已注册原生页面**（**5 个主包 `tabBar` 页**：`home`、`category`、`cart`、`orders`、`mine` + **3 个懒加载功能分包共 12 个子页**：`catalog` 分包 `detail/clearance/shop`、`trade` 分包 `checkout/order/approval`、`service` 分包 `aftersales/invoices/quotes/addresses/login/privacy`），基于白名单裁剪的 `tdesign-miniprogram@1.9.4`（仅保留 6 目录约 72 KB）与离线 SVG 图标组件 `jf-icon`、全量 PNG 本地旗舰图标（杜绝 `.wxapkg` 过滤 `.webp` 丢图），已配置正式 AppID（`wxf04b0b4fd86b4a1c`）与生产域名 `https://mall.juyifanghao.com`；`#812`–`#822` 完成两轮精修并由 `#813` 移除收费 `open-type="getPhoneNumber"` 按钮（改为免收费 `wx.login` 一点即登 + 收货地址簿维护联系电话）；双端共享核心领域规则（`afterSalesPoolCap` / `checkoutCartSync`）收敛至 Web TS 单一源并经 `tools/sync_shared_client_domain.py` 自动生成小程序 JS 及接入 `check_delivery.py`（`#831`），经 `tsc --noEmit -p ../mini-program/jsconfig.json` 与跨端逻辑对拍单测守护；
 - **彻底去重，服务端权威计价与内容摘要校验**：已移除本地重复计价逻辑与冗余状态持久化，统一在结算前调用服务端无状态只读 `checkout.preview`，并在 `order.place` 中同时携带 `expectedTotalCents` 与试算内容摘要 `expectedPreviewId`（覆盖商品版本、清仓瑕疵披露、逐行阶梯价、自提点与混批政策版本，正常库存余量波动不误拦）；遇服务端返回 `PRICE_CHANGED`、`CHECKOUT_CHANGED_REPREVIEW` 或 `CART_CHANGED_REPREVIEW` 时自动重拉试算并弹窗提示买家二次确认；
 - **跨重启持久化交易恢复（对齐 Web `txRecoveryStore`）**：下单发起前将零 PII 恢复句柄持久化至本地存储，遇网络超时或小程序进程被系统回收重启后，优先通过 `GET /api/command-receipts` 权威回执接口对账恢复已成交订单，杜绝异常重试重复建单；订单中心采用 `GET /api/dashboard?scope=buyer` 单次聚合计数配合单调递增请求世代令牌，支持千笔历史订单无截断统计与快速切 Tab 防竞态；
 - **零 Base64 膨胀直传**：凭证与售后图片通过 `wx.uploadFile` 以 `multipart/form-data` 直传 `POST /api/evidence/upload`；全部时间展示经 `utils/format.js` 统一格式化（`check_delivery.py` 机械禁止裸截断 UTC 字符串）。
@@ -233,13 +233,13 @@ com.yifulu.market.infrastructure
 
 ## 6. 第二/三阶段领域与架构演进蓝图（模块化单体原位扩展）
 
-> **架构定力原则**：在真实单库吞吐与团队规模触及物理瓶颈前，**不拆分微服务、不引入分布式事务框架（Seata/TCC）或重型外部消息中间件**。第二阶段市场能力（Slice-2A～2D，对应 `V2–V6` 及 `V7` `#703`）与 `V8–V9` 买家偏好/全文检索已落地 `main`，后续差异化壁垒全部在现有**七模块 DDD 编译边界**内通过新增限界上下文子包、扩展值对象策略及前向 Flyway 增量迁移（`V10+`，保持 `V1–V9` 已发布迁移通过 `db/migration.lock.json` 不可变锁定）演进落地，详尽契约见 [SDD-017](../sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md) 与 [第二阶段市场能力与差异化演进规划](../product/03-第二阶段市场能力与差异化演进规划.md)。
+> **架构定力原则**：在真实单库吞吐与团队规模触及物理瓶颈前，**不拆分微服务、不引入分布式事务框架（Seata/TCC）或重型外部消息中间件**。第二阶段市场能力（Slice-2A～2D，对应 `V2–V6` 及 `V7` `#703`）与 `V8–V11` 买家偏好/全文检索/手机号密文列/瑕疵热点均已落地 `main`，后续差异化壁垒全部在现有**七模块 DDD 编译边界**内通过新增限界上下文子包、扩展值对象策略及前向 Flyway 增量迁移（`V12+`，保持 `V1–V11` 已发布迁移通过 `db/migration.lock.json` 不可变锁定）演进落地，详尽契约见 [SDD-017](../sdd/SDD-017-第二阶段清仓部分赔付多模运费商家开票与个人购买规范-vNext.md) 与 [第二阶段市场能力与差异化演进规划](../product/03-第二阶段市场能力与差异化演进规划.md)。
 
 ```mermaid
 flowchart TB
     subgraph Clients["三端薄客户端（仅负责展示交互与持久化回执恢复）"]
         WebSF["PC 买家商城 StorefrontHost"]
-        MP["微信小程序（15页原生）"]
+        MP["微信小程序（17页原生）"]
         Console["商家 / 代发 / 平台工作台 ConsoleHost"]
     end
 
@@ -276,4 +276,4 @@ flowchart TB
 | **六模式运费与大宗协商运费锁单** | `market-domain/trade`（`FreightPolicy`） | 支持 `FIXED / FREE / PER_UNIT / BY_WEIGHT / FREIGHT_COLLECT / NEGOTIATED_FREIGHT`；协商运费订单经“锁单 → 商家核价 → 买家确认”后才进入 `PENDING_PAYMENT` 开放支付 |
 | **入驻商家开票协同与企采单据** | `market-domain/invoice` → `market-case/invoice` | 坚持“销售主体 = 收款主体 = 开票义务主体”；Mode-A 归平台财务台，开放 Mode-C 直收后按 `merchantId` 路由至 `#merchant` 工作台并统一联动退款红冲 |
 | **个人购买友好筛选与瑕疵知情留痕** | `market-domain/catalog,trade` | 服务端支持“一件起购 / 支持拿样 / 可开专票”索引筛选；明示瑕疵清仓品下单冻结买家 `disclosureAckDigest` 知情确认快照，兼顾法定消保合规与防恶意索赔 |
-| **企业库存处置中心（“我要清仓”）** | 新增 `consignment` 子域包（规划 `V8+` 增量表） | 免开店六步提交企业处置资产清单，支持一键转平台自营托管批次（衔接 Mode-A）或定向认证采购商看货报价撮合 |
+| **企业库存处置中心（“我要清仓”）** | 新增 `consignment` 子域包（规划 `V12+` 增量表） | 免开店六步提交企业处置资产清单，支持一键转平台自营托管批次（衔接 Mode-A）或定向认证采购商看货报价撮合 |
