@@ -47,22 +47,33 @@ public final class ApiRateLimiters {
     private final LruRateLimiter.SlidingFailureBucket pickupIpFailures;
 
     public ApiRateLimiters(Clock clock) {
-        this.authIpLimits = new LruRateLimiter(clock);
-        this.authAccountLimits = new LruRateLimiter(clock);
-        this.authAccountFailureLimiter = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
-        this.passwordSecurityLimits = new LruRateLimiter(clock);
-        this.passwordVerifyFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
-        this.supplierShipLimits = new LruRateLimiter(clock);
-        this.supplierShipIpLimits = new LruRateLimiter(clock);
-        this.supplierShipBlankIpLimits = new LruRateLimiter(clock);
-        this.supplierAuthPairFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
-        this.supplierAuthIpFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
-        this.uploadLimits = new LruRateLimiter(clock);
-        this.uploadIpLimits = new LruRateLimiter(clock);
-        this.reconcileLimits = new LruRateLimiter(clock);
-        this.reconcileIpLimits = new LruRateLimiter(clock);
-        this.pickupActorFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
-        this.pickupIpFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
+        this(clock, null);
+    }
+
+    public ApiRateLimiters(Clock clock, LruRateLimiter.RateLimitBackend backend) {
+        int maxEntries = LruRateLimiter.DEFAULT_MAX_ENTRIES;
+        this.authIpLimits = new LruRateLimiter(clock, maxEntries, "auth_ip", backend);
+        this.authAccountLimits = new LruRateLimiter(clock, maxEntries, "auth_acct", backend);
+        this.authAccountFailureLimiter = new LruRateLimiter.SlidingFailureBucket(
+                clock, FAILURE_WINDOW_MS, maxEntries, "auth_acct_fail", backend);
+        this.passwordSecurityLimits = new LruRateLimiter(clock, maxEntries, "pwd_sec", backend);
+        this.passwordVerifyFailures = new LruRateLimiter.SlidingFailureBucket(
+                clock, FAILURE_WINDOW_MS, maxEntries, "pwd_verify_fail", backend);
+        this.supplierShipLimits = new LruRateLimiter(clock, maxEntries, "sup_ship", backend);
+        this.supplierShipIpLimits = new LruRateLimiter(clock, maxEntries, "sup_ship_ip", backend);
+        this.supplierShipBlankIpLimits = new LruRateLimiter(clock, maxEntries, "sup_ship_blank_ip", backend);
+        this.supplierAuthPairFailures = new LruRateLimiter.SlidingFailureBucket(
+                clock, FAILURE_WINDOW_MS, maxEntries, "sup_auth_pair_fail", backend);
+        this.supplierAuthIpFailures = new LruRateLimiter.SlidingFailureBucket(
+                clock, FAILURE_WINDOW_MS, maxEntries, "sup_auth_ip_fail", backend);
+        this.uploadLimits = new LruRateLimiter(clock, maxEntries, "upload", backend);
+        this.uploadIpLimits = new LruRateLimiter(clock, maxEntries, "upload_ip", backend);
+        this.reconcileLimits = new LruRateLimiter(clock, maxEntries, "reconcile", backend);
+        this.reconcileIpLimits = new LruRateLimiter(clock, maxEntries, "reconcile_ip", backend);
+        this.pickupActorFailures = new LruRateLimiter.SlidingFailureBucket(
+                clock, FAILURE_WINDOW_MS, maxEntries, "pickup_actor_fail", backend);
+        this.pickupIpFailures = new LruRateLimiter.SlidingFailureBucket(
+                clock, FAILURE_WINDOW_MS, maxEntries, "pickup_ip_fail", backend);
     }
 
     public void acquireUpload(String userId, String clientIp) {

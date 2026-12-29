@@ -12,35 +12,74 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
- * 纯 JDK 有界真 LRU 限流器：按桶独立加锁，上限 10,000 键且单键长度强制收敛 <= 160 字符，
- * 先清理过期窗口再按访问顺序淘汰最久未用键。
+ * 纯 JDK 有界真 LRU 限流器：默认按桶独立加锁，上限 10,000 键且单键长度强制收敛 <= 160 字符，
+ * 先清理过期窗口再按访问顺序淘汰最久未用键；配置 {@link RateLimitBackend} 后优先走分布式后端并在后端异常时 Fail-Open 回退至本地桶。
  */
 public final class LruRateLimiter {
     public static final int DEFAULT_MAX_ENTRIES = 10_000;
     public static final int MAX_KEY_LENGTH = 160;
 
+    /**
+     * 分布式限流后端 SPI（纯 JDK）：返回 {@code false} 或抛出 {@link BusinessException} 表示命中限流，
+     * 抛出其他 {@link RuntimeException} 时由调用方 Fail-Open 回退至单机内存桶。
+     */
+    public interface RateLimitBackend {
+        boolean tryAcquireMinuteWindow(
+                String bucketNamespace, String boundedKey, long epochMinute, int maxPerMinute);
+
+        SlidingFailureBucket.Permit tryReserveFailureSlot(
+                String bucketNamespace, String boundedKey, long nowMs, long windowMs, int maxFailures);
+    }
+
     private final Clock clock;
     private final int maxEntries;
-    // shortcut: single-JVM synchronized LinkedHashMap caps at 10,000 keys (N*x quota under N replicas); switch ApiRateLimiters to Redisson distributed rate limiter before scaling market-app beyond 1 replica.
+    private final String namespace;
+    private final RateLimitBackend backend;
     private final LinkedHashMap<String, Window> entries = new LinkedHashMap<>(128, 0.75f, true);
 
     private record Window(long minute, int count) {}
 
     public LruRateLimiter(Clock clock) {
-        this(clock, DEFAULT_MAX_ENTRIES);
+        this(clock, DEFAULT_MAX_ENTRIES, null, null);
     }
 
     public LruRateLimiter(Clock clock, int maxEntries) {
+        this(clock, maxEntries, null, null);
+    }
+
+    public LruRateLimiter(Clock clock, int maxEntries, String namespace, RateLimitBackend backend) {
         if (maxEntries < 1) {
             throw new IllegalArgumentException("maxEntries must be >= 1");
         }
+        if (backend != null && (namespace == null || namespace.isBlank())) {
+            throw new IllegalArgumentException("namespace must not be blank when backend is configured");
+        }
         this.clock = clock;
         this.maxEntries = maxEntries;
+        this.namespace = namespace;
+        this.backend = backend;
     }
 
-    public synchronized void acquire(String rawKey, int maxPerMinute) {
+    public void acquire(String rawKey, int maxPerMinute) {
         String key = boundedKey(rawKey);
         long minute = clock.instant().getEpochSecond() / 60L;
+        if (backend != null) {
+            try {
+                boolean allowed = backend.tryAcquireMinuteWindow(namespace, key, minute, maxPerMinute);
+                if (!allowed) {
+                    throw new BusinessException(CommonErrorCode.RATE_LIMITED);
+                }
+                return;
+            } catch (BusinessException limited) {
+                throw limited;
+            } catch (RuntimeException unavailable) {
+                // Fail-Open: 分布式后端异常时无缝回退至进程内有界 LRU 桶
+            }
+        }
+        acquireLocal(key, minute, maxPerMinute);
+    }
+
+    private synchronized void acquireLocal(String key, long minute, int maxPerMinute) {
         Window existing = entries.get(key);
         if (existing == null) {
             evictIfNeeded(minute);
@@ -101,6 +140,8 @@ public final class LruRateLimiter {
         private final Clock clock;
         private final long windowMs;
         private final int maxEntries;
+        private final String namespace;
+        private final RateLimitBackend backend;
         private final LinkedHashMap<String, List<AttemptSlot>> buckets = new LinkedHashMap<>(128, 0.75f, true);
 
         private static final class AttemptSlot {
@@ -116,21 +157,47 @@ public final class LruRateLimiter {
         }
 
         public SlidingFailureBucket(Clock clock, long windowMs) {
-            this(clock, windowMs, DEFAULT_MAX_ENTRIES);
+            this(clock, windowMs, DEFAULT_MAX_ENTRIES, null, null);
         }
 
         public SlidingFailureBucket(Clock clock, long windowMs, int maxEntries) {
+            this(clock, windowMs, maxEntries, null, null);
+        }
+
+        public SlidingFailureBucket(
+                Clock clock, long windowMs, int maxEntries, String namespace, RateLimitBackend backend) {
             if (windowMs < 1L || maxEntries < 1) {
                 throw new IllegalArgumentException("Invalid sliding bucket parameters");
+            }
+            if (backend != null && (namespace == null || namespace.isBlank())) {
+                throw new IllegalArgumentException("namespace must not be blank when backend is configured");
             }
             this.clock = clock;
             this.windowMs = windowMs;
             this.maxEntries = maxEntries;
+            this.namespace = namespace;
+            this.backend = backend;
         }
 
-        public synchronized Permit reserve(String rawKey, int maxFailures) {
+        public Permit reserve(String rawKey, int maxFailures) {
             String key = boundedKey(rawKey);
             long nowMs = clock.instant().toEpochMilli();
+            if (backend != null) {
+                try {
+                    Permit permit = backend.tryReserveFailureSlot(namespace, key, nowMs, windowMs, maxFailures);
+                    if (permit != null) {
+                        return permit;
+                    }
+                } catch (BusinessException limited) {
+                    throw limited;
+                } catch (RuntimeException unavailable) {
+                    // Fail-Open: 分布式后端异常时无缝回退至进程内滑动失败窗口
+                }
+            }
+            return reserveLocal(key, nowMs, maxFailures);
+        }
+
+        private synchronized Permit reserveLocal(String key, long nowMs, int maxFailures) {
             List<AttemptSlot> list = buckets.get(key);
             if (list != null) {
                 list.removeIf(slot -> nowMs - slot.timestampMs >= windowMs);
