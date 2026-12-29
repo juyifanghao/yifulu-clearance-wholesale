@@ -8,7 +8,9 @@ import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
@@ -92,14 +94,53 @@ public final class CartViewProjector {
     }
 
     public CatalogQueryService.CartView project(ReadRepository tx, Cart cart) {
+        ReadRepository facts = prefetchCartFacts(tx, cart);
         var byMerchant = new LinkedHashMap<String, List<Cart.Item>>();
         for (var item : cart.items()) {
             byMerchant.computeIfAbsent(item.merchantId(), ignored -> new ArrayList<>()).add(item);
         }
         var groups = byMerchant.entrySet().stream()
-                .map(entry -> projectMerchantGroup(tx, entry.getKey(), entry.getValue()))
+                .map(entry -> projectMerchantGroup(facts, entry.getKey(), entry.getValue()))
                 .toList();
         return new CatalogQueryService.CartView(cart.id(), cart.version(), cart.ownerId(), cart.items(), groups);
+    }
+
+    private static ReadRepository prefetchCartFacts(ReadRepository tx, Cart cart) {
+        if (cart.items().isEmpty()) {
+            return tx;
+        }
+        var facts = tx instanceof CatalogDetailHydrator.PageFacts existing
+                ? existing
+                : new CatalogDetailHydrator.PageFacts(tx);
+        var merchantIds = new LinkedHashSet<String>();
+        var listingIds = new LinkedHashSet<String>();
+        for (var item : cart.items()) {
+            merchantIds.add(item.merchantId());
+            listingIds.add(item.listingId());
+        }
+        facts.findAll(Merchant.class, merchantIds);
+        facts.findAll(Storefront.class, merchantIds);
+        var offers = facts.findAll(WholesaleOffer.class, listingIds);
+        var stockIds = new LinkedHashSet<String>();
+        var mixedIds = new LinkedHashSet<String>();
+        var supplierIds = new LinkedHashSet<String>();
+        var categories = new LinkedHashSet<String>();
+        for (var offer : offers.values()) {
+            if (!offer.stockId().isBlank())
+                stockIds.add(offer.stockId());
+            if (!offer.mixedGroupId().isBlank())
+                mixedIds.add(offer.mixedGroupId());
+            if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !offer.supplierId().isBlank()) {
+                supplierIds.add(offer.supplierId());
+            }
+            if (!offer.category().isBlank())
+                categories.add(offer.category().strip());
+        }
+        facts.findAll(InventoryItem.class, stockIds);
+        facts.findAll(MixedBatchPolicy.class, mixedIds);
+        facts.findAll(Supplier.class, supplierIds);
+        CatalogDetailHydrator.prefetchCategoryHierarchy(facts, categories);
+        return facts;
     }
 
     private CatalogQueryService.CartMerchantGroupView projectMerchantGroup(

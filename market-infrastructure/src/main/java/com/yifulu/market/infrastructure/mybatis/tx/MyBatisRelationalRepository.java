@@ -282,38 +282,41 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
-    public List<String> findDueTradeOrderIds(String state, Instant now, int limit) {
+    public List<String> findDueTradeOrderIds(String state, Instant now, Instant afterTime, String afterId, int limit) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(now, "now");
         int bound = requirePositiveLimit(limit);
-        return List.copyOf(session.getMapper(TradeOrderMapper.class)
-                .selectDueIdsByState(state.strip(), toUtcDateTime(now), bound));
+        return List.copyOf(session.getMapper(TradeOrderMapper.class).selectDueIdsByState(
+                state.strip(), toUtcDateTime(now), toNullableUtc(afterTime), afterId == null ? "" : afterId, bound));
     }
 
     @Override
-    public List<String> findDueAfterSalesCaseIds(String state, Instant now, int limit) {
+    public List<String> findDueAfterSalesCaseIds(
+            String state, Instant now, Instant afterTime, String afterId, int limit) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(now, "now");
         int bound = requirePositiveLimit(limit);
-        return List.copyOf(session.getMapper(AfterSalesCaseMapper.class)
-                .selectDueTimeoutIds(state.strip(), toUtcDateTime(now), bound));
+        return List.copyOf(session.getMapper(AfterSalesCaseMapper.class).selectDueTimeoutIds(
+                state.strip(), toUtcDateTime(now), toNullableUtc(afterTime), afterId == null ? "" : afterId, bound));
     }
 
     @Override
-    public List<String> findDueExpressAutoConfirmShipmentIds(String state, Instant shippedBefore, int limit) {
+    public List<String> findDueExpressAutoConfirmShipmentIds(
+            String state, Instant shippedBefore, Instant afterTime, String afterId, int limit) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(shippedBefore, "shippedBefore");
         int bound = requirePositiveLimit(limit);
-        return List.copyOf(session.getMapper(ShipmentMapper.class)
-                .selectDueExpressAutoConfirmIds(state.strip(), toUtcDateTime(shippedBefore), bound));
+        return List.copyOf(session.getMapper(ShipmentMapper.class).selectDueExpressAutoConfirmIds(
+                state.strip(), toUtcDateTime(shippedBefore), toNullableUtc(afterTime),
+                afterId == null ? "" : afterId, bound));
     }
 
     @Override
-    public List<String> findDueReadyPickupShipmentIds(Instant now, int limit) {
+    public List<String> findDueReadyPickupShipmentIds(Instant now, Instant afterTime, String afterId, int limit) {
         Objects.requireNonNull(now, "now");
         int bound = requirePositiveLimit(limit);
-        return List.copyOf(session.getMapper(ShipmentMapper.class)
-                .selectDueReadyPickupIds(toUtcDateTime(now), bound));
+        return List.copyOf(session.getMapper(ShipmentMapper.class).selectDueReadyPickupIds(
+                toUtcDateTime(now), toNullableUtc(afterTime), afterId == null ? "" : afterId, bound));
     }
 
     @Override
@@ -466,6 +469,10 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
 
     private static LocalDateTime toUtcDateTime(Instant instant) {
         return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
+    }
+
+    private static LocalDateTime toNullableUtc(Instant instant) {
+        return instant == null ? null : toUtcDateTime(instant);
     }
 
     private void requireWritable() {

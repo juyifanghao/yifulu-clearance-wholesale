@@ -3,22 +3,29 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
 import com.yifulu.market.cases.shared.Settings;
-import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
+import com.yifulu.market.cases.trade.OrderShipments;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -142,6 +149,54 @@ class ReliabilityJobsExpiryComplexityBehaviorTest {
             assertEquals(TradeOrderState.PENDING_PAYMENT, f.get(TradeOrder.class, brokenOrder.id()).stateEnum());
             assertEquals(TradeOrderState.CANCELLED, f.get(TradeOrder.class, healthyOrder.id()).stateEnum());
             assertEquals(3, f.get(InventoryItem.class, stockId).reserved());
+        }
+    }
+
+    @Test
+    void expireAdvancesKeysetCursorPastFrozenHeadBatchAndUsesIndexedOrderLookups() {
+        var memory = new MemoryUnitOfWork();
+        try (var f = new MarketTestWorld(memory, Settings.local())) {
+            f.makeSelfOperated();
+            var offer = f.offer(1, 1, 20);
+            TradeOrder frozenOrder = f.order(offer.id(), 2);
+            f.paid(frozenOrder);
+            f.refund(frozenOrder, 1);
+            TradeOrder healthyOrder = f.order(offer.id(), 2);
+            f.paid(healthyOrder);
+            f.time.add(3600);
+            Shipment trailing = f.ship(healthyOrder, 2);
+            Instant baseShipped = trailing.shippedAt().minusSeconds(1000);
+            String lineId = frozenOrder.lines().get(0).lineId();
+            f.db.transact(tx -> {
+                for (int i = 0; i < 200; i++) {
+                    tx.save(new Shipment("shp_frozen_" + String.format("%03d", i), 0L, frozenOrder.ownerId(),
+                            frozenOrder.merchantId(), frozenOrder.id(), DeliveryMethod.SHIP, Map.of(lineId, 1),
+                            Map.of(), "SF", "TRK" + i, "", null, "", ShipmentState.SHIPPED.name(),
+                            FulfillmentMode.COMPANY_WAREHOUSE, "", "", "OPS_MANUAL", "SF", "", 0, "", "",
+                            Map.of(), Set.of(), baseShipped.plusSeconds(i)), -1);
+                }
+                return null;
+            });
+            f.time.add(16 * 24 * 3600);
+            f.jobs.expire();
+            assertEquals(ShipmentState.RECEIVED, f.get(Shipment.class, trailing.id()).stateEnum());
+            assertEquals(ShipmentState.SHIPPED, f.get(Shipment.class, "shp_frozen_000").stateEnum());
+            TradeOrder bankOrder = f.order(offer.id(), 1);
+            PaymentOrder bankPay = f.pay.create(
+                    MarketTestWorld.BUYER, f.key(), new PaymentCreateRequestDTO(bankOrder.id(), "BANK"));
+            f.pay.voucher(MarketTestWorld.BUYER, f.key(), new VoucherSubmitRequestDTO(
+                    bankPay.id(), List.of(f.proof(MarketTestWorld.BUYER, "PAYMENT").id()), "bank-ref"));
+            memory.readOnly(tx -> {
+                ReadRepository noScan = (ReadRepository) Proxy.newProxyInstance(ReadRepository.class.getClassLoader(),
+                        new Class<?>[]{ReadRepository.class}, (p, m, a) -> {
+                            if ("query".equals(m.getName()))
+                                throw new AssertionError("unexpected query()");
+                            return m.invoke(tx, a);
+                        });
+                assertEquals(1, OrderShipments.list(noScan, healthyOrder).size());
+                assertTrue(f.pay.hasSubmittedVoucher(noScan, bankPay));
+                return null;
+            });
         }
     }
 

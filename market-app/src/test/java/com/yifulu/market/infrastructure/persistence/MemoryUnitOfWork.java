@@ -934,7 +934,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         .thenComparing(CatalogCandidate::id);
                 case PRICE_DESC -> Comparator.comparingLong(CatalogCandidate::sortPriceCents)
                         .reversed()
-                        .thenComparing(CatalogCandidate::id);
+                        .thenComparing(CatalogCandidate::id, Comparator.reverseOrder());
             };
             return allOf(Listing.class).stream()
                     .filter(l -> l.state().equals("PUBLISHED"))
@@ -1043,7 +1043,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                         }
                         return candidate.sortPriceCents() < priceCursor.priceCents()
                                 || (candidate.sortPriceCents() == priceCursor.priceCents()
-                                        && candidate.id().compareTo(priceCursor.id()) > 0);
+                                        && candidate.id().compareTo(priceCursor.id()) < 0);
                     })
                     .sorted(order)
                     .limit(catalogQuery.limit())
@@ -1738,12 +1738,19 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
             return fact != null && !fact.isBefore(start) && !fact.isAfter(end);
         }
 
+        private static boolean afterDueCursor(Instant t, String id, Instant afterTime, String afterId) {
+            return afterTime == null || t.isAfter(afterTime)
+                    || (t.equals(afterTime) && id.compareTo(afterId == null ? "" : afterId) > 0);
+        }
+
         @Override
-        public List<String> findDueTradeOrderIds(String state, Instant now, int limit) {
+        public List<String> findDueTradeOrderIds(
+                String state, Instant now, Instant afterTime, String afterId, int limit) {
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(now, "now");
             return allOf(TradeOrder.class).stream()
-                    .filter(o -> state.equals(o.state()) && o.expiresAt() != null && now.isAfter(o.expiresAt()))
+                    .filter(o -> state.equals(o.state()) && o.expiresAt() != null && now.isAfter(o.expiresAt())
+                            && afterDueCursor(o.expiresAt(), o.id(), afterTime, afterId))
                     .sorted(Comparator.comparing(TradeOrder::expiresAt).thenComparing(TradeOrder::id))
                     .limit(limit)
                     .map(TradeOrder::id)
@@ -1785,13 +1792,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
 
         @Override
-        public List<String> findDueAfterSalesCaseIds(String state, Instant now, int limit) {
+        public List<String> findDueAfterSalesCaseIds(
+                String state, Instant now, Instant afterTime, String afterId, int limit) {
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(now, "now");
             return allOf(AfterSalesCase.class).stream()
                     .filter(c -> state.equals(c.state())
                             && c.reviewDeadline() != null
-                            && !now.isBefore(c.reviewDeadline()))
+                            && !now.isBefore(c.reviewDeadline())
+                            && afterDueCursor(c.reviewDeadline(), c.id(), afterTime, afterId))
                     .sorted(Comparator.comparing(AfterSalesCase::reviewDeadline).thenComparing(AfterSalesCase::id))
                     .limit(limit)
                     .map(AfterSalesCase::id)
@@ -1799,13 +1808,16 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
 
         @Override
-        public List<String> findDueExpressAutoConfirmShipmentIds(String state, Instant shippedBefore, int limit) {
+        public List<String> findDueExpressAutoConfirmShipmentIds(
+                String state, Instant shippedBefore, Instant afterTime, String afterId, int limit) {
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(shippedBefore, "shippedBefore");
             return allOf(Shipment.class).stream()
                     .filter(s -> state.equals(s.state())
                             && s.method() == DeliveryMethod.SHIP
-                            && (s.shippedAt() == null || !s.shippedAt().isAfter(shippedBefore)))
+                            && (s.shippedAt() == null || !s.shippedAt().isAfter(shippedBefore))
+                            && afterDueCursor(s.shippedAt() == null ? Instant.EPOCH : s.shippedAt(),
+                                    s.id(), afterTime, afterId))
                     .sorted(Comparator.comparing(
                             (Shipment s) -> s.shippedAt() == null ? Instant.EPOCH : s.shippedAt())
                             .thenComparing(Shipment::id))
@@ -1815,13 +1827,14 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
 
         @Override
-        public List<String> findDueReadyPickupShipmentIds(Instant now, int limit) {
+        public List<String> findDueReadyPickupShipmentIds(Instant now, Instant afterTime, String afterId, int limit) {
             Objects.requireNonNull(now, "now");
             return allOf(Shipment.class).stream()
                     .filter(s -> "READY".equals(s.state())
                             && s.method() == DeliveryMethod.PICKUP
                             && s.pickupExpiresAt() != null
-                            && !now.isBefore(s.pickupExpiresAt()))
+                            && !now.isBefore(s.pickupExpiresAt())
+                            && afterDueCursor(s.pickupExpiresAt(), s.id(), afterTime, afterId))
                     .sorted(Comparator.comparing(Shipment::pickupExpiresAt).thenComparing(Shipment::id))
                     .limit(limit)
                     .map(Shipment::id)

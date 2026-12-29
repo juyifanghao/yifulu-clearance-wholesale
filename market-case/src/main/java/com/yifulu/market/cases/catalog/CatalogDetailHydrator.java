@@ -291,7 +291,7 @@ public final class CatalogDetailHydrator {
         pageFacts.findAll(Supplier.class, supplierIds);
     }
 
-    private void prefetchCategoryHierarchy(PageFacts pageFacts, Set<String> initialCategories) {
+    public static void prefetchCategoryHierarchy(PageFacts pageFacts, Set<String> initialCategories) {
         var visited = new HashSet<String>();
         Set<String> pending = initialCategories;
         while (!pending.isEmpty()) {

@@ -70,6 +70,11 @@
         WHERE state = #{state}
           AND method = 'SHIP'
           AND created_at &lt;= #{shippedBefore}
+        <if test="afterTime != null">
+          AND created_at &gt;= #{afterTime}
+          AND (created_at &gt; #{afterTime}
+               OR (created_at = #{afterTime} AND id &gt; #{afterId}))
+        </if>
         ORDER BY created_at ASC, id ASC
         LIMIT #{limit}
     </select>
@@ -81,6 +86,11 @@
           AND method = 'PICKUP'
           AND pickup_expires_at IS NOT NULL
           AND pickup_expires_at &lt;= #{now}
+        <if test="afterTime != null">
+          AND pickup_expires_at &gt;= #{afterTime}
+          AND (pickup_expires_at &gt; #{afterTime}
+               OR (pickup_expires_at = #{afterTime} AND id &gt; #{afterId}))
+        </if>
         ORDER BY pickup_expires_at ASC, id ASC
         LIMIT #{limit}
     </select>

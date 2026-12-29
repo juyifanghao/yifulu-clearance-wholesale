@@ -92,13 +92,13 @@ public final class WechatCompensationJob {
             if (paymentIds.isEmpty()) {
                 break;
             }
+            var paymentsById = runtime.uow().readOnly(tx -> tx.findAll(PaymentOrder.class, paymentIds));
             for (String paymentId : paymentIds) {
                 JobProgress.advanced();
-                var paymentOpt = runtime.uow().readOnly(tx -> tx.find(PaymentOrder.class, paymentId));
-                if (paymentOpt.isEmpty()) {
+                var payment = paymentsById.get(paymentId);
+                if (payment == null) {
                     continue;
                 }
-                var payment = paymentOpt.get();
                 try {
                     if (payment.channelEnum() == PaymentChannel.WECHAT
                             && payment.isPending()
@@ -137,22 +137,19 @@ public final class WechatCompensationJob {
             if (refundIds.isEmpty()) {
                 break;
             }
+            var loaded = runtime.uow().readOnly(tx -> {
+                var refunds = tx.findAll(RefundOrder.class, refundIds);
+                var payIds = refunds.values().stream().map(RefundOrder::paymentId).distinct().toList();
+                var pays = payIds.isEmpty() ? Map.<String, PaymentOrder>of() : tx.findAll(PaymentOrder.class, payIds);
+                return Map.entry(refunds, pays);
+            });
             for (String refundId : refundIds) {
                 JobProgress.advanced();
-                var pair = runtime.uow().readOnly(tx -> {
-                    var refundOpt = tx.find(RefundOrder.class, refundId);
-                    if (refundOpt.isEmpty()) {
-                        return null;
-                    }
-                    var refund = refundOpt.get();
-                    var paymentOpt = tx.find(PaymentOrder.class, refund.paymentId());
-                    return paymentOpt.isEmpty() ? null : Map.entry(refund, paymentOpt.get());
-                });
-                if (pair == null) {
+                var refund = loaded.getKey().get(refundId);
+                var payment = refund == null ? null : loaded.getValue().get(refund.paymentId());
+                if (payment == null) {
                     continue;
                 }
-                var refund = pair.getKey();
-                var payment = pair.getValue();
                 try {
                     if (refund.stateEnum() != state
                             || payment.channelEnum() != PaymentChannel.WECHAT

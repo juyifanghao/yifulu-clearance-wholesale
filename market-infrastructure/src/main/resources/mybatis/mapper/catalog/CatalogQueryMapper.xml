@@ -226,17 +226,16 @@
                     <otherwise>
                         AND cl.unit_or_lot_price_cents &lt;= #{cursorPrice}
                         AND (cl.unit_or_lot_price_cents &lt; #{cursorPrice}
-                            OR (cl.unit_or_lot_price_cents = #{cursorPrice} AND cl.id &gt; #{cursorId}))
+                            OR (cl.unit_or_lot_price_cents = #{cursorPrice} AND cl.id &lt; #{cursorId}))
                     </otherwise>
                 </choose>
             </if>
         </where>
-        ORDER BY cl.unit_or_lot_price_cents
+        ORDER BY
         <choose>
-            <when test="ascending">ASC</when>
-            <otherwise>DESC</otherwise>
-        </choose>,
-        cl.id ASC
+            <when test="ascending">cl.unit_or_lot_price_cents ASC, cl.id ASC</when>
+            <otherwise>cl.unit_or_lot_price_cents DESC, cl.id DESC</otherwise>
+        </choose>
         LIMIT #{limit}
     </select>
 
@@ -262,17 +261,16 @@
                     <otherwise>
                         AND wo.min_price_cents &lt;= #{cursorPrice}
                         AND (wo.min_price_cents &lt; #{cursorPrice}
-                            OR (wo.min_price_cents = #{cursorPrice} AND wo.id &gt; #{cursorId}))
+                            OR (wo.min_price_cents = #{cursorPrice} AND wo.id &lt; #{cursorId}))
                     </otherwise>
                 </choose>
             </if>
         </where>
-        ORDER BY wo.min_price_cents
+        ORDER BY
         <choose>
-            <when test="ascending">ASC</when>
-            <otherwise>DESC</otherwise>
-        </choose>,
-        wo.id ASC
+            <when test="ascending">wo.min_price_cents ASC, wo.id ASC</when>
+            <otherwise>wo.min_price_cents DESC, wo.id DESC</otherwise>
+        </choose>
         LIMIT #{limit}
     </select>
 

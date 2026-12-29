@@ -227,7 +227,7 @@ public final class CatalogQueryAdapter {
                         .thenComparing(CatalogCandidate::id)
                 : Comparator.comparingLong(CatalogCandidate::sortPriceCents)
                         .reversed()
-                        .thenComparing(CatalogCandidate::id);
+                        .thenComparing(CatalogCandidate::id, Comparator.reverseOrder());
         var merged = new ArrayList<CatalogCandidate>(clearanceRows.size() + wholesaleRows.size());
         for (CatalogPriceIdRow row : clearanceRows) {
             merged.add(new CatalogCandidate(row.id(), row.sortPriceCents()));

@@ -358,27 +358,36 @@ public interface ReadRepository {
      * P1-5：按订单状态与过期时间索引直查已到期交易订单主键（严格 {@code expires_at < now}，命中 {@code ix_trade_order_state_expires}）。
      */
     default List<String> findDueTradeOrderIds(String state, Instant now, int limit) {
+        return findDueTradeOrderIds(state, now, null, null, limit);
+    }
+
+    default List<String> findDueTradeOrderIds(String state, Instant now, Instant afterTime, String afterId, int limit) {
         return List.of();
     }
 
-    /**
-     * P1-5：按售后状态与超时截止时间索引直查已到期售后单主键（{@code review_deadline <= now}，命中 {@code ix_after_sales_state_deadline}）。
-     */
     default List<String> findDueAfterSalesCaseIds(String state, Instant now, int limit) {
+        return findDueAfterSalesCaseIds(state, now, null, null, limit);
+    }
+
+    default List<String> findDueAfterSalesCaseIds(
+            String state, Instant now, Instant afterTime, String afterId, int limit) {
         return List.of();
     }
 
-    /**
-     * P1-5：按包裹状态、快递方式与发货时间索引直查达到自动确认收货截止线的快递包裹主键（命中 {@code ix_shipment_state_method_created}）。
-     */
     default List<String> findDueExpressAutoConfirmShipmentIds(String state, Instant shippedBefore, int limit) {
+        return findDueExpressAutoConfirmShipmentIds(state, shippedBefore, null, null, limit);
+    }
+
+    default List<String> findDueExpressAutoConfirmShipmentIds(
+            String state, Instant shippedBefore, Instant afterTime, String afterId, int limit) {
         return List.of();
     }
 
-    /**
-     * P1-5：按自提待核销状态与提货过期时间索引直查已过期自提单主键（命中 {@code ix_shipment_state_method_pickup_expires}）。
-     */
     default List<String> findDueReadyPickupShipmentIds(Instant now, int limit) {
+        return findDueReadyPickupShipmentIds(now, null, null, limit);
+    }
+
+    default List<String> findDueReadyPickupShipmentIds(Instant now, Instant afterTime, String afterId, int limit) {
         return List.of();
     }
 

@@ -37,9 +37,9 @@ import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -200,20 +200,15 @@ public final class AfterSalesReturnFlow {
         if (order.delivery().method() != DeliveryMethod.PICKUP) {
             return Map.of();
         }
-        var readyShipments = new ArrayList<Shipment>();
-        String cursor = null;
-        do {
-            var page = tx.query(Shipment.class,
-                    new Repository.Query(order.ownerId(), order.merchantId(), "READY", cursor, 100));
-            for (var shipment : page) {
-                if (shipment.orderId().equals(order.id())
-                        && shipment.method() == DeliveryMethod.PICKUP
-                        && shipment.stateEnum() == ShipmentState.READY) {
-                    readyShipments.add(shipment);
-                }
-            }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+        var found = tx.findShipmentsByOrderIds(order.ownerId(), List.of(order.id()));
+        var readyShipments = found == null
+                ? List.<Shipment>of()
+                : found.stream()
+                        .filter(shipment -> shipment.orderId().equals(order.id())
+                                && shipment.merchantId().equals(order.merchantId())
+                                && shipment.method() == DeliveryMethod.PICKUP
+                                && shipment.stateEnum() == ShipmentState.READY)
+                        .toList();
         var expiryByShipment = new HashMap<String, Instant>();
         readyShipments.forEach(shipment -> expiryByShipment.put(shipment.id(), shipment.pickupExpiresAt()));
         var quantitiesByShipment = new TreeMap<String, Map<String, Integer>>(

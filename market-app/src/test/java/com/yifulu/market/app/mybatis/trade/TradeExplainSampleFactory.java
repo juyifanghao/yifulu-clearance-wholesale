@@ -28,7 +28,7 @@ public final class TradeExplainSampleFactory {
     private TradeExplainSampleFactory() {
     }
 
-    /** 构造全部 59 条可 EXPLAIN 语句（SELECT / UPDATE / DELETE）的参数表，杜绝任何语句被静默跳过。 */
+    /** 构造全部 60 条可 EXPLAIN 语句（SELECT / UPDATE / DELETE）的参数表，杜绝任何语句被静默跳过。 */
     public static Map<String, Object> buildAll(
             TradeMysqlTestSupport.HighCardinalityAnchor anchor,
             FieldCryptoSupport crypto,
@@ -187,6 +187,7 @@ public final class TradeExplainSampleFactory {
         params.put(p + "selectAnyOrderIdByListingId", Map.of("listingId", anchor.lotId()));
         params.put(p + "selectByPhoneBidx", Map.of("phoneBidx", phoneBidx, "limit", 20));
         params.put(p + "selectLinesByOrderId", Map.of("orderId", anchor.orderId1()));
+        params.put(p + "selectLineLedgersByOrderId", Map.of("orderId", anchor.orderId1()));
         params.put(p + "selectLinesByOrderIds", Map.of(
                 "orderIds", List.of(anchor.orderId1(), anchor.orderId2())));
         params.put(p + "updateOrderOptimistic", Map.ofEntries(

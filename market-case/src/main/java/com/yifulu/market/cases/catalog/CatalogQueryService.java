@@ -18,17 +18,20 @@ import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogSort;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -212,20 +215,35 @@ public class CatalogQueryService {
         for (int index = 0; index < defaults.size(); index++) {
             categories.put(defaults.get(index), Category.builtin(defaults.get(index), index));
         }
+        var persistedByCode = new HashMap<String, Category>();
         String cursor = null;
         do {
             var page = tx.query(Category.class, new Repository.Query(null, null, null, cursor, CATALOG_PAGE_LIMIT));
             for (var category : page) {
                 categories.put(category.code(), category);
+                persistedByCode.put(category.code(), category);
             }
             cursor = page.size() == CATALOG_PAGE_LIMIT ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
+        ReadRepository cachedTx = new ReadRepository() {
+            @Override
+            public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
+                return type == Category.class
+                        ? Optional.ofNullable(type.cast(persistedByCode.get(id)))
+                        : tx.find(type, id);
+            }
+
+            @Override
+            public <T extends Aggregate> List<T> query(Class<T> type, Repository.Query query) {
+                return tx.query(type, query);
+            }
+        };
         return categories.values().stream()
                 .filter(category -> normalizedScene == null
-                        ? (runtime.validation().categoryAllowed(tx, category.code(), null)
+                        ? (runtime.validation().categoryAllowed(cachedTx, category.code(), null)
                                 && runtime.settings().enabledScenes().stream()
                                         .anyMatch(enabledScene -> category.supportsScene(enabledScene.name())))
-                        : runtime.validation().categoryAllowed(tx, category.code(), normalizedScene))
+                        : runtime.validation().categoryAllowed(cachedTx, category.code(), normalizedScene))
                 .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
                 .toList();
     }

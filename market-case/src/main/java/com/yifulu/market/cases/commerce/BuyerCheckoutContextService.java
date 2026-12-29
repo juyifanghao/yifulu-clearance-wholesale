@@ -100,12 +100,12 @@ public class BuyerCheckoutContextService {
 
             var targets = new ArrayList<Aggregate>(sorted.size());
             for (SelectionRequestDTO sel : sorted) {
-                targets.add(ListingLifecycleCases.resolveListingTarget(tx, sel.listingId()));
+                targets.add(ListingLifecycleCases.resolveListingTarget(facts, sel.listingId()));
             }
             String merchantId = targets.get(0).merchantId();
             MarketScene scene = targets.get(0) instanceof ClearanceLot ? MarketScene.CLEARANCE : MarketScene.WHOLESALE;
-            Merchant merchant = tx.get(Merchant.class, merchantId);
-            Storefront storefront = tx.find(Storefront.class, merchantId).orElse(null);
+            Merchant merchant = facts.get(Merchant.class, merchantId);
+            Storefront storefront = facts.find(Storefront.class, merchantId).orElse(null);
 
             var lines = new ArrayList<LineSummaryDTO>(sorted.size());
             boolean allowShip = true;
@@ -129,13 +129,13 @@ public class BuyerCheckoutContextService {
                 blockedReason = "清仓批次仅支持直接下单，不支持从进货车结算";
             }
 
-            MixedBatchResolution mixed = resolveMixedBatch(tx, merchantId, targets, quantityByListingId, facts);
+            MixedBatchResolution mixed = resolveMixedBatch(facts, merchantId, targets, quantityByListingId, facts);
             ClearanceLot clearanceLot = scene == MarketScene.CLEARANCE ? (ClearanceLot) targets.get(0) : null;
             for (int i = 0; i < sorted.size(); i++) {
                 SelectionRequestDTO sel = sorted.get(i);
                 Aggregate target = targets.get(i);
                 boolean skuMinimumWaived = Boolean.TRUE.equals(mixed.skuMinimumWaived().get(target.id()));
-                LineResolution resolved = buildLineSummary(tx, facts, actor, sel, target, skuMinimumWaived);
+                LineResolution resolved = buildLineSummary(facts, facts, actor, sel, target, skuMinimumWaived);
                 lines.add(resolved.dto());
                 allowShip = allowShip && resolved.supportsShip();
                 allowPickup = allowPickup && resolved.supportsPickup();
