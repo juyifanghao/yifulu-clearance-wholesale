@@ -14,58 +14,6 @@
   gap: 18rpx;
 }
 
-/* 混批满减进度条卡 */
-.cart-promo-card {
-  background: linear-gradient(135deg, var(--orange-tint-2) 0%, var(--white) 100%);
-  border: 1rpx solid var(--orange-border);
-  border-radius: var(--radius-lg);
-  padding: 20rpx 22rpx;
-  box-shadow: var(--shadow-card);
-}
-
-.cart-promo-title {
-  font-size: 26rpx;
-  font-weight: 700;
-  color: var(--orange-deep);
-}
-
-.cart-promo-ratio {
-  font-size: 22rpx;
-  font-weight: 700;
-  color: var(--orange-main);
-}
-
-.cart-promo-track {
-  margin-top: 14rpx;
-  height: 12rpx;
-  border-radius: var(--radius-pill);
-  background-color: var(--orange-tint-border);
-  overflow: hidden;
-}
-
-.cart-promo-fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--orange-soft-1) 0%, var(--orange-main) 100%);
-  transition: width 0.25s ease;
-}
-
-.cart-promo-fill-done {
-  background: linear-gradient(90deg, var(--emerald-mid) 0%, var(--emerald) 100%);
-}
-
-.cart-promo-foot {
-  margin-top: 10rpx;
-  gap: 12rpx;
-}
-
-.cart-promo-go {
-  gap: 2rpx;
-  font-size: 22rpx;
-  font-weight: 700;
-  color: var(--orange-main);
-}
-
 /* 商家分组卡 */
 .cart-group-card {
   background-color: var(--bg-card);
@@ -77,6 +25,32 @@
 .cart-group-head {
   padding-bottom: 16rpx;
   border-bottom: 1rpx solid var(--line);
+  gap: 12rpx;
+}
+
+.cart-group-left {
+  min-width: 0;
+  gap: 14rpx;
+}
+
+.cart-shop-tap {
+  min-width: 0;
+  gap: 8rpx;
+}
+
+.cart-approval-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 8rpx 18rpx;
+  border-radius: var(--radius-pill);
+  background-color: var(--orange-light);
+  border: 1rpx solid var(--orange-border);
+  color: var(--orange-deep);
+  font-size: 22rpx;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .cart-shop-name {
@@ -105,6 +79,29 @@
 .cart-group-mixed-txt {
   font-size: 22rpx;
   color: var(--text-2);
+}
+
+.cart-mixed-go {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: var(--orange-main);
+  white-space: nowrap;
+}
+
+.cart-group-hint {
+  margin-top: 12rpx;
+  padding: 10rpx 14rpx;
+  border-radius: var(--radius-sm);
+  background-color: var(--amber-light);
+  color: var(--amber-deep);
+  font-size: 22rpx;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.cart-group-hint-split {
+  background-color: var(--indigo-light);
+  color: var(--indigo-cl);
 }
 
 /* 商品行 & 左滑删除槽 */
@@ -202,6 +199,8 @@
   font-weight: 600;
   color: var(--text-1);
   line-height: 1.38;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .cart-item-meta {
@@ -218,6 +217,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  word-break: keep-all;
   line-height: 36rpx;
 }
 
@@ -225,6 +225,8 @@
   font-size: 20rpx;
   color: var(--red-price);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cart-status-warn {
@@ -297,7 +299,7 @@
   border-bottom: none;
 }
 
-/* 底部结算与报批双操作栏 */
+/* 底部单层清爽结算栏 */
 .cart-dock {
   position: fixed;
   left: 0;
@@ -305,35 +307,9 @@
   bottom: 0;
   z-index: 40;
   background-color: var(--bg-card);
+  border-top: 1rpx solid var(--line);
   box-shadow: 0 -6rpx 24rpx var(--slate-alpha-06);
   padding-bottom: env(safe-area-inset-bottom);
-}
-
-.cart-approval-strip {
-  padding: 14rpx 24rpx;
-  background-color: var(--indigo-light);
-  border-top: 1rpx solid var(--indigo-border);
-  border-bottom: 1rpx solid var(--indigo-border);
-}
-
-.cart-approval-txt {
-  font-size: 22rpx;
-  font-weight: 600;
-  color: var(--indigo-cl);
-}
-
-.cart-share-link {
-  font-size: 22rpx;
-  color: var(--indigo-btn);
-  font-weight: 600;
-  padding: 0 8rpx;
-}
-
-.cart-hint-bar {
-  padding: 8rpx 24rpx;
-  background-color: var(--amber-light);
-  color: var(--amber-deep);
-  font-size: 22rpx;
 }
 
 .cart-bar {

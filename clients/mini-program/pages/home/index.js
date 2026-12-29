@@ -21,7 +21,7 @@ const FLAGSHIP_KINGKONG = Object.freeze([
   { code: "FURNITURE", name: "商用家具", icon: "/assets/flagship/kk-furniture.png", keywords: ["家具", "办公椅", "工学椅", "桌", "文件柜", "工位"] },
   { code: "HARDWARE", name: "五金工具", icon: "/assets/flagship/kk-hardware.png", keywords: ["五金", "工具", "机电", "螺丝", "电机", "轴承"] },
   { code: "SAFETY", name: "劳保防护", icon: "/assets/flagship/kk-safety.png", keywords: ["劳保", "防护", "手套", "口罩", "安全", "工装", "护目"] },
-  { code: "ALL", name: "全部分类", icon: "/assets/flagship/kk-all.png", keywords: [] },
+  { code: "EQUIPMENT", name: "商用设备", icon: "/assets/flagship/kk-digital.png", keywords: ["商用设备", "数码", "电脑", "办公设备", "电子"] },
 ]);
 
 const HOT_KEYWORDS = Object.freeze([
@@ -335,8 +335,6 @@ Page({
     names: {},
 
     sheetType: "",
-    skuQuery: "",
-    skuSamples: [],
   },
 
   /** @type {Array<any>} */
@@ -512,7 +510,6 @@ Page({
           quickRebuy,
           rebuyPreview: quickRebuy.slice(0, 2),
           names,
-          skuSamples: flashDeals.slice(0, 4),
         });
       } else if (catRes.status === "rejected") {
         const err = homeRes.status === "rejected" ? homeRes.reason : null;
@@ -535,20 +532,6 @@ Page({
             decorateFeedItem(row, this.data.names),
           ),
         );
-        const skuSamples =
-          this.data.skuSamples && this.data.skuSamples.length
-            ? this.data.skuSamples
-            : list.slice(0, 4).map((x) => ({
-                listingId: x.id,
-                title: x.title,
-                image: x.image,
-                scene: x.scene,
-                priceText: x.priceText,
-                priceInt: x.priceInt,
-                priceDec: x.priceDec,
-                unitPriceCents: x.priceCents,
-                unitText: x.unitText,
-              }));
         this._rawItems = list;
         this.setData({
           items: this.applyFeedFilter(list, this.data.activeFeedTab),
@@ -556,7 +539,6 @@ Page({
           feedLoaded: true,
           feedLoading: false,
           feedError: "",
-          skuSamples,
         });
       } else {
         const catErr = catRes.status === "rejected" ? catRes.reason : null;
@@ -901,30 +883,6 @@ Page({
     }
   },
 
-  onQuickAdd(e) {
-    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
-    const item = this.data.items.find((x) => x.id === id);
-    const isMultiSpec = Boolean(
-      item &&
-        ((Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
-          item.multiSpec),
-    );
-    if (id && isMultiSpec) {
-      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
-      return Promise.resolve();
-    }
-    if (
-      item &&
-      item.scene === "WHOLESALE" &&
-      !item.soldOut &&
-      !isMultiSpec &&
-      ui.api.session()
-    ) {
-      this.triggerFlyOrb(e);
-    }
-    return ui.quickAddToCart(this, e);
-  },
-
   onCardOpen(e) {
     const id = e && e.detail && e.detail.id;
     if (!id) return;
@@ -968,40 +926,6 @@ Page({
   },
 
   /* ---------- Bottom Sheets ---------- */
-  openSkuLookupSheet() {
-    this.setData({ sheetType: "skuLookup", searchFocused: false, skuQuery: "" });
-  },
-
-  onSkuInput(e) {
-    this.setData({ skuQuery: (e && e.detail && e.detail.value) || "" });
-  },
-
-  onSubmitSkuLookup() {
-    const kw = String(this.data.skuQuery || "").trim();
-    if (!kw) return;
-    this.setData({
-      q: kw,
-      sheetType: "",
-      searchHistory: ui.saveSearchHistory(kw),
-    });
-    this.loadCatalogFeed("");
-    this.scrollToFeed();
-  },
-
-  openTrustSheet() {
-    this.setData({ sheetType: "trust", searchFocused: false });
-  },
-
-  onCallSupport() {
-    const phone = String(this.data.supportPhone || "").trim();
-    if (!phone) return;
-    if (typeof wx !== "undefined" && typeof wx.makePhoneCall === "function") {
-      wx.makePhoneCall({ phoneNumber: phone });
-    } else {
-      ui.copyText(phone, "已复制客服电话");
-    }
-  },
-
   openHotRankSheet() {
     this.setData({ sheetType: "hotRank", searchFocused: false });
   },
@@ -1023,8 +947,6 @@ Page({
   closeSheet() {
     this.setData({ sheetType: "" });
   },
-
-  noop() {},
 
   onSheetQuickAdd(e) {
     const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};

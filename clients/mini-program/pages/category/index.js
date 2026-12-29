@@ -130,18 +130,31 @@ function decorateCategoryItem(raw, categoryMap) {
   });
 }
 
+function isCategoryItemUnavailable(item) {
+  if (!item) return true;
+  if (item.soldOut) return true;
+  const av = item.availability || item.listingAvailability;
+  if (av && String(av).toUpperCase() !== "AVAILABLE") return true;
+  return false;
+}
+
 function sortCategoryItems(list, sortBy) {
   const copy = Array.isArray(list) ? list.slice() : [];
-  if (sortBy === "PRICE_ASC") {
-    copy.sort((a, b) => Number(a.priceCents || 0) - Number(b.priceCents || 0));
-  } else if (sortBy === "MOQ_ASC") {
-    copy.sort((a, b) => {
+  copy.sort((a, b) => {
+    const ua = isCategoryItemUnavailable(a);
+    const ub = isCategoryItemUnavailable(b);
+    if (ua !== ub) return ua ? 1 : -1;
+    if (sortBy === "PRICE_ASC") {
+      return Number(a.priceCents || 0) - Number(b.priceCents || 0);
+    }
+    if (sortBy === "MOQ_ASC") {
       const ma = Math.max(1, Number(a.minOrderQty) || 1);
       const mb = Math.max(1, Number(b.minOrderQty) || 1);
       if (ma !== mb) return ma - mb;
       return Number(a.priceCents || 0) - Number(b.priceCents || 0);
-    });
-  }
+    }
+    return 0;
+  });
   return copy;
 }
 
@@ -533,34 +546,5 @@ Page({
       }
     }
     return ui.quickAddToCart(this, { currentTarget: { dataset: { id } } });
-  },
-
-  onQuickAdd(e) {
-    const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
-    const item = this.data.items.find((x) => x.id === id);
-    const isMultiSpec = Boolean(
-      item &&
-        ((Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1) ||
-          item.multiSpec),
-    );
-    if (id && isMultiSpec) {
-      ui.go("/subpackages/catalog/pages/detail/index?id=" + encodeURIComponent(id));
-      return Promise.resolve();
-    }
-    if (
-      item &&
-      item.scene === "WHOLESALE" &&
-      !item.soldOut &&
-      !isMultiSpec &&
-      ui.api.session()
-    ) {
-      const self = /** @type {any} */ (this);
-      const orb = typeof self.selectComponent === "function" ? self.selectComponent("#flyOrb") : null;
-      if (orb && typeof orb.fly === "function") {
-        const pt = extractTouchPoint(e);
-        orb.fly(pt.x, pt.y);
-      }
-    }
-    return ui.quickAddToCart(this, e);
   },
 });

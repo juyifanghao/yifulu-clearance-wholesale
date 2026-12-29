@@ -7,7 +7,7 @@
   />
 
   <view class="home-scroll-wrap" style="padding-top: {{navTotalHeight}}px;">
-    <!-- 沉浸式暖橙通顶区：搜索舱 + 建议浮层 + 3项信任条 -->
+    <!-- 沉浸式暖橙通顶区：清爽搜索舱 + 建议浮层 -->
     <view class="home-top-orange">
       <view class="search-pill-box">
         <t-icon name="search" size="34rpx" color="#8F959E" />
@@ -16,7 +16,7 @@
           type="text"
           value="{{q}}"
           confirm-type="search"
-          placeholder="搜索商品、品牌、货号"
+          placeholder="搜品名、规格或型号"
           placeholder-class="search-placeholder"
           bindfocus="onSearchFocus"
           bindblur="onSearchBlur"
@@ -31,13 +31,6 @@
         >
           <t-icon name="close-circle-filled" size="34rpx" color="#8F959E" />
         </button>
-        <button
-          class="btn-reset camera-icon-btn sku-lookup-pill"
-          hover-class="tap-scale"
-          hover-stay-time="70"
-          catchtap="openSkuLookupSheet"
-          aria-label="货号快查"
-        >货号</button>
         <button
           class="btn-reset search-submit-btn"
           hover-class="tap-scale"
@@ -105,28 +98,6 @@
             data-kw="{{item}}"
             catchtap="onPickKeyword"
           >{{item}}</button>
-        </view>
-      </view>
-
-      <!-- 3 项精简信任胶囊条（适配 320px 小屏防溢出） -->
-      <view
-        class="trust-pill-bar"
-        hover-class="tap-fade"
-        hover-stay-time="70"
-        bindtap="openTrustSheet"
-      >
-        <view class="trust-cell">
-          <t-icon name="secured" size="26rpx" color="#F35B14" />
-          <text>{{factorySellerEnabled ? '工厂直供·阶梯价' : '自营严选·阶梯价'}}</text>
-        </view>
-        <text class="trust-dot">·</text>
-        <view class="trust-cell">
-          <text>自营仓发/自提</text>
-        </view>
-        <text class="trust-dot">·</text>
-        <view class="trust-cell">
-          <t-icon name="bill" size="26rpx" color="#F35B14" />
-          <text>支持13%专票</text>
         </view>
       </view>
     </view>
@@ -393,93 +364,13 @@
     </view>
   </view>
 
-  <!-- 统一底抽屉：货号快查 / 采购保障 / 热销榜 / 常购清单 -->
+  <!-- 统一底抽屉：热销榜 / 常购清单 -->
   <t-popup
     visible="{{sheetType !== ''}}"
     placement="bottom"
     prevent-scroll-through="{{true}}"
     bindvisible-change="onPopupVisibleChange"
   >
-    <!-- 抽屉：货号快查 -->
-    <view wx:if="{{sheetType === 'skuLookup'}}" class="jf-popup-body">
-      <view class="sheet-head">
-        <text class="sheet-title">货号 / 外箱唛头快查</text>
-        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
-          <t-icon name="close" size="34rpx" color="#59606C" />
-        </button>
-      </view>
-      <view class="sku-input-row">
-        <input
-          class="sku-input"
-          type="text"
-          value="{{skuQuery}}"
-          confirm-type="search"
-          placeholder="输入货号或型号"
-          bindinput="onSkuInput"
-          bindconfirm="onSubmitSkuLookup"
-        />
-        <button class="btn-primary-orange btn-sm" bindtap="onSubmitSkuLookup">查询</button>
-      </view>
-      <view wx:if="{{skuSamples.length > 0}}" class="sku-sample-grid">
-        <view
-          wx:for="{{skuSamples}}"
-          wx:key="listingId"
-          class="sku-sample-card"
-          hover-class="tap-scale"
-          hover-stay-time="70"
-          data-id="{{item.listingId}}"
-          bindtap="onOpenDetail"
-        >
-          <image class="sku-sample-img" src="{{item.image}}" mode="aspectFill" data-list="skuSamples" data-index="{{index}}" binderror="onImgError" />
-          <view class="sku-sample-copy">
-            <text class="sku-sample-title ellipsis-1">{{item.title}}</text>
-            <jf-price
-              intText="{{item.priceInt}}"
-              decText="{{item.priceDec}}"
-              cents="{{item.unitPriceCents}}"
-              unit="{{item.unitText}}"
-              size="sm"
-            />
-          </view>
-        </view>
-      </view>
-    </view>
-
-    <!-- 抽屉：四大阳光采购保障 -->
-    <view wx:if="{{sheetType === 'trust'}}" class="jf-popup-body">
-      <view class="sheet-head">
-        <text class="sheet-title">聚方好货 · 企业自营四大阳光采购保障</text>
-        <button class="btn-reset sheet-close-btn" bindtap="closeSheet" aria-label="关闭">
-          <t-icon name="close" size="34rpx" color="#59606C" />
-        </button>
-      </view>
-      <view class="trust-sheet-list">
-        <view class="trust-sheet-item">
-          <text class="trust-sheet-label">1. 源头自营直供：</text>
-          <text class="trust-sheet-desc">运营主体为 {{legalEntityName}}，自营仓库现货直发，全程链路可溯源。</text>
-        </view>
-        <view class="trust-sheet-item">
-          <text class="trust-sheet-label">2. 批量阶梯更优惠：</text>
-          <text class="trust-sheet-desc">批发货源按起批量直采，达阶梯门槛立享直降与店铺跨款混批门槛豁免。</text>
-        </view>
-        <view class="trust-sheet-item">
-          <text class="trust-sheet-label">3. 正品保障与实拍验货：</text>
-          <text class="trust-sheet-desc">清仓资产逐台实拍披露成色瑕疵，签收异常支持平台售后仲裁与折价赔付。</text>
-        </view>
-        <view class="trust-sheet-item">
-          <text class="trust-sheet-label">4. 13% 增值税专票承诺：</text>
-          <text class="trust-sheet-desc">支持微信支付与企业对公转账，按实付净额直开 13% 增值税专用发票（数电专票）。</text>
-        </view>
-      </view>
-      <view class="trust-hotline-bar">
-        <view class="trust-hotline-copy">
-          <text class="trust-hotline-entity">{{legalEntityName}}</text>
-          <text class="trust-hotline-phone tnum">采购专线：{{supportPhone}}</text>
-        </view>
-        <button class="btn-soft-orange btn-sm" bindtap="onCallSupport">拨打专线</button>
-      </view>
-    </view>
-
     <!-- 抽屉：企业采购热销 TOP 榜 -->
     <view wx:if="{{sheetType === 'hotRank'}}" class="jf-popup-body">
       <view class="sheet-head">

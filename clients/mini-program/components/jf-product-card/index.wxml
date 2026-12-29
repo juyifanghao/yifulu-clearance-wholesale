@@ -1,7 +1,7 @@
 <!-- 1. 限时特价横滑卡（244rpx，无截断高价） -->
 <view
   wx:if="{{mode === 'flash' && item}}"
-  class="jfpc-flash"
+  class="jfpc-flash {{item.soldOut ? 'jfpc-flash-soldout' : ''}}"
   hover-class="tap-scale"
   hover-stay-time="70"
   bindtap="onTapCard"
@@ -14,7 +14,8 @@
       lazy-load="true"
       binderror="onImgError"
     />
-    <text wx:if="{{item.promoTag}}" class="jfpc-flash-badge ellipsis-1">{{item.promoTag}}</text>
+    <view wx:if="{{item.soldOut}}" class="jfpc-soldout-mask">已售罄</view>
+    <text wx:if="{{item.promoTag && !item.soldOut}}" class="jfpc-flash-badge ellipsis-1">{{item.promoTag}}</text>
   </view>
   <text class="jfpc-flash-title ellipsis-1">{{item.title}}</text>
   <view class="jfpc-flash-price">
@@ -35,7 +36,7 @@
 <!-- 2. 双栏分类横卡（严格封顶 2 个决策信息位 + 88rpx 加购热区） -->
 <view
   wx:elif="{{mode === 'row' && item}}"
-  class="jfpc-row"
+  class="jfpc-row {{item.soldOut ? 'jfpc-row-soldout' : ''}}"
   hover-class="tap-fade"
   hover-stay-time="70"
   bindtap="onTapCard"
@@ -49,11 +50,12 @@
       lazy-load="true"
       binderror="onImgError"
     />
+    <view wx:if="{{item.soldOut}}" class="jfpc-soldout-mask">已售罄</view>
   </view>
   <view class="jfpc-row-info">
     <view class="jfpc-row-title ellipsis-2">
       <seller-badge wx:if="{{item.sellerType}}" class="jfpc-title-badge" source="{{item}}" />
-      <text>{{item.title}}</text>
+      <text class="jfpc-title-text">{{item.title}}</text>
     </view>
     <view class="jfpc-row-tags">
       <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-indigo">实拍验货</text>
@@ -98,14 +100,12 @@
       </view>
       <view
         wx:else=""
-        class="jfpc-add-hit"
+        class="jfpc-add-hit jfpc-add-pill-hit"
         hover-class="tap-scale"
         catchtap="onTapAdd"
         aria-label="加入购物车"
       >
-        <view class="jfpc-add-circle">
-          <t-icon name="add" size="30rpx" color="#FFFFFF" />
-        </view>
+        <view class="jfpc-add-pill">+ 加购</view>
       </view>
     </view>
   </view>
@@ -114,7 +114,7 @@
 <!-- 3. 首页 / 店铺双列精选瀑布流卡 -->
 <view
   wx:elif="{{item}}"
-  class="jfpc-grid"
+  class="jfpc-grid {{item.soldOut ? 'jfpc-grid-soldout' : ''}}"
   hover-class="tap-scale"
   hover-stay-time="70"
   bindtap="onTapCard"
@@ -128,11 +128,12 @@
       lazy-load="true"
       binderror="onImgError"
     />
+    <view wx:if="{{item.soldOut}}" class="jfpc-soldout-mask">已售罄</view>
   </view>
   <view class="jfpc-grid-info">
     <view class="jfpc-grid-title ellipsis-2">
       <seller-badge wx:if="{{item.sellerType}}" class="jfpc-title-badge" source="{{item}}" />
-      <text>{{item.title}}</text>
+      <text class="jfpc-title-text">{{item.title}}</text>
     </view>
     <view class="jfpc-row-tags">
       <text wx:if="{{item.isClearance}}" class="jfpc-tag jfpc-tag-indigo">实拍验货</text>

@@ -9,7 +9,7 @@
 /* 连续暖橙通顶区 */
 .home-top-orange {
   background: linear-gradient(180deg, var(--orange-main) 0%, var(--orange-mid-light) 46%, var(--orange-soft-2) 74%, var(--orange-hero-fade) 90%, var(--bg-page) 100%);
-  padding: 12rpx 24rpx 20rpx;
+  padding: 12rpx 24rpx 16rpx;
   color: var(--white);
 }
 
@@ -41,20 +41,6 @@ button.search-clear-btn {
   min-width: 72rpx;
   height: 72rpx;
   border-radius: 50%;
-  flex-shrink: 0;
-}
-
-button.camera-icon-btn {
-  height: 50rpx;
-  padding: 0 16rpx;
-  border-radius: var(--radius-pill);
-  background-color: var(--orange-light);
-  border: 1rpx solid var(--orange-border);
-  color: var(--orange-deep);
-  font-size: 22rpx;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -181,38 +167,6 @@ button.ss-chip {
   padding: 14rpx 0 4rpx;
   font-size: 22rpx;
   color: var(--text-3);
-}
-
-/* 3 项精简信任胶囊条 */
-.trust-pill-bar {
-  margin-top: 16rpx;
-  height: 58rpx;
-  padding: 0 14rpx;
-  border-radius: var(--radius-pill);
-  background-color: var(--orange-cream-alpha-92);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6rpx;
-  color: var(--ink-warm-muted);
-  font-size: 21rpx;
-  font-weight: 600;
-  overflow: hidden;
-}
-
-.trust-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  white-space: nowrap;
-  flex-shrink: 1;
-  min-width: 0;
-}
-
-.trust-dot {
-  color: var(--orange-alpha-55);
-  font-weight: 800;
-  flex-shrink: 0;
 }
 
 /* 主体容器 */
@@ -814,111 +768,6 @@ button.sheet-close-btn {
 
 .sheet-scroll-list {
   max-height: 58vh;
-}
-
-/* 货号快查抽屉 */
-.sku-input-row {
-  display: flex;
-  align-items: center;
-  gap: 14rpx;
-  margin-bottom: 22rpx;
-}
-
-.sku-input {
-  flex: 1;
-  min-width: 0;
-  height: 70rpx;
-  padding: 0 22rpx;
-  border-radius: var(--radius-pill);
-  background-color: var(--bg-input);
-  font-size: 26rpx;
-  color: var(--text-1);
-}
-
-.sku-sample-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14rpx;
-}
-
-.sku-sample-card {
-  display: flex;
-  align-items: center;
-  gap: 14rpx;
-  padding: 14rpx;
-  border-radius: var(--radius-sm);
-  background-color: var(--bg-muted);
-  min-width: 0;
-}
-
-.sku-sample-img {
-  width: 84rpx;
-  height: 84rpx;
-  border-radius: var(--radius-tag);
-  flex-shrink: 0;
-}
-
-.sku-sample-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-}
-
-.sku-sample-title {
-  font-size: 23rpx;
-  font-weight: 600;
-  color: var(--text-1);
-}
-
-/* 阳光采购保障抽屉 */
-.trust-sheet-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16rpx;
-}
-
-.trust-sheet-item {
-  font-size: 25rpx;
-  line-height: 1.55;
-  color: var(--text-2);
-}
-
-.trust-sheet-label {
-  font-weight: 700;
-  color: var(--text-1);
-}
-
-.trust-hotline-bar {
-  margin-top: 24rpx;
-  padding: 18rpx 20rpx;
-  border-radius: var(--radius-lg);
-  background-color: var(--orange-light);
-  border: 1rpx solid var(--orange-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-}
-
-.trust-hotline-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4rpx;
-  min-width: 0;
-}
-
-.trust-hotline-entity {
-  font-size: 23rpx;
-  font-weight: 700;
-  color: var(--text-1);
-}
-
-.trust-hotline-phone {
-  font-size: 24rpx;
-  font-weight: 700;
-  color: var(--orange-deep);
 }
 
 /* 热销榜单 & 快捷复购抽屉行 */

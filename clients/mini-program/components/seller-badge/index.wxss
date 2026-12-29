@@ -4,13 +4,11 @@
 }
 
 .seller-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-block;
   margin-left: 8rpx;
   padding: 2rpx 10rpx;
   font-size: 20rpx;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 26rpx;
   border-radius: 8rpx;
   color: var(--white);
@@ -22,11 +20,12 @@
 
 :host(.jfpc-title-badge) .seller-badge {
   margin-left: 0;
-  margin-right: 8rpx;
-  padding: 2rpx 8rpx;
+  margin-right: 10rpx;
+  padding: 1rpx 8rpx;
   font-size: 18rpx;
+  font-weight: 700;
   line-height: 24rpx;
-  transform: translateY(-2rpx);
+  vertical-align: middle;
 }
 
 .seller-badge-self {
@@ -42,7 +41,8 @@
 }
 
 .seller-badge-merchant {
-  background-color: var(--orange-light);
-  color: var(--orange-press);
-  border: 1rpx solid var(--orange-border);
+  color: var(--white);
+  background: linear-gradient(135deg, var(--amber-deep) 0%, var(--amber-dark) 100%);
+  border: none;
+  box-shadow: 0 2rpx 8rpx var(--orange-alpha-22);
 }

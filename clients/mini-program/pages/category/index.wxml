@@ -8,7 +8,7 @@
         type="text"
         value="{{q}}"
         confirm-type="search"
-        placeholder="搜索商品、品牌、货号"
+        placeholder="搜商品、型号"
         placeholder-class="cat-search-placeholder"
         bindinput="onSearchInput"
         bindconfirm="onSearchSubmit"
@@ -65,7 +65,6 @@
           bindtap="onPickCategory"
         >
           <text class="cat-side-name ellipsis-1">{{item.name}}</text>
-          <text wx:if="{{item.count > 0}}" class="cat-side-badge tnum">{{item.count > 99 ? '99+' : item.count}}</text>
         </view>
       </view>
     </scroll-view>
@@ -82,7 +81,6 @@
             bindtap="onPickSort"
           >{{item.label}}</button>
         </view>
-        <text class="cat-current-label ellipsis-1">{{activeCategoryName}}</text>
       </view>
 
       <scroll-view

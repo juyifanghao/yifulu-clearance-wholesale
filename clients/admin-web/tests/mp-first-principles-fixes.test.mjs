@@ -730,8 +730,9 @@ test("#586: deployment capability pruning for pure-wholesale and self-operated-o
     path.join(mpRoot, "pages/home/index.wxml"),
     "utf8",
   );
-  assert.ok(homeWxml.includes("自营严选·阶梯价"));
-  assert.ok(homeWxml.includes("factorySellerEnabled"));
+  assert.ok(homeWxml.includes("{{homeWholesalePill}}"));
+  assert.ok(homeWxml.includes('wx:if="{{wholesaleEnabled}}"'));
+  assert.ok(homeWxml.includes('wx:if="{{clearanceEnabled}}"'));
 
   const accountWxml = fs.readFileSync(
     path.join(mpRoot, "pages/mine/index.wxml"),

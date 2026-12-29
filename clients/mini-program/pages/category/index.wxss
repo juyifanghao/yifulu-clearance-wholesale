@@ -108,12 +108,11 @@ button.cat-scene-active {
   position: relative;
   width: 100%;
   min-height: 92rpx;
-  padding: 18rpx 10rpx 18rpx 16rpx;
+  padding: 20rpx 10rpx 20rpx 16rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4rpx;
   color: var(--text-2);
   text-align: center;
 }
@@ -141,20 +140,6 @@ button.cat-scene-active {
   max-width: 100%;
 }
 
-.cat-side-badge {
-  padding: 1rpx 10rpx;
-  border-radius: var(--radius-pill);
-  background-color: var(--muted-alpha-16);
-  color: var(--text-3);
-  font-size: 20rpx;
-  font-weight: 600;
-}
-
-.cat-side-active .cat-side-badge {
-  background-color: var(--orange-light);
-  color: var(--orange-deep);
-}
-
 /* 右侧商品矩阵 */
 .cat-main {
   flex: 1;
@@ -172,8 +157,7 @@ button.cat-scene-active {
   border-bottom: 1rpx solid var(--line);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12rpx;
+  justify-content: flex-start;
 }
 
 .cat-sort-tabs {
@@ -194,13 +178,6 @@ button.cat-sort-btn {
 button.cat-sort-active {
   color: var(--orange-main);
   font-weight: 700;
-}
-
-.cat-current-label {
-  font-size: 21rpx;
-  color: var(--text-3);
-  max-width: 160rpx;
-  text-align: right;
 }
 
 .cat-list-scroll {
