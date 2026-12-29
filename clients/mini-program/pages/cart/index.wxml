@@ -29,38 +29,10 @@
     </view>
 
     <view wx:if="{{!isEmpty}}" class="cart-body">
-      <!-- 跨款混批满减进度条卡 -->
-      <view wx:if="{{hasMixedBanner}}" class="cart-promo-card">
-        <view class="flex-between">
-          <view class="flex-row" style="gap: 10rpx;">
-            <text class="tag-orange">跨款混批</text>
-            <text class="cart-promo-title">{{primaryMixedBanner.merchantName || '跨品类混批门槛'}}</text>
-          </view>
-          <text class="cart-promo-ratio tnum">{{primaryMixedBanner.curText}} / {{primaryMixedBanner.minText}}</text>
-        </view>
-        <view class="cart-promo-track">
-          <view class="cart-promo-fill {{primaryMixedBanner.satisfied ? 'cart-promo-fill-done' : ''}}" style="width: {{primaryMixedBanner.percent}}%;"></view>
-        </view>
-        <view class="flex-between cart-promo-foot">
-          <text class="text-2 flex-1 ellipsis-1" style="font-size: 22rpx;">{{primaryMixedBanner.descText}}</text>
-          <text wx:if="{{primaryMixedBanner.satisfied}}" class="text-emerald font-bold shrink-0" style="font-size: 22rpx; margin-left: 12rpx;">已达标</text>
-          <view
-            wx:elif="{{primaryMixedBanner.merchantId}}"
-            class="cart-promo-go flex-row shrink-0"
-            hover-class="tap-fade"
-            data-merchant-id="{{primaryMixedBanner.merchantId}}"
-            bindtap="goShop"
-          >
-            <text>去凑单</text>
-            <t-icon name="chevron-right" size="24rpx" color="#F35B14" />
-          </view>
-        </view>
-      </view>
-
       <!-- 商家分组进货单卡片 -->
       <view wx:for="{{groups}}" wx:key="merchantId" wx:for-item="group" class="cart-group-card">
         <view class="cart-group-head flex-between">
-          <view class="flex-row flex-1" style="gap: 14rpx;">
+          <view class="flex-row flex-1 cart-group-left">
             <view
               class="cart-head-chk-hit"
               data-merchant-id="{{group.merchantId}}"
@@ -70,22 +42,47 @@
                 <t-icon wx:if="{{group.allSelected}}" name="check" size="24rpx" color="#FFFFFF" />
               </view>
             </view>
-            <view class="flex-row flex-1" style="gap: 10rpx;" hover-class="tap-fade" data-merchant-id="{{group.merchantId}}" bindtap="goShop">
+            <view class="flex-row flex-1 cart-shop-tap" hover-class="tap-fade" data-merchant-id="{{group.merchantId}}" bindtap="goShop">
               <t-icon name="shop" size="30rpx" color="#F35B14" />
               <text class="cart-shop-name ellipsis-1">{{group.merchantName}}</text>
               <seller-badge source="{{group}}" />
               <t-icon name="chevron-right" size="26rpx" color="#8F959E" />
             </view>
           </view>
-          <text class="cart-group-sum tnum" wx:if="{{group.selectedCount > 0}}">已选 ¥{{group.selectedGoodsText}}</text>
+          <view
+            wx:if="{{index === 0}}"
+            class="cart-approval-pill shrink-0"
+            hover-class="tap-scale"
+            hover-stay-time="70"
+            catchtap="goApprovalSheet"
+          >
+            <t-icon name="bill" size="24rpx" color="#D94608" />
+            <text>生成报批单 ›</text>
+          </view>
+          <text class="cart-group-sum tnum" wx:elif="{{group.selectedCount > 0}}">已选 ¥{{group.selectedGoodsText}}</text>
         </view>
 
         <!-- 组内混批进度 -->
         <view wx:for="{{group.mixedProgress}}" wx:key="mixedGroupId" wx:for-item="mp" class="cart-group-mixed">
           <text class="tag-emerald" wx:if="{{mp.satisfied}}">已满足混批</text>
-          <text class="tag-orange" wx:if="{{!mp.satisfied}}">混批凑单</text>
+          <text class="tag-orange" wx:if="{{!mp.satisfied}}">跨款混批</text>
           <text class="cart-group-mixed-txt flex-1 ellipsis-1">{{mp.descText}}</text>
+          <view
+            wx:if="{{!mp.satisfied && group.merchantId}}"
+            class="cart-mixed-go shrink-0"
+            hover-class="tap-fade"
+            data-merchant-id="{{group.merchantId}}"
+            bindtap="goShop"
+          >去凑单 ›</view>
         </view>
+        <view
+          wx:if="{{group.selectedCount > 0 && !group.canCheckout && group.checkoutHint}}"
+          class="cart-group-hint"
+        >{{group.checkoutHint}}</view>
+        <view
+          wx:if="{{index === 0 && canOpenSplitCheckout}}"
+          class="cart-group-hint cart-group-hint-split"
+        >已选多个发货批次，点击去结算可分批提交</view>
 
         <!-- 商家内商品行（左滑删除，防步进器误触） -->
         <view class="cart-swipe-list">
@@ -116,7 +113,15 @@
               <view class="cart-item-info flex-1">
                 <view class="cart-item-title ellipsis-2" hover-class="tap-fade" data-id="{{line.listingId}}" bindtap="openDetail">{{line.title}}</view>
                 <view class="cart-item-meta flex-row">
-                  <text class="tag-outline cart-spec-pill" wx:if="{{line.specText}}">{{line.specText}}</text>
+                  <block wx:if="{{line.specParts && line.specParts.length > 0}}">
+                    <text
+                      wx:for="{{line.specParts}}"
+                      wx:for-item="sp"
+                      wx:key="*this"
+                      class="tag-outline cart-spec-pill"
+                    >{{sp}}</text>
+                  </block>
+                  <text class="tag-outline cart-spec-pill" wx:elif="{{line.specText}}">{{line.specText}}</text>
                   <text class="tag-orange">{{line.tierBadgeText}}</text>
                   <text class="cart-stock-warn" wx:if="{{line.lowStock}}">仅剩{{line.available}}{{line.unitText}}</text>
                 </view>
@@ -186,23 +191,8 @@
       </view>
     </view>
 
-    <!-- 底部双操作结算栏 -->
+    <!-- 底部单层清爽结算栏 -->
     <view wx:if="{{!isEmpty}}" class="cart-dock">
-      <view class="cart-approval-strip flex-between" bindtap="goApprovalSheet">
-        <view class="flex-row" style="gap: 10rpx;">
-          <text class="tag-indigo">内审</text>
-          <text class="cart-approval-txt">导出采购预算报批单</text>
-        </view>
-        <view class="flex-row" style="gap: 8rpx;">
-          <button class="btn-reset cart-share-link" open-type="share" catchtap="noop">分享</button>
-          <text class="text-indigo font-bold" style="font-size: 22rpx;">预览 ›</text>
-        </view>
-      </view>
-
-      <view wx:if="{{checkoutBlockedHint && selectedCount > 0 && (!canSubmitCheckout || canOpenSplitCheckout)}}" class="cart-hint-bar">
-        {{checkoutBlockedHint}}
-      </view>
-
       <view class="cart-bar flex-between">
         <view class="flex-row" style="gap: 12rpx; min-height: 88rpx; min-width: 88rpx; padding-right: 12rpx;" hover-class="tap-fade" bindtap="toggleAllSelect">
           <view class="chk-circle {{allChecked ? 'chk-circle-checked' : ''}}">

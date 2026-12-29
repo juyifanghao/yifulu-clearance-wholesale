@@ -48,6 +48,33 @@
   vertical-align: middle;
 }
 
+.jfpc-title-text {
+  vertical-align: middle;
+}
+
+.jfpc-soldout-mask {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  background-color: var(--slate-alpha-55);
+  color: var(--white);
+  font-size: 22rpx;
+  font-weight: 700;
+  letter-spacing: 2rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jfpc-flash-soldout,
+.jfpc-row-soldout,
+.jfpc-grid-soldout {
+  opacity: 0.58;
+}
+
 .jfpc-tag-orange {
   background-color: var(--orange-light);
   color: var(--orange-deep);
@@ -103,6 +130,28 @@
   border-radius: 50%;
   background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
   box-shadow: var(--shadow-orange);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jfpc-add-pill-hit {
+  width: auto;
+  min-width: 108rpx;
+  margin: -18rpx -10rpx -18rpx 0;
+  padding: 0 10rpx;
+}
+
+.jfpc-add-pill {
+  height: 50rpx;
+  padding: 0 20rpx;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, var(--orange-bright) 0%, var(--orange-deep) 100%);
+  box-shadow: var(--shadow-orange);
+  color: var(--white);
+  font-size: 22rpx;
+  font-weight: 700;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -259,7 +308,9 @@
   font-size: 26rpx;
   font-weight: 700;
   color: var(--text-1);
-  line-height: 1.35;
+  line-height: 1.38;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .jfpc-stock {
@@ -316,4 +367,6 @@
   color: var(--text-1);
   line-height: 1.38;
   min-height: 72rpx;
+  word-break: normal;
+  overflow-wrap: break-word;
 }

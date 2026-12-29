@@ -68,9 +68,7 @@ function buildCartViewState(cart) {
   let totalSelectedCount = 0;
   let totalSelectedGoodsCents = 0;
   let totalValidLineCount = 0;
-  let totalLineCount = 0;
   let selectedMerchantIds = [];
-  let primaryMixedBanner = null;
   let canSubmitCheckout = false;
   let checkoutBlockedHint = "";
 
@@ -81,7 +79,6 @@ function buildCartViewState(cart) {
     const displayLines = [];
     for (const line of rawLines) {
       if (!line || !line.listingId) continue;
-      totalLineCount += 1;
       const statusCode = String(line.statusCode || "OK");
       const isSoldOut =
         statusCode === "OUT_OF_STOCK" ||
@@ -111,6 +108,12 @@ function buildCartViewState(cart) {
       const statusText = statusCode && statusCode !== "OK" ? ui.label("cartStatus", statusCode) : "";
       const lowStock = available !== null && available > 0 && available <= Math.max(10, minQty * 2);
       const specText = ui.specText(line.specs);
+      const specParts = specText
+        ? specText
+            .split("；")
+            .map((part) => part.trim())
+            .filter(Boolean)
+        : [];
       const priceParts = ui.priceParts(unitPriceCents);
       const subtotalParts = ui.priceParts(subtotalCents);
       const canMinus = Number(line.quantity || 0) > lineMinQty;
@@ -120,6 +123,7 @@ function buildCartViewState(cart) {
         thumb,
         fallbackThumb,
         specText,
+        specParts,
         unitText: line.unit || "件",
         minQty,
         lineWaived,
@@ -162,12 +166,6 @@ function buildCartViewState(cart) {
     if (!activeLines.length) continue;
 
     const mixedProgress = decorateMixedBanner(g.mixedProgress);
-    if (!primaryMixedBanner && mixedProgress.length > 0) {
-      primaryMixedBanner = Object.assign(
-        { merchantName: g.merchantName || "", merchantId: g.merchantId || "" },
-        mixedProgress[0],
-      );
-    }
     const groupSelectedCount = activeLines.filter((l) => l.selected).length;
     const allSelected = groupSelectedCount > 0 && groupSelectedCount === activeLines.length;
     const serverSelectedGoodsCents = Number(g.selectedGoodsCents || 0);
@@ -225,11 +223,7 @@ function buildCartViewState(cart) {
     cartVersion: Number((cart && cart.version) || 0),
     groups: validGroups,
     invalidLines,
-    primaryMixedBanner,
-    totalLineCount,
-    totalValidLineCount,
     selectedCount: totalSelectedCount,
-    selectedGoodsCents: totalSelectedGoodsCents,
     selectedGoodsText: totalParts.text,
     selectedGoodsInt: totalParts.int,
     selectedGoodsDec: totalParts.dec,
@@ -240,7 +234,6 @@ function buildCartViewState(cart) {
     singleMerchantSelected: selectedMerchantIds.length === 1,
     splitCheckoutGroups: selectedMerchantIds.length > 1 ? selectedGroups : [],
     splitCheckoutOpen: false,
-    hasMixedBanner: Boolean(primaryMixedBanner),
     isEmpty: validGroups.length === 0 && invalidLines.length === 0,
   };
 }
@@ -256,12 +249,7 @@ Page({
     cartVersion: 0,
     groups: [],
     invalidLines: [],
-    primaryMixedBanner: null,
-    hasMixedBanner: false,
-    totalLineCount: 0,
-    totalValidLineCount: 0,
     selectedCount: 0,
-    selectedGoodsCents: 0,
     selectedGoodsText: "0.00",
     selectedGoodsInt: "0",
     selectedGoodsDec: ".00",
@@ -273,7 +261,6 @@ Page({
     splitCheckoutOpen: false,
     splitCheckoutGroups: [],
     isEmpty: true,
-    deleteMode: false,
   },
 
   onShow() {
@@ -286,10 +273,7 @@ Page({
         error: "",
         groups: [],
         invalidLines: [],
-        primaryMixedBanner: null,
-        hasMixedBanner: false,
         selectedCount: 0,
-        selectedGoodsCents: 0,
         selectedGoodsText: "0.00",
         selectedGoodsInt: "0",
         selectedGoodsDec: ".00",
@@ -674,8 +658,6 @@ Page({
     wx.setStorageSync(CHECKOUT_FROM_CART_KEY, true);
     ui.go(routes.ROUTES.CHECKOUT);
   },
-
-  noop() {},
 
   onShareAppMessage() {
     return buildCartSharePayload(this.data.groups || []);

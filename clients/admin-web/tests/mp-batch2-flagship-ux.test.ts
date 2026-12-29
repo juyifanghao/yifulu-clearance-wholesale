@@ -108,8 +108,8 @@ describe("Batch 2 mini-program flagship home, product card & detail UX", () => {
     expect(homeWxml).not.toContain('name="camera"');
     expect(homeWxml).not.toContain('open-type="contact"');
     expect(homeWxml).toContain('subtitle="官方自营 · 批采直供 · 13%专票"');
-    expect(homeWxml).toContain("自营仓发/自提");
-    expect(homeWxml).toContain('catchtap="openSkuLookupSheet"');
+    expect(homeWxml).not.toContain("自营仓发/自提");
+    expect(homeWxml).not.toContain('class="search-sku-btn"');
 
     expect(homeWxss).not.toContain("skewX(");
     expect(homeWxss).toMatch(/\.hero-swiper\s*\{[\s\S]*?height:\s*284rpx;/);
