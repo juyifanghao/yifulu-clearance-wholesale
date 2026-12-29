@@ -280,6 +280,7 @@ export function usePlatformCategoriesQuery(userId: string | null | undefined, en
     {
       queryKey: platformQueryKeys.categories(userId),
       enabled,
+      staleTime: 60_000,
       queryFn: ({ signal }) => fetchAllPlatformCategories(signal),
     },
     useAppQueryClient(),

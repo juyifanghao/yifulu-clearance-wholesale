@@ -48,6 +48,7 @@ export interface UseStorefrontCatalogAndBuyerDataParams {
     | "mixedBatchOnly"
     | "inspectionOnly"
   >;
+  catalogEnabled?: boolean;
   requireLogin: (
     action: (loggedUser: LiveUser) => void,
     prompt?: string,
@@ -60,6 +61,7 @@ export function useStorefrontCatalogAndBuyerData({
   user,
   activeUserIdRef,
   catalogParams,
+  catalogEnabled = true,
   requireLogin,
   onOpenCartDrawer,
   onNotify,
@@ -79,7 +81,7 @@ export function useStorefrontCatalogAndBuyerData({
       catalogParams?.inspectionOnly,
   );
   const categoriesQuery = useStorefrontCategoriesQuery();
-  const catalogQuery = useStorefrontCatalogQuery(catalogParams);
+  const catalogQuery = useStorefrontCatalogQuery(catalogParams, catalogEnabled);
   const cartQuery = useStorefrontCartQuery(user?.id);
   const statsQuery = useStorefrontBuyerStatsQuery(user?.id, {
     clearanceEnabled: capabilities.clearanceEnabled,
@@ -161,9 +163,16 @@ export function useStorefrontCatalogAndBuyerData({
 
   const refreshCatalog = useCallback(
     async (_showSpinner = false) => {
-      await Promise.all([categoriesQuery.refetch(), catalogQuery.refetch()]);
+      await Promise.all([
+        categoriesQuery.refetch(),
+        catalogEnabled
+          ? catalogQuery.refetch()
+          : queryClient.invalidateQueries({
+              queryKey: buildStorefrontCatalogQueryKey(catalogParams),
+            }),
+      ]);
     },
-    [catalogQuery, categoriesQuery],
+    [catalogEnabled, catalogParams, catalogQuery, categoriesQuery, queryClient],
   );
 
   const loadMoreCatalog = useCallback(() => {
@@ -458,7 +467,7 @@ export function useStorefrontCatalogAndBuyerData({
     categoriesLoaded,
     allItems,
     baseCatalogItems,
-    catalogLoading: catalogQuery.isPending,
+    catalogLoading: catalogEnabled && catalogQuery.isPending,
     catalogError,
     catalogHasMore: Boolean(catalogQuery.hasNextPage),
     catalogLoadingMore: catalogQuery.isFetchingNextPage,

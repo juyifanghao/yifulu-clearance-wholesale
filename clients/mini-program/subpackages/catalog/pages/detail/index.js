@@ -234,17 +234,6 @@ Page({
         ui.api.request("/api/catalog/" + encodeURIComponent(id)),
         ui.api.request("/api/categories").catch(() => []),
       ]);
-      let taxPolicySummary = "";
-      if (raw && raw.merchantId) {
-        try {
-          const shop = await ui.api.request(
-            "/api/shops/" + encodeURIComponent(String(raw.merchantId)),
-          );
-          if (shop && shop.taxPolicy) {
-            taxPolicySummary = summarizeTaxPolicy(shop.taxPolicy);
-          }
-        } catch (ignored) {}
-      }
       if (!raw || isListingStatusUnavailable(raw)) {
         this._rawItem = null;
         this.setData(
@@ -255,6 +244,25 @@ Page({
         );
         return;
       }
+      // 不阻塞首屏骨架屏渲染：先发出 /api/shops 请求，主 setData 立即落屏后按需回填税票政策
+      const shopTask = raw.merchantId
+        ? ui.api
+            .request("/api/shops/" + encodeURIComponent(String(raw.merchantId)))
+            .then((shop) => {
+              if (
+                this._rawItem === raw &&
+                this.data.id === id &&
+                shop &&
+                shop.taxPolicy
+              ) {
+                const summary = summarizeTaxPolicy(shop.taxPolicy);
+                if (summary) {
+                  this.setData({ taxPolicySummary: summary });
+                }
+              }
+            })
+            .catch(() => {})
+        : Promise.resolve();
       this._rawItem = raw;
       const catMap = ui.categoryNames(Array.isArray(categories) ? categories : []);
       const view = detailModel.buildDetailViewState(
@@ -348,7 +356,7 @@ Page({
           bidResult: null,
           visitResult: null,
           sheetError: "",
-          taxPolicySummary,
+          taxPolicySummary: "",
         }),
       );
 
@@ -367,6 +375,7 @@ Page({
           }
         });
       }
+      await shopTask;
     } catch (e) {
       if (isListingUnavailableError(e)) {
         this._rawItem = null;

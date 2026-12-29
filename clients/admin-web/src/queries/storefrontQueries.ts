@@ -229,6 +229,7 @@ export function useStorefrontCatalogQuery(
     {
       queryKey: buildStorefrontCatalogQueryKey(params),
       enabled,
+      staleTime: 15_000,
       initialPageParam: null as string | null,
       queryFn: async ({ pageParam, signal }) => {
         const page = await buyerClient.loadCatalogPage({

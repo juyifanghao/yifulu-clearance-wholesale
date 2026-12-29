@@ -1,13 +1,7 @@
-import { Suspense, lazy } from "react";
 import { Toasts } from "../components/ui/StatusBadges";
 import { BRAND } from "../generated/brand";
+import { StorefrontApp } from "../pages/storefront/StorefrontApp";
 import type { LiveUser, ToastMessage, Workspace } from "../types";
-
-const StorefrontApp = lazy(() =>
-  import("../pages/storefront/StorefrontApp").then((m) => ({
-    default: m.StorefrontApp,
-  })),
-);
 
 export function StorefrontHostFallback() {
   return (
@@ -47,16 +41,14 @@ export function StorefrontHost({
 }: StorefrontHostProps) {
   return (
     <>
-      <Suspense fallback={<StorefrontHostFallback />}>
-        <StorefrontApp
-          user={user}
-          sessionChecking={sessionChecking}
-          onUserChange={onUserChange}
-          onSwitchWorkspace={onSwitchWorkspace}
-          onLogout={onLogout}
-          onNotify={onNotify}
-        />
-      </Suspense>
+      <StorefrontApp
+        user={user}
+        sessionChecking={sessionChecking}
+        onUserChange={onUserChange}
+        onSwitchWorkspace={onSwitchWorkspace}
+        onLogout={onLogout}
+        onNotify={onNotify}
+      />
       <Toasts messages={toastMessages} />
     </>
   );

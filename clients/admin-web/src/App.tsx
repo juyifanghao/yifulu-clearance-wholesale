@@ -76,6 +76,12 @@ function DualHostRouterDispatcher() {
       document.title = WORKSPACE_DOCUMENT_TITLES[workspace] ?? BRAND.web.defaultTitle;
     }
   }, [workspace]);
+
+  useEffect(() => {
+    if (workspace === "buyer") {
+      void import("./app/StorefrontHost").catch(() => undefined);
+    }
+  }, [workspace]);
   const { toastMessages, notify } = useConsoleToasts();
   const {
     liveUser,

@@ -106,6 +106,7 @@
                 class="cart-item-img"
                 src="{{line.thumb}}"
                 mode="aspectFill"
+                lazy-load="true"
                 data-id="{{line.listingId}}"
                 binderror="onLineImgError"
                 bindtap="openDetail"
@@ -177,6 +178,7 @@
             class="cart-item-img cart-item-img-dim"
             src="{{item.thumb}}"
             mode="aspectFill"
+            lazy-load="true"
             data-id="{{item.listingId}}"
             binderror="onLineImgError"
           />

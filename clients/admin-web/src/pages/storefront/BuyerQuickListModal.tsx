@@ -16,6 +16,7 @@ export function BuyerQuickListModal({
   open,
   mode,
   items,
+  loading = false,
   staleCount = 0,
   onClearStale,
   onClose,
@@ -26,6 +27,7 @@ export function BuyerQuickListModal({
   open: boolean;
   mode: BuyerQuickListMode;
   items: CatalogItem[];
+  loading?: boolean;
   staleCount?: number;
   onClearStale?: () => void;
   onClose: () => void;
@@ -79,7 +81,15 @@ export function BuyerQuickListModal({
           </div>
         )}
 
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <div
+            role="status"
+            aria-busy="true"
+            className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-canvas-subtle py-10 text-center text-caption text-ink-muted"
+          >
+            正在加载…
+          </div>
+        ) : items.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-canvas-subtle py-10 text-center">
             <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-brand-storefront-soft text-brand-storefront">
               {isFav ? <Star size={18} /> : <Footprints size={18} />}

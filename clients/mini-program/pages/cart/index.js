@@ -343,20 +343,30 @@ Page({
     const id = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id;
     if (!id) return;
     const defaultFallback = "/assets/flagship/prod-box.png";
-    const groups = (this.data.groups || []).map((g) => ({
-      ...g,
-      lines: (g.lines || []).map((ln) =>
-        ln.listingId === id && ln.thumb !== (ln.fallbackThumb || defaultFallback)
-          ? Object.assign({}, ln, { thumb: ln.fallbackThumb || defaultFallback })
-          : ln,
-      ),
-    }));
-    const invalidLines = (this.data.invalidLines || []).map((ln) =>
-      ln.listingId === id && ln.thumb !== (ln.fallbackThumb || defaultFallback)
-        ? Object.assign({}, ln, { thumb: ln.fallbackThumb || defaultFallback })
-        : ln,
-    );
-    this.setData({ groups, invalidLines });
+    /** @type {Record<string, any>} */
+    const patch = {};
+    const groups = this.data.groups || [];
+    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+      const lines = (groups[gIdx] && groups[gIdx].lines) || [];
+      for (let lIdx = 0; lIdx < lines.length; lIdx++) {
+        const ln = lines[lIdx];
+        const fallback = (ln && ln.fallbackThumb) || defaultFallback;
+        if (ln && ln.listingId === id && ln.thumb !== fallback) {
+          patch[`groups[${gIdx}].lines[${lIdx}].thumb`] = fallback;
+        }
+      }
+    }
+    const invalidLines = this.data.invalidLines || [];
+    for (let iIdx = 0; iIdx < invalidLines.length; iIdx++) {
+      const ln = invalidLines[iIdx];
+      const fallback = (ln && ln.fallbackThumb) || defaultFallback;
+      if (ln && ln.listingId === id && ln.thumb !== fallback) {
+        patch[`invalidLines[${iIdx}].thumb`] = fallback;
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      this.setData(patch);
+    }
   },
 
   findLineById(listingId) {

@@ -257,7 +257,6 @@ Page({
     quoteBadge: 0,
     quoteTargetUrl: routes.ROUTES.QUOTES,
     aftersalesBadge: 0,
-    orders: [],
     items: [],
     cursor: "",
     nextCursor: "",
@@ -347,7 +346,6 @@ Page({
             userId: "",
             stateFilter: "",
             activeTab: "ALL",
-            orders: [],
             items: [],
             quotes: [],
             appointments: [],
@@ -382,7 +380,6 @@ Page({
         {
           stateFilter: "",
           activeTab: "ALL",
-          orders: [],
           items: [],
           quotes: [],
           appointments: [],
@@ -474,7 +471,6 @@ Page({
       cursor: "",
       nextCursor: "",
       hasMore: false,
-      orders: [],
       items: [],
     });
     if (tabMeta.key === "QUOTES") {
@@ -604,7 +600,6 @@ Page({
         loadingMore: false,
         busy: false,
         loaded: true,
-        orders: merged,
         items: merged,
         cursor: nextCursor,
         nextCursor,
@@ -677,10 +672,9 @@ Page({
         ? Object.assign({}, o, { previewLines: nextPreview, thumbs: nextThumbs })
         : o;
     };
-    const nextOrders = (this.data.orders || []).map(mapRow);
     const nextItems = (this.data.items || []).map(mapRow);
     if (changed && guard.isCurrentList(token)) {
-      this.setData({ orders: nextOrders, items: nextItems });
+      this.setData({ items: nextItems });
     }
   },
 
@@ -774,10 +768,9 @@ Page({
         });
         return Object.assign({}, o, { thumbs: nextThumbs });
       });
-    const nextOrders = patchList(this.data.orders);
     const nextItems = patchList(this.data.items);
     if (changed) {
-      this.setData({ orders: nextOrders, items: nextItems });
+      this.setData({ items: nextItems });
     }
   },
 

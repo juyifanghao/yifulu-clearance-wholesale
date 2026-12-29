@@ -76,6 +76,7 @@
           class="cl-card-img"
           src="{{item.cover}}"
           mode="aspectFill"
+          lazy-load="true"
           data-index="{{index}}"
           binderror="onCoverError"
         />

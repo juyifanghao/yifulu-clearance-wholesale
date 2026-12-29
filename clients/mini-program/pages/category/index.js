@@ -227,9 +227,15 @@ Page({
   _rawItems: [],
   /** @type {boolean} */
   _metaLoaded: false,
+  /** @type {number} */
+  _catalogSeq: 0,
+  /** @type {number} */
+  _filterEpoch: 0,
 
   onLoad(options) {
     this._rawItems = [];
+    this._catalogSeq = 0;
+    this._filterEpoch = 0;
     const opts = options || {};
     const initialIntent = ui.consumeTabIntent("/pages/category/index");
     const initCat = (initialIntent && (initialIntent.categoryCode || initialIntent.category)) || opts.category || "";
@@ -256,6 +262,7 @@ Page({
     ui.refreshCartBadge();
     const intent = ui.consumeTabIntent("/pages/category/index");
     if (intent) {
+      this._filterEpoch = (this._filterEpoch || 0) + 1;
       const targetCode = intent.categoryCode || intent.category || "";
       const targetName = intent.categoryName || "";
       const resolved = resolveCategoryCode(this.data.categories, targetCode, targetName);
@@ -324,8 +331,19 @@ Page({
 
   loadMetaAndCatalog(pendingCode, pendingName) {
     this.setData({ loading: true, error: "" });
+    const initialCode = this.data.activeCategoryCode || "";
+    const metaEpoch = this._filterEpoch || 0;
 
-    return fetchCategorySourceList().then((list) => {
+    const redecorateLoadedItems = (names) => {
+      if (!Array.isArray(this._rawItems) || this._rawItems.length === 0) return null;
+      const redecorated = ui.routes.markMultiSpecItems(
+        this._rawItems.map((row) => decorateCategoryItem(row, names)),
+      );
+      this._rawItems = redecorated;
+      return sortCategoryItems(redecorated, this.data.sortBy);
+    };
+
+    const metaTask = fetchCategorySourceList().then((list) => {
       const sourceList = Array.isArray(list) ? list : [];
 
       const sidebar = buildSidebarCategories(sourceList);
@@ -335,26 +353,49 @@ Page({
           names[s.code] = s.name;
         }
       }
+      this._metaLoaded = true;
+
+      if (metaEpoch !== (this._filterEpoch || 0)) {
+        /** @type {Record<string, any>} */
+        const patch = { categories: sidebar, names };
+        const refreshed = redecorateLoadedItems(names);
+        if (refreshed) patch.items = refreshed;
+        this.setData(patch);
+        return null;
+      }
+
       const targetCode = pendingCode || this.data.activeCategoryCode;
       const targetName = pendingName || this.data.activeCategoryName;
       const resolved = resolveCategoryCode(sidebar, targetCode, targetName);
-      this._metaLoaded = true;
-
-      this.setData({
+      /** @type {Record<string, any>} */
+      const patch = {
         categories: sidebar,
         names,
         activeCategoryCode: resolved.code,
         activeCategoryName: resolved.name,
         activeSideScrollId: resolved.domId,
-      });
+      };
+      if (resolved.code === initialCode) {
+        const refreshed = redecorateLoadedItems(names);
+        if (refreshed) patch.items = refreshed;
+      }
+      this.setData(patch);
 
-      return this.loadCatalog("", false);
+      return resolved;
+    });
+    const catalogTask = this.loadCatalog("", false);
+
+    return Promise.all([metaTask, catalogTask]).then(([resolved]) => {
+      if (resolved && resolved.code !== initialCode && metaEpoch === (this._filterEpoch || 0)) {
+        return this.loadCatalog("", false);
+      }
     });
   },
 
   loadCatalog(cursor, isRefresh) {
     const isMore = Boolean(cursor);
     if (isMore && this.data.loadingMore) return Promise.resolve();
+    const seq = (this._catalogSeq = (this._catalogSeq || 0) + 1);
 
     /** @type {Record<string, any>} */
     const params = { limit: 16 };
@@ -383,6 +424,7 @@ Page({
     return ui.api
       .request("/api/catalog?" + ui.query(params))
       .then((res) => {
+        if (seq !== this._catalogSeq) return;
         const rows = (res && Array.isArray(res.items) ? res.items : []).map((row) =>
           decorateCategoryItem(row, this.data.names),
         );
@@ -401,6 +443,7 @@ Page({
         });
       })
       .catch((err) => {
+        if (seq !== this._catalogSeq) return;
         this.setData({
           loading: false,
           loadingMore: false,
@@ -421,12 +464,14 @@ Page({
     if (kw) {
       ui.saveSearchHistory(kw);
     }
+    this._filterEpoch = (this._filterEpoch || 0) + 1;
     this._rawItems = [];
     this.setData({ items: [], cursor: "" });
     return this.loadCatalog("", false);
   },
 
   onClearSearch() {
+    this._filterEpoch = (this._filterEpoch || 0) + 1;
     this._rawItems = [];
     this.setData({ q: "", items: [], cursor: "" });
     return this.loadCatalog("", false);
@@ -435,6 +480,7 @@ Page({
   onPickScene(e) {
     const nextScene = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.scene) || "";
     if (nextScene === this.data.scene) return;
+    this._filterEpoch = (this._filterEpoch || 0) + 1;
     this._rawItems = [];
     this.setData({ scene: nextScene, items: [], cursor: "" });
     return this.loadCatalog("", false);
@@ -446,6 +492,7 @@ Page({
     const name = ds.name || "全部好货";
     const domId = ds.domId || "cat_side_ALL";
     if (code === this.data.activeCategoryCode && name === this.data.activeCategoryName) return;
+    this._filterEpoch = (this._filterEpoch || 0) + 1;
     this._rawItems = [];
     this.setData({
       activeCategoryCode: code,
@@ -460,6 +507,7 @@ Page({
   onPickSort(e) {
     const sortBy = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.sort) || "DEFAULT";
     if (sortBy === this.data.sortBy) return;
+    this._filterEpoch = (this._filterEpoch || 0) + 1;
     if (sortBy === "MOQ_ASC") {
       const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
       this.setData({
@@ -474,6 +522,7 @@ Page({
   },
 
   resetAllFilters() {
+    this._filterEpoch = (this._filterEpoch || 0) + 1;
     this._rawItems = [];
     this.setData({
       q: "",

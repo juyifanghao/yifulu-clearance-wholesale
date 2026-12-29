@@ -245,6 +245,7 @@ function StorefrontAppInner({
     user,
     activeUserIdRef,
     catalogParams: serverCatalogParams,
+    catalogEnabled: pageView === "market" || Boolean(quickListMode),
     requireLogin,
     onOpenCartDrawer: handleOpenCartDrawer,
     onNotify,
@@ -255,7 +256,7 @@ function StorefrontAppInner({
   const heroLoading = data.catalogLoading;
 
   useEffect(() => {
-    if (user || !storefrontApi.hasSessionToken()) {
+    if (user || sessionChecking || !storefrontApi.hasSessionToken()) {
       setLocalSessionChecking(false);
       return;
     }
@@ -280,7 +281,7 @@ function StorefrontAppInner({
     return () => {
       cancelled = true;
     };
-  }, [user, onUserChange]);
+  }, [user, sessionChecking, onUserChange]);
 
   const { resetBuyerData } = data;
   const resetSessionUiState = useCallback(
@@ -670,7 +671,11 @@ function StorefrontAppInner({
         keyword={filters.keywordInput}
         cartCount={data.cartItemCount}
         favoriteCount={favoriteItems.length}
-        footprintCount={footprintItems.length}
+        footprintCount={
+          data.baseCatalogItems.length > 0
+            ? footprintItems.length
+            : footprintIds.length
+        }
         onSceneChange={(next) => {
           dispatchFilter({ type: "SET_SCENE", scene: next });
           if (pageView !== "market") navigateToMarket();
@@ -754,7 +759,11 @@ function StorefrontAppInner({
         cartItemCount={data.cartItemCount}
         favoriteIds={favoriteIdSet}
         favoriteCount={favoriteItems.length}
-        footprintCount={footprintItems.length}
+        footprintCount={
+          data.baseCatalogItems.length > 0
+            ? footprintItems.length
+            : footprintIds.length
+        }
         onCloseProductDetail={handleCloseProductDetail}
         onGoHome={handleGoHome}
         onNavigateToMarket={navigateToMarket}
@@ -803,6 +812,7 @@ function StorefrontAppInner({
         open={quickListMode !== null}
         mode={quickListMode ?? "favorites"}
         items={quickListMode === "footprints" ? footprintItems : favoriteItems}
+        loading={quickListMode === "footprints" && data.catalogLoading}
         staleCount={
           quickListMode === "favorites" ? staleFavoriteIds.length : 0
         }
