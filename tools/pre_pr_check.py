@@ -33,9 +33,13 @@ if hasattr(sys.stderr, "reconfigure"):
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-TRACKED_GENERATED_ARTIFACTS = (
+GENERATED_API_DOCS = (
     "docs/api/openapi.json",
     "docs/api/command-registry.json",
+)
+
+TRACKED_GENERATED_ARTIFACTS = (
+    *GENERATED_API_DOCS,
     "clients/admin-web/src/generated/contracts.ts",
     "clients/mini-program/generated/commands.js",
 )
@@ -57,6 +61,11 @@ TOOL_TO_PYTHON_TESTS: dict[str, tuple[str, ...]] = {
     "tools/docker_smoke.py": ("verification/python/test_docker_smoke.py",),
     "tools/seed_demo.py": ("verification/python/test_seed_demo_idempotency.py",),
     "tools/build_console.py": ("verification/python/test_pre_pr_check.py",),
+    "tools/check_delivery.py": ("verification/python/test_ci_scope_and_parallel.py",),
+    "tools/check_prod_env.py": ("verification/python/test_check_prod_env.py",),
+    "tools/dev_init.py": ("verification/python/test_dev_init.py",),
+    "tools/backup_market.py": ("verification/python/test_backup_and_restore_dr.py",),
+    "tools/restore_verify.py": ("verification/python/test_backup_and_restore_dr.py",),
     "tools/ci_scope.py": ("verification/python/test_ci_scope_and_parallel.py",),
     "tools/run_python_tests_parallel.py": ("verification/python/test_ci_scope_and_parallel.py",),
     ".github/workflows/quality-gate.yml": ("verification/python/test_docker_smoke.py", "verification/python/test_ci_scope_and_parallel.py"),
@@ -71,6 +80,7 @@ class ChangeScope:
     java: bool = False
     api_or_contract: bool = False
     frontend: bool = False
+    mini_program: bool = False
     python_or_git: bool = False
     docs_or_migration: bool = False
     java_modules: tuple[str, ...] = ()
@@ -107,6 +117,8 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
     java = False
     api_or_contract = False
     frontend = False
+    admin_web = False
+    mini_program_touched = False
     python_or_git = False
     docs_or_migration = False
     touched_modules: set[str] = set()
@@ -125,12 +137,16 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
         if (
             p.startswith("market-api/")
             or p.startswith("market-trigger/")
-            or p.startswith("docs/api/")
+            or p in GENERATED_API_DOCS
             or p == "tools/generate_client_contracts.py"
         ):
             api_or_contract = True
-        if p.startswith("clients/") or p.startswith("docs/api/"):
+        if p.startswith("clients/mini-program/"):
             frontend = True
+            mini_program_touched = True
+        elif p.startswith("clients/") or p in GENERATED_API_DOCS:
+            frontend = True
+            admin_web = True
         if p in TOOL_TO_PYTHON_TESTS:
             python_or_git = True
             targeted_py_tests.update(TOOL_TO_PYTHON_TESTS[p])
@@ -157,11 +173,34 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
         java=java,
         api_or_contract=api_or_contract,
         frontend=frontend,
+        mini_program=mini_program_touched and not admin_web,
         python_or_git=python_or_git,
         docs_or_migration=docs_or_migration,
         java_modules=ordered_modules,
         python_test_files=ordered_py_tests,
     )
+
+
+def _discover_mp_tests(cwd: pathlib.Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Discover all Node (.test.mjs) and Vitest (.test.ts/.tsx) suites covering mini-program."""
+    tests_dir = cwd / "clients" / "admin-web" / "tests"
+    if not tests_dir.is_dir():
+        return (), ()
+    node_tests: list[str] = []
+    vitest_tests: list[str] = []
+    for path in sorted(tests_dir.iterdir()):
+        if not path.is_file() or not path.name.endswith((".test.mjs", ".test.ts", ".test.tsx")):
+            continue
+        matched = "mp-" in path.name or "-mp." in path.name
+        if not matched:
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore").lower()
+                matched = "mini-program" in text or "mini_program" in text
+            except OSError:
+                continue
+        if matched:
+            (node_tests if path.name.endswith(".test.mjs") else vitest_tests).append(f"tests/{path.name}")
+    return tuple(node_tests), tuple(vitest_tests)
 
 
 def _resolve_tool(name: str, env: dict[str, str] | None = None) -> str:
@@ -228,27 +267,28 @@ def _build_l1_plan(
             steps.append(
                 GateStep(
                     name="fe-install",
-                    command=(npm, "--prefix", "clients/admin-web", "ci"),
-                    fix_hint="Install admin-web dependencies with `npm --prefix clients/admin-web ci`.",
+                    command=(py, "tools/build_console.py", "--install-only"),
+                    fix_hint="Install admin-web dependencies via `python tools/build_console.py --install-only`.",
                 )
             )
             fe_deps = ("fe-install",)
-        steps.append(
-            GateStep(
-                name="fe-l1-lint",
-                command=(npm, "--prefix", "clients/admin-web", "run", "lint"),
-                fix_hint="Fix oxlint warnings/errors in `clients/admin-web/src/`.",
-                depends_on=fe_deps,
+        if not (scope.mini_program and not run_all):
+            steps.append(
+                GateStep(
+                    name="fe-l1-lint",
+                    command=(npm, "--prefix", "clients/admin-web", "run", "lint"),
+                    fix_hint="Fix oxlint warnings/errors in `clients/admin-web/src/`.",
+                    depends_on=fe_deps,
+                )
             )
-        )
-        steps.append(
-            GateStep(
-                name="fe-l1-arch",
-                command=(npm, "--prefix", "clients/admin-web", "run", "test:arch"),
-                fix_hint="Fix frontend architecture boundary violations.",
-                depends_on=fe_deps,
+            steps.append(
+                GateStep(
+                    name="fe-l1-arch",
+                    command=(npm, "--prefix", "clients/admin-web", "run", "test:arch"),
+                    fix_hint="Fix frontend architecture boundary violations.",
+                    depends_on=fe_deps,
+                )
             )
-        )
         steps.append(
             GateStep(
                 name="fe-l1-mp-checkjs",
@@ -283,6 +323,7 @@ def build_plan(
     skip_maven: bool = False,
     has_fe_node_modules: bool = True,
     base_ref: str | None = "origin/main",
+    cwd: pathlib.Path | None = None,
     python_exe: str | None = None,
     mvn_exe: str | None = None,
     npm_exe: str | None = None,
@@ -337,6 +378,7 @@ def build_plan(
         )
 
     if (want_all or scope.java or scope.api_or_contract) and not skip_maven:
+        verify_deps = ("spotless-check",) if "spotless-check" in scheduled else ()
         add(
             GateStep(
                 name="verify-contracts",
@@ -355,6 +397,7 @@ def build_plan(
                     "Run `mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false "
                     "-Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true test`."
                 ),
+                depends_on=verify_deps,
             )
         )
         add(
@@ -372,8 +415,8 @@ def build_plan(
         add(
             GateStep(
                 name="fe-install",
-                command=(npm, "--prefix", "clients/admin-web", "ci"),
-                fix_hint="Install admin-web dependencies with `npm --prefix clients/admin-web ci` in this fresh worktree.",
+                command=(py, "tools/build_console.py", "--install-only"),
+                fix_hint="Install admin-web dependencies via `python tools/build_console.py --install-only` in this fresh worktree.",
             )
         )
         fe_install_deps = ("fe-install",)
@@ -389,27 +432,33 @@ def build_plan(
         )
 
     if want_all or scope.frontend:
-        fe_build_deps = tuple(d for d in ("fe-install", "verify-contracts") if d in scheduled)
-        add(
-            GateStep(
-                name="fe-build",
-                command=(py, "tools/build_console.py", "--skip-install"),
-                fix_hint="Fix lint/TypeScript/Vite build errors in `clients/admin-web/`.",
-                depends_on=fe_build_deps,
+        # `verify-contracts` runs without `-Dmarket.export.openapi=true` (strictly read-only),
+        # so frontend build/tests only depend on `fe-install` and run concurrently with Maven.
+        if scope.mini_program and not want_all:
+            mp_node_tests, mp_vitest_tests = _discover_mp_tests(cwd or ROOT)
+            node_cmd = (
+                (node, "--test", "--test-concurrency=4", *(f"clients/admin-web/{t}" for t in mp_node_tests))
+                if mp_node_tests else (npm, "--prefix", "clients/admin-web", "run", "test:unit")
             )
-        )
-        add(
-            GateStep(
-                name="fe-gates-and-parity",
-                command=(npm, "--prefix", "clients/admin-web", "run", "test:fe-all"),
-                fix_hint="Fix frontend AST/checkJs/unit tests in `clients/admin-web/`.",
-                depends_on=fe_build_deps,
-            )
-        )
+            add(GateStep("mp-checkjs", (npm, "--prefix", "clients/admin-web", "run", "test:mp-checkjs"),
+                         "Fix mini-program JS type check errors.", depends_on=fe_install_deps))
+            add(GateStep("mp-unit-tests", node_cmd,
+                         "Fix failing mini-program Node unit tests in `clients/admin-web/tests/`.", depends_on=fe_install_deps))
+            add(GateStep("mp-vitest", (npm, "--prefix", "clients/admin-web", "run", "test:vitest", "--", "--maxWorkers=4", *mp_vitest_tests),
+                         "Fix failing mini-program Vitest tests in `clients/admin-web/tests/`.", depends_on=fe_install_deps))
+        else:
+            for name, cmd, hint in (
+                ("fe-build", (py, "tools/build_console.py", "--skip-install"), "Fix lint/TypeScript/Vite build errors in `clients/admin-web/`."),
+                ("fe-arch", (npm, "--prefix", "clients/admin-web", "run", "test:arch"), "Fix frontend architecture boundary violations."),
+                ("fe-mp-checkjs", (npm, "--prefix", "clients/admin-web", "run", "test:mp-checkjs"), "Fix mini-program JS type check errors."),
+                ("fe-unit", (npm, "--prefix", "clients/admin-web", "run", "test:unit"), "Fix failing Node unit tests in `clients/admin-web/tests/`."),
+                ("fe-gates-and-parity", (npm, "--prefix", "clients/admin-web", "run", "test:vitest", "--", "--maxWorkers=4"), "Fix failing Vitest tests in `clients/admin-web/tests/`."),
+            ):
+                add(GateStep(name, cmd, hint, depends_on=fe_install_deps))
 
     if (want_all or scope.java) and not skip_maven:
         mvn_goal = ("clean", "verify") if is_l3 else ("test",)
-        mvn_deps = tuple(d for d in ("spotless-check", "fe-build") if d in scheduled)
+        mvn_deps = tuple(d for d in ("spotless-check", "verify-contracts", "fe-build") if d in scheduled)
         add(
             GateStep(
                 name="maven-verify" if is_l3 else "maven-test",
@@ -639,10 +688,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--cwd", default=str(ROOT), help="Repository/worktree directory (default: script repo root)")
     args = parser.parse_args(argv)
 
+    tools_dir = str(pathlib.Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from build_console import _node_modules_fresh
+
     cwd = pathlib.Path(args.cwd).resolve()
     changed = collect_changed_files(cwd, args.base)
     scope = classify_changes(changed)
-    has_fe_node_modules = (cwd / "clients" / "admin-web" / "node_modules" / "typescript" / "package.json").is_file()
+    has_fe_node_modules = _node_modules_fresh(cwd / "clients" / "admin-web")
     effective_tier = "l3" if args.full else args.tier
     plan = build_plan(
         scope,
@@ -652,6 +706,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         skip_maven=args.skip_maven,
         has_fe_node_modules=has_fe_node_modules,
         base_ref=args.base,
+        cwd=cwd,
     )
 
     print(f"[pre-pr] cwd={cwd}")

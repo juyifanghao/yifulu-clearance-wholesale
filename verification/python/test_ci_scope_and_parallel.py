@@ -52,6 +52,27 @@ class CiScopeClassifierTests(unittest.TestCase):
         self.assertFalse(d.run_mysql_it)
         self.assertFalse(d.run_docker_smoke)
 
+    def test_api_markdown_docs_are_scoped_while_generated_contracts_force_full(self) -> None:
+        d_md = ci_scope.classify_ci_scope(
+            ["docs/api/README.md", "docs/api/read-visibility.md", "docs/api/request-contracts.md"],
+            event_name="pull_request",
+        )
+        self.assertEqual(d_md.mode, "scoped_pr")
+        self.assertFalse(d_md.run_backend_unit)
+        self.assertFalse(d_md.run_frontend)
+        self.assertFalse(d_md.run_mysql_it)
+        self.assertFalse(d_md.run_docker_smoke)
+
+        for contract in ("docs/api/openapi.json", "docs/api/command-registry.json"):
+            d_contract = ci_scope.classify_ci_scope([contract], event_name="pull_request")
+            self.assertEqual(d_contract.mode, "full", f"Expected full for {contract}")
+            self.assertTrue(
+                d_contract.run_backend_unit
+                and d_contract.run_frontend
+                and d_contract.run_mysql_it
+                and d_contract.run_docker_smoke
+            )
+
     def test_pure_frontend_pr_runs_frontend_gate_only(self) -> None:
         d = ci_scope.classify_ci_scope(["clients/admin-web/src/pages/Products.tsx"], event_name="pull_request")
         self.assertEqual(d.mode, "scoped_pr")
@@ -69,9 +90,12 @@ class CiScopeClassifierTests(unittest.TestCase):
         self.assertFalse(d.run_mysql_it)
 
     def test_java_change_forces_full_four_gates(self) -> None:
-        d = ci_scope.classify_ci_scope(["market-case/src/main/java/com/yifulu/market/cases/OrderCases.java"], event_name="pull_request")
+        java_path = "market-case/src/main/java/com/yifulu/market/cases/OrderCases.java"
+        self.assertTrue(ci_scope._matches_any(java_path, ci_scope.JAVA_PREFIXES))
+        d = ci_scope.classify_ci_scope([java_path], event_name="pull_request")
         self.assertEqual(d.mode, "full")
         self.assertTrue(d.run_backend_unit and d.run_frontend and d.run_mysql_it and d.run_docker_smoke)
+        self.assertIn("Java/API/full-stack", d.reason)
 
 
 class ParallelPythonTestRunnerTests(unittest.TestCase):
