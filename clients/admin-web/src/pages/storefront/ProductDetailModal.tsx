@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
+import type { FlawHotspotDTO } from "../../generated/contracts";
 import {
   isListingUnavailableError,
   resolveListingUnavailableMessage,
@@ -314,6 +315,17 @@ export function ProductDetailModal({
     () => (isClearance ? formatClearanceDeadline(detail.expiresAt) : null),
     [detail.expiresAt, isClearance],
   );
+  const clearanceFlawHotspots = useMemo(
+    () =>
+      isClearance
+        ? ((
+            detail.disclosure as
+              | { flawHotspots?: ReadonlyArray<FlawHotspotDTO> | null }
+              | undefined
+          )?.flawHotspots ?? undefined)
+        : undefined,
+    [detail.disclosure, isClearance],
+  );
 
   return (
     <div className={`${SF_CONTAINER} space-y-4 pt-3`}>
@@ -382,13 +394,14 @@ export function ProductDetailModal({
         </div>
       ) : (
         <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-          <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-[360px_minmax(0,1fr)_250px]">
+          <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)_244px]">
             <ProductDetailGallery
               listingId={detail.id}
               category={detail.category}
               title={detail.title}
               images={images}
               resetSeq={loadedSeq}
+              flawHotspots={clearanceFlawHotspots}
             />
 
             <ProductDetailTradePanel
@@ -453,14 +466,16 @@ export function ProductDetailModal({
               onNotify={onNotify}
             />
 
-            <ProductDetailShopPanel
-              detail={detail}
-              shopLogoRef={shopLogoRef}
-              taxPolicy={shopTaxPolicy}
-              isClearance={isClearance}
-              pickupStores={pickupStores}
-              onOpenShop={onOpenShop}
-            />
+            <div className="lg:col-span-2 xl:col-span-1 [&>aside]:h-full">
+              <ProductDetailShopPanel
+                detail={detail}
+                shopLogoRef={shopLogoRef}
+                taxPolicy={shopTaxPolicy}
+                isClearance={isClearance}
+                pickupStores={pickupStores}
+                onOpenShop={onOpenShop}
+              />
+            </div>
           </div>
 
           <ProductDetailLowerTabs

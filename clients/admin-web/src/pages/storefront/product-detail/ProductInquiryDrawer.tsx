@@ -9,6 +9,7 @@ import {
   SF_BTN_GHOST,
   SF_BTN_PRIMARY,
   SF_INPUT,
+  SF_TEXTAREA,
   StorefrontDialog,
 } from "../StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
@@ -369,15 +370,15 @@ export function ProductInquiryDrawer({
                 {bidNote.length}/{maxBidNoteLength}
               </small>
             </span>
-            <input
-              type="text"
+            <textarea
+              rows={3}
               maxLength={maxBidNoteLength}
               value={bidNote}
               onChange={(e) => {
                 setDrawerError("");
                 setBidNote(e.target.value.slice(0, maxBidNoteLength));
               }}
-              className={SF_INPUT}
+              className={SF_TEXTAREA}
               placeholder="提货时间或采购说明"
             />
           </label>
@@ -509,15 +510,15 @@ export function ProductInquiryDrawer({
                 {visitNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
               </small>
             </span>
-            <input
-              type="text"
+            <textarea
+              rows={3}
               maxLength={MAX_INQUIRY_NOTE_LENGTH}
               value={visitNote}
               onChange={(e) => {
                 setDrawerError("");
                 setVisitNote(e.target.value);
               }}
-              className={SF_INPUT}
+              className={SF_TEXTAREA}
               placeholder="如：2人到场通电验货"
             />
           </label>
