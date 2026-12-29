@@ -12,21 +12,31 @@ import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
+import com.yifulu.market.trigger.LruRateLimiter;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.redisson.Redisson;
 import org.redisson.api.EvictionMode;
 import org.redisson.api.NameMapper;
 import org.redisson.api.RBucket;
+import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.Codec;
 import org.redisson.client.codec.StringCodec;
@@ -72,6 +82,7 @@ public class MarketCacheConfig implements CachingConfigurer {
     public static final int CATALOG_DETAIL_MAX_SIZE = 5_000;
     public static final int CATALOG_LIST_MAX_SIZE = 2_000;
     public static final String WECHAT_TOKEN_CACHE_NAME = "wechatAccessToken";
+    public static final String RATE_LIMIT_CACHE_NAME = "rateLimiter";
 
     private static final int REDISSON_THREADS = 4;
     private static final int REDISSON_NETTY_THREADS = 4;
@@ -259,9 +270,153 @@ public class MarketCacheConfig implements CachingConfigurer {
         return new RedissonWechatTokenStore(redissonClient, clock, degradedObserver);
     }
 
+    @Bean
+    @ConditionalOnBean(RedissonClient.class)
+    @ConditionalOnMissingBean(LruRateLimiter.RateLimitBackend.class)
+    LruRateLimiter.RateLimitBackend redissonRateLimitBackend(RedissonClient redissonClient) {
+        return createRedissonRateLimitBackend(redissonClient, this::recordDegraded);
+    }
+
+    public static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(RedissonClient redissonClient) {
+        return createRedissonRateLimitBackend(redissonClient, (op, cache, ex) -> {
+        });
+    }
+
+    public static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(
+            RedissonClient redissonClient, DegradedObserver degradedObserver) {
+        return new RedissonRateLimitBackend(redissonClient, degradedObserver);
+    }
+
     @FunctionalInterface
     public interface DegradedObserver {
         void onDegraded(String operation, String cacheName, RuntimeException ex);
+    }
+
+    /**
+     * 基于 Redisson Lua {@link RScript}（{@link StringCodec}）的分布式限流与防爆破后端。
+     * 所有业务键均先经过 SHA-256 哈希再拼接 Redis 键名，避免在 Redis 或降级日志中落入任何 IP/账号明文；
+     * 发生 Redis 异常时上报 {@code market.cache.degraded} 并抛出异常交由 {@link LruRateLimiter} Fail-Open 回退至本地桶。
+     */
+    static final class RedissonRateLimitBackend implements LruRateLimiter.RateLimitBackend {
+        private static final long MINUTE_WINDOW_TTL_MS = 120_000L;
+        private static final long SLIDING_TTL_PADDING_MS = 5_000L;
+
+        private static final String MINUTE_WINDOW_SCRIPT = """
+                local current = redis.call('INCR', KEYS[1])
+                if current == 1 then
+                    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+                end
+                return current
+                """;
+
+        private static final String SLIDING_RESERVE_SCRIPT = """
+                local cutoff = tonumber(ARGV[1])
+                local now = tonumber(ARGV[2])
+                local maxFailures = tonumber(ARGV[3])
+                local member = ARGV[4]
+                local ttlMs = tonumber(ARGV[5])
+                redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
+                if redis.call('ZCARD', KEYS[1]) >= maxFailures then
+                    return 0
+                end
+                redis.call('ZADD', KEYS[1], now, member)
+                redis.call('PEXPIRE', KEYS[1], ttlMs)
+                return 1
+                """;
+
+        private static final String SLIDING_RELEASE_SCRIPT = """
+                return redis.call('ZREM', KEYS[1], ARGV[1])
+                """;
+
+        private final RedissonClient redissonClient;
+        private final DegradedObserver degradedObserver;
+
+        RedissonRateLimitBackend(RedissonClient redissonClient, DegradedObserver degradedObserver) {
+            this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
+            this.degradedObserver = Objects.requireNonNull(degradedObserver, "degradedObserver");
+        }
+
+        @Override
+        public boolean tryAcquireMinuteWindow(
+                String bucketNamespace, String boundedKey, long epochMinute, int maxPerMinute) {
+            if (maxPerMinute <= 0) {
+                return false;
+            }
+            String key = "rl:m:" + bucketNamespace + ":" + epochMinute + ":" + sha256Hex(boundedKey);
+            try {
+                Long count = redissonClient.getScript(StringCodec.INSTANCE).eval(
+                        RScript.Mode.READ_WRITE,
+                        MINUTE_WINDOW_SCRIPT,
+                        RScript.ReturnType.INTEGER,
+                        List.<Object>of(key),
+                        Long.toString(MINUTE_WINDOW_TTL_MS));
+                if (count == null) {
+                    throw new IllegalStateException("Redis minute-window script returned null");
+                }
+                return count <= maxPerMinute;
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("acquire", RATE_LIMIT_CACHE_NAME, ex);
+                throw ex;
+            }
+        }
+
+        @Override
+        public LruRateLimiter.SlidingFailureBucket.Permit tryReserveFailureSlot(
+                String bucketNamespace, String boundedKey, long nowMs, long windowMs, int maxFailures) {
+            if (maxFailures <= 0) {
+                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
+            }
+            String key = "rl:f:" + bucketNamespace + ":" + sha256Hex(boundedKey);
+            long cutoffMs = nowMs - windowMs;
+            long ttlMs = windowMs + SLIDING_TTL_PADDING_MS;
+            String slotToken = nowMs + ":" + UUID.randomUUID();
+            Long reserved;
+            try {
+                reserved = redissonClient.getScript(StringCodec.INSTANCE).eval(
+                        RScript.Mode.READ_WRITE,
+                        SLIDING_RESERVE_SCRIPT,
+                        RScript.ReturnType.INTEGER,
+                        List.<Object>of(key),
+                        Long.toString(cutoffMs),
+                        Long.toString(nowMs),
+                        Integer.toString(maxFailures),
+                        slotToken,
+                        Long.toString(ttlMs));
+                if (reserved == null) {
+                    throw new IllegalStateException("Redis sliding-window reserve script returned null");
+                }
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("reserve", RATE_LIMIT_CACHE_NAME, ex);
+                throw ex;
+            }
+            if (reserved == 0L) {
+                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
+            }
+            return () -> releaseSlotQuietly(key, slotToken);
+        }
+
+        private void releaseSlotQuietly(String key, String slotToken) {
+            try {
+                redissonClient.getScript(StringCodec.INSTANCE).eval(
+                        RScript.Mode.READ_WRITE,
+                        SLIDING_RELEASE_SCRIPT,
+                        RScript.ReturnType.INTEGER,
+                        List.<Object>of(key),
+                        slotToken);
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("release", RATE_LIMIT_CACHE_NAME, ex);
+            }
+        }
+
+        private static String sha256Hex(String value) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256")
+                        .digest((value == null ? "unknown" : value).getBytes(StandardCharsets.UTF_8));
+                return HexFormat.of().formatHex(digest);
+            } catch (NoSuchAlgorithmException ex) {
+                throw new IllegalStateException("SHA-256 unavailable", ex);
+            }
+        }
     }
 
     /**

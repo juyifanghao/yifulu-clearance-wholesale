@@ -9,6 +9,7 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.trigger.ApiRateLimiters;
+import com.yifulu.market.trigger.LruRateLimiter;
 import com.yifulu.market.trigger.job.SchedulerHeartbeat;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
@@ -72,8 +73,9 @@ public class MarketConfiguration {
     }
 
     @Bean
-    ApiRateLimiters apiRateLimiters(Clock clock) {
-        return new ApiRateLimiters(clock);
+    ApiRateLimiters apiRateLimiters(
+            Clock clock, ObjectProvider<LruRateLimiter.RateLimitBackend> rateLimitBackendProvider) {
+        return new ApiRateLimiters(clock, rateLimitBackendProvider.getIfAvailable());
     }
 
     /**
