@@ -11,6 +11,7 @@ import {
 import {
   catalogImageIds,
   conditionLabelOf,
+  formatStorefrontDisplayTitle,
   isWholesaleMoqWaivable,
   itemUnitLabel,
   lowerWholesaleTierOf,
@@ -28,30 +29,30 @@ function resolveCompactCornerBadge(item: CatalogItem): {
   if (item.scene === "CLEARANCE") {
     return {
       label: item.saleMode === "TAKE_ALL" ? "尾货特卖" : "企业清仓",
-      className: "bg-[#E11D48]/92 text-white",
+      className: "bg-status-crimson/92 text-white",
     };
   }
   if (item.sellerType === "SELF_OPERATED") {
     return {
       label: "源头直采",
-      className: "bg-[#ff5a14]/88 text-white",
+      className: "bg-brand-storefront/90 text-white",
     };
   }
   if (item.sellerType === "FACTORY") {
     return {
       label: "源头厂货",
-      className: "bg-[#ff6a1a]/88 text-white",
+      className: "bg-brand-storefront-accent/90 text-white",
     };
   }
   if (item.category === "PACKAGING") {
     return {
       label: "爆款耗材",
-      className: "bg-[#f97316]/88 text-white",
+      className: "bg-status-warning-orange/90 text-white",
     };
   }
   return {
     label: "源头批发",
-    className: "bg-[#ff6614]/88 text-white",
+    className: "bg-brand-storefront-accent/90 text-white",
   };
 }
 
@@ -81,7 +82,7 @@ export function ProductCardGrid({
   return (
     <div
       data-testid="storefront-product-grid"
-      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
+      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
     >
       {items.map((item) => {
         const isWholesale = item.scene === "WHOLESALE";
@@ -121,6 +122,84 @@ export function ProductCardGrid({
         const isFavorited = Boolean(favoriteIds?.has(item.id));
         const imageId = catalogImageIds(item)[0];
         const productPath = buildStorefrontProductPath(item.id);
+        const displayTitle = formatStorefrontDisplayTitle(item.title, {
+          stripSelfOperatedPrefix: item.sellerType === "SELF_OPERATED",
+        });
+        const fulfillmentBadge =
+          item.fulfillmentMode === "SUPPLIER_DROPSHIP"
+            ? { label: "厂家代发", className: "bg-indigo-50 text-indigo-700" }
+            : item.fulfillmentMode === "COMPANY_WAREHOUSE" ||
+                (!item.fulfillmentMode && item.sellerType === "SELF_OPERATED")
+              ? {
+                  label: "自营仓现货",
+                  className: "bg-emerald-50 text-emerald-700",
+                }
+              : null;
+        const flawHotspotCount = !isWholesale
+          ? (item.disclosure?.flawHotspots?.length ?? 0)
+          : 0;
+        const stockText =
+          !sellability.soldOut && item.available > 0
+            ? !isWholesale && item.saleMode === "TAKE_ALL" && item.available === 1
+              ? "仅剩 1 整批"
+              : `现货 ${item.available} ${unit}`
+            : "";
+
+        const secondaryTags: Array<{
+          key: string;
+          label: string;
+          className: string;
+        }> = [];
+        if (fulfillmentBadge) {
+          secondaryTags.push({
+            key: "fulfillment",
+            label: fulfillmentBadge.label,
+            className: fulfillmentBadge.className,
+          });
+        }
+        if (flawHotspotCount > 0) {
+          secondaryTags.push({
+            key: "flaw-hotspots",
+            label: `${flawHotspotCount}处实拍打点`,
+            className: "bg-status-crimson-soft text-status-crimson",
+          });
+        }
+        if (freightModeTag) {
+          secondaryTags.push({
+            key: "freight",
+            label: freightModeTag,
+            className: "bg-status-warning-bg text-status-warning-ink",
+          });
+        }
+        if (lowerTier) {
+          secondaryTags.push({
+            key: "lower-tier",
+            label: `满${lowerTier.threshold}${unit} ¥${formatStorefrontYuan(lowerTier.unitPriceCents)}`,
+            className: "bg-brand-storefront-soft text-brand-storefront-deep",
+          });
+        }
+        if (hasMixedSupport) {
+          secondaryTags.push({
+            key: "mixed",
+            label: "支持混批",
+            className: "bg-brand-storefront-soft text-brand-storefront-deep",
+          });
+        }
+        if (isWholesale && hasPickup && moq > 1) {
+          secondaryTags.push({
+            key: "pickup",
+            label: "自提免邮",
+            className: "bg-brand-storefront-soft text-brand-storefront-deep",
+          });
+        }
+        if (!isWholesale && item.negotiable) {
+          secondaryTags.push({
+            key: "negotiable",
+            label: "可议价",
+            className: "bg-brand-storefront-soft text-brand-storefront-deep",
+          });
+        }
+        const visibleTags = secondaryTags.slice(0, 3);
 
         const subHighlight = isWholesale
           ? moq > 1
@@ -144,7 +223,7 @@ export function ProductCardGrid({
             className={`group flex flex-col overflow-hidden rounded-xl border border-[#eceef2] bg-white shadow-[0_2px_8px_rgba(15,23,42,0.04)] transition-all duration-200 ${
               sellability.soldOut
                 ? "opacity-70 grayscale-[30%]"
-                : "hover:-translate-y-0.5 hover:border-[#ffc4a3] hover:shadow-[0_10px_24px_rgba(255,80,0,0.10)]"
+                : "hover:-translate-y-0.5 hover:border-brand-storefront-border hover:shadow-[0_10px_24px_rgba(255,80,0,0.10)]"
             }`}
           >
             {/* ⑥ 明亮干净主图区 + 克制小角标 + 收藏星标 */}
@@ -181,8 +260,8 @@ export function ProductCardGrid({
                   }
                   className={`absolute top-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-full border backdrop-blur-xs transition-all ${
                     isFavorited
-                      ? "border-[#ffd0b5] bg-white/95 text-[#ff5000] shadow-xs"
-                      : "border-black/5 bg-white/80 text-ink-muted opacity-0 group-hover:opacity-100 hover:bg-white hover:text-[#ff5000]"
+                      ? "border-brand-storefront-border bg-white/95 text-brand-storefront shadow-xs"
+                      : "border-black/5 bg-white/80 text-ink-muted opacity-75 sm:opacity-65 group-hover:opacity-100 hover:bg-white hover:text-brand-storefront"
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -200,7 +279,7 @@ export function ProductCardGrid({
               )}
             </div>
 
-            {/* 底部清晰层级：完整品名 + 醒目批价 + 起批量/自提轻标签 */}
+            {/* 底部清晰层级：完整品名 + 醒目批价 + 起批量/库存与履约标签 */}
             <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
               <div className="space-y-1.5">
                 <StorefrontLink
@@ -209,7 +288,7 @@ export function ProductCardGrid({
                   className="line-clamp-2 min-h-[36px] w-full text-left text-[13px] leading-[18px] font-medium text-ink-storefront transition-colors group-hover:text-brand-storefront"
                   onPlainClick={() => onSelectProduct(item)}
                 >
-                  {item.title}
+                  {displayTitle}
                 </StorefrontLink>
 
                 <div className="flex items-baseline justify-between gap-1">
@@ -219,7 +298,7 @@ export function ProductCardGrid({
                     suffix={`/${unit}`}
                   />
                   {hasMultiSku && (
-                    <span className="shrink-0 rounded bg-[#fff4ee] px-1.5 py-0.5 text-[10px] font-medium text-[#e64a00]">
+                    <span className="shrink-0 whitespace-nowrap rounded bg-brand-storefront-soft px-1.5 py-0.5 text-[10px] font-medium text-brand-storefront-hover">
                       多规格
                     </span>
                   )}
@@ -229,40 +308,37 @@ export function ProductCardGrid({
                   <p
                     title={packagingHint}
                     data-testid="product-card-packaging"
-                    className="truncate rounded bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary"
+                    className="truncate rounded bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary"
                   >
                     {packagingHint}
                   </p>
                 )}
 
-                {/* 标题/价格下方克制轻属性行 */}
-                <div className="flex flex-wrap items-center gap-1 text-[11px] leading-tight text-ink-muted">
-                  <span className="truncate">{subHighlight}</span>
-                  {freightModeTag && (
-                    <span className="rounded bg-amber-50 px-1 py-0.5 text-[10px] font-medium text-amber-800">
-                      {freightModeTag}
+                <div className="flex items-center justify-between gap-1.5 text-[11px] leading-tight text-ink-muted">
+                  <span className="min-w-0 truncate">{subHighlight}</span>
+                  {stockText && (
+                    <span
+                      data-testid="product-card-stock"
+                      className="shrink-0 whitespace-nowrap font-medium text-ink-secondary tabular-nums"
+                    >
+                      {stockText}
                     </span>
                   )}
-                  {lowerTier && (
-                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
-                      {`满${lowerTier.threshold}${unit} ¥${formatStorefrontYuan(lowerTier.unitPriceCents)}`}
+                </div>
+
+                {/* 单行定高优先标签条（最多 3 枚，确保同行卡片严格等高） */}
+                <div
+                  data-testid="product-card-tags"
+                  className="flex h-[20px] items-center gap-1 overflow-hidden whitespace-nowrap"
+                >
+                  {visibleTags.map((tag) => (
+                    <span
+                      key={tag.key}
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] leading-none font-medium ${tag.className}`}
+                    >
+                      {tag.label}
                     </span>
-                  )}
-                  {hasMixedSupport && (
-                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
-                      支持混批
-                    </span>
-                  )}
-                  {isWholesale && hasPickup && moq > 1 && (
-                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
-                      自提免邮
-                    </span>
-                  )}
-                  {!isWholesale && item.negotiable && (
-                    <span className="rounded bg-[#fff5ee] px-1 py-0.5 text-[10px] font-medium text-[#c2410c]">
-                      可议价
-                    </span>
-                  )}
+                  ))}
                 </div>
               </div>
 
@@ -292,7 +368,7 @@ export function ProductCardGrid({
                   <button
                     type="button"
                     disabled={sellability.unpurchasable || addingId === item.id}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-[#ffd2b8] bg-[#fff5ee] px-2 py-0.5 text-[11px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2 py-0.5 text-[11px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
                     onClick={() => {
                       if (hasMultiSku) {
                         onSelectProduct(item);
@@ -315,7 +391,7 @@ export function ProductCardGrid({
                   <button
                     type="button"
                     disabled={sellability.unpurchasable}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#E11D48] transition-colors hover:bg-[#E11D48] hover:text-white disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-rose-200 bg-status-crimson-soft px-2 py-0.5 text-[11px] font-semibold text-status-crimson transition-colors hover:bg-status-crimson hover:text-white disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
                     onClick={() =>
                       onSelectProduct(item, item.negotiable ? "bid" : undefined)
                     }

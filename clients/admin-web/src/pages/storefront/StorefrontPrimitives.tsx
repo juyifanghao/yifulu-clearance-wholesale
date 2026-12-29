@@ -38,8 +38,8 @@ export const SF_BTN_LG = `${SF_BTN_BASE} h-11 px-5 text-sm`;
 
 export const SF_BTN_PRIMARY = `${SF_BTN_MD} bg-brand-storefront text-white shadow-xs hover:bg-brand-storefront-hover`;
 export const SF_BTN_PRIMARY_SM = `${SF_BTN_SM} bg-brand-storefront text-white shadow-xs hover:bg-brand-storefront-hover`;
-export const SF_BTN_BUY_NOW = `${SF_BTN_LG} bg-gradient-to-r from-[#ff6a00] to-brand-storefront text-white shadow-sm hover:from-brand-storefront hover:to-brand-storefront-deep`;
-export const SF_BTN_ADD_CART = `${SF_BTN_LG} border border-brand-storefront-border bg-brand-storefront-soft text-brand-storefront hover:bg-[#ffe8dc]`;
+export const SF_BTN_BUY_NOW = `${SF_BTN_LG} bg-gradient-to-r from-brand-storefront-accent to-brand-storefront text-white shadow-sm hover:from-brand-storefront hover:to-brand-storefront-deep`;
+export const SF_BTN_ADD_CART = `${SF_BTN_LG} border border-brand-storefront-border bg-brand-storefront-soft text-brand-storefront hover:bg-brand-storefront-soft-hover`;
 export const SF_BTN_OUTLINE = `${SF_BTN_MD} border border-line-strong bg-surface text-ink-storefront hover:border-brand-storefront hover:text-brand-storefront`;
 export const SF_BTN_OUTLINE_SM = `${SF_BTN_SM} border border-line-strong bg-surface text-ink-storefront hover:border-brand-storefront hover:text-brand-storefront`;
 export const SF_BTN_GHOST = `${SF_BTN_MD} border border-transparent bg-canvas-storefront text-ink-secondary hover:bg-line hover:text-ink-storefront`;

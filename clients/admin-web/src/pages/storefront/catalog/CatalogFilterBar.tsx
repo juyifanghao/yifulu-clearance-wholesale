@@ -29,7 +29,7 @@ export function CatalogFilterBar({
   visibleCategories,
   sellerFilterOptions,
   scene,
-  sceneCounts,
+  sceneCounts: _sceneCounts,
   selectedCategory,
   sellerFilter,
   appliedKeyword,
@@ -433,7 +433,7 @@ export function CatalogFilterBar({
             <div className="flex items-center gap-3 text-ink-muted">
               <span>
                 共 <strong className="text-ink-storefront">{filteredCount}</strong>{" "}
-                款{scene === "ALL" && sceneCounts.all !== filteredCount ? "" : ""}
+                款
               </span>
               <button
                 type="button"

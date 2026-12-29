@@ -946,7 +946,7 @@ describe("Issues #587, #588, #604 & #611: Responsive layout, ShopView retry/favo
 
     const bentoRow = screen.getByTestId("hero-bento-row");
     expect(bentoRow.className).toContain("lg:grid-cols-3");
-    expect(bentoRow.className).toContain("xl:grid-cols-[224px_");
+    expect(bentoRow.className).toContain("xl:grid-cols-[246px_");
 
     const rail = screen.getByLabelText("快捷工具栏");
     expect(rail.className).toContain("w-[64px]");

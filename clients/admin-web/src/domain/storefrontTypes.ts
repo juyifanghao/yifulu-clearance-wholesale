@@ -1,8 +1,9 @@
 import type { BuyerOrderBucket as CanonicalBuyerOrderBucket } from "./buyerOrderView";
 import type {
-  TimelineEntryResponseDTO,
+  FlawHotspotDTO,
   InvoiceDocumentResponseDTO,
   MerchantTaxPolicyDTO,
+  TimelineEntryResponseDTO,
 } from "../generated/contracts";
 import type { HealthStatus, MarketScene, SellerType } from "../types";
 
@@ -160,9 +161,11 @@ export interface WholesaleTierItem {
 }
 
 export interface ClearanceAssetItem {
+  assetRef?: string | null;
   name: string;
   quantity: number;
   unit: string;
+  allocatedPriceCents?: number | null;
 }
 
 export interface ClearanceDisclosureView {
@@ -172,8 +175,11 @@ export interface ClearanceDisclosureView {
   publicLocation?: string;
   images?: string[];
   imageUrls?: string[];
+  flawHotspots?: FlawHotspotDTO[] | null;
   handoverTerms?: string;
   afterSalesTerms?: string;
+  ownershipDeclaration?: string | null;
+  policyVersion?: string | null;
 }
 
 export interface MixedPolicyView {

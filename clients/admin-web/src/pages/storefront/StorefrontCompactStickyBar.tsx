@@ -148,18 +148,18 @@ export const StorefrontCompactStickyBar = forwardRef<
               className="h-full w-full object-cover"
             />
           </span>
-          <strong className="text-[18px] leading-none font-extrabold tracking-tight text-[#ff5000]">
+          <strong className="text-[18px] leading-none font-extrabold tracking-tight text-brand-storefront">
             {BRAND.brandName}
           </strong>
         </button>
 
-        {/* 中间：双核搜索框（2px solid #FF5500 橙色描边胶囊框 + 频道切换头 + 搜索 + 以图找货） */}
+        {/* 中间：双核搜索框（品牌橙描边矩形搜索框 + 频道切换头 + 搜索提交） */}
         <div
           ref={searchWrapRef}
           className="relative min-w-0 flex-1 max-w-[680px]"
         >
           <form
-            className="flex h-10 items-center gap-1 rounded-full border-2 border-[#FF5500] bg-white pr-1 pl-1.5 transition-shadow focus-within:shadow-[0_0_0_3px_rgba(255,85,0,0.12)]"
+            className="flex h-10 items-center gap-1 rounded-[12px] border-2 border-brand-storefront bg-white pr-1 pl-1.5 transition-shadow focus-within:shadow-[0_0_0_3px_rgba(255,80,0,0.12)]"
             onSubmit={(e) => {
               setSceneMenuOpen(false);
               setHistoryOpen(false);
@@ -173,7 +173,7 @@ export const StorefrontCompactStickyBar = forwardRef<
                   aria-label="切换搜索频道"
                   aria-haspopup="listbox"
                   aria-expanded={sceneMenuOpen}
-                  className="inline-flex h-7.5 items-center gap-1 rounded-full px-2.5 text-dense font-semibold text-ink-storefront transition-colors hover:bg-[#fff4ec] hover:text-[#ff5500]"
+                  className="inline-flex h-7.5 items-center gap-1 rounded-[9px] px-2.5 text-dense font-semibold text-ink-storefront transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                   onClick={() => {
                     setHistoryOpen(false);
                     setSceneMenuOpen((open) => !open);
@@ -183,7 +183,7 @@ export const StorefrontCompactStickyBar = forwardRef<
                   <ChevronDown
                     size={13}
                     className={`text-ink-muted transition-transform duration-150 ${
-                      sceneMenuOpen ? "rotate-180 text-[#ff5500]" : ""
+                      sceneMenuOpen ? "rotate-180 text-brand-storefront" : ""
                     }`}
                     aria-hidden="true"
                   />
@@ -205,8 +205,8 @@ export const StorefrontCompactStickyBar = forwardRef<
                           aria-selected={active}
                           className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left transition-colors ${
                             active
-                              ? "bg-[#fff4ec] font-bold text-[#ff5500]"
-                              : "font-medium text-ink-secondary hover:bg-canvas-subtle hover:text-[#ff5500]"
+                              ? "bg-brand-storefront-soft font-bold text-brand-storefront"
+                              : "font-medium text-ink-secondary hover:bg-canvas-subtle hover:text-brand-storefront"
                           }`}
                           onClick={() => {
                             onSceneChange(code);
@@ -274,7 +274,7 @@ export const StorefrontCompactStickyBar = forwardRef<
 
             <button
               type="submit"
-              className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-full bg-gradient-to-r from-[#ff6a00] to-[#ff5000] px-4 text-dense font-bold text-white shadow-xs transition-opacity hover:opacity-95"
+              className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-[9px] bg-gradient-to-r from-brand-storefront-accent to-brand-storefront px-4 text-dense font-bold text-white shadow-xs transition-opacity hover:opacity-95"
             >
               <Search size={13} aria-hidden="true" />
               搜索
@@ -340,7 +340,7 @@ export const StorefrontCompactStickyBar = forwardRef<
           {capabilities.clearanceEnabled && (
             <button
               type="button"
-              className="hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-dense font-medium text-ink-secondary transition-colors hover:bg-[#fff4ec] hover:text-[#ff5000] md:inline-flex"
+              className="hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-dense font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront md:inline-flex"
               onClick={() => onOpenBuyerCenter("quotes")}
             >
               <Handshake size={15} aria-hidden="true" />
@@ -350,7 +350,7 @@ export const StorefrontCompactStickyBar = forwardRef<
 
           <button
             type="button"
-            className="hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-dense font-medium text-ink-secondary transition-colors hover:bg-[#fff4ec] hover:text-[#ff5000] sm:inline-flex"
+            className="hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-dense font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront sm:inline-flex"
             onClick={() => onOpenBuyerCenter("orders")}
           >
             <FileText size={15} aria-hidden="true" />
@@ -359,7 +359,7 @@ export const StorefrontCompactStickyBar = forwardRef<
 
           <button
             type="button"
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#ffc7ad] bg-[#fff4ee] px-3.5 text-dense font-bold text-[#ff5000] transition-colors hover:border-[#ff8c4d] hover:bg-[#ffe8dc]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-3.5 text-dense font-bold text-brand-storefront transition-colors hover:border-brand-storefront hover:bg-brand-storefront-soft-hover"
             onClick={onOpenCart}
           >
             <ShoppingCart size={15} strokeWidth={2.2} aria-hidden="true" />
@@ -367,7 +367,7 @@ export const StorefrontCompactStickyBar = forwardRef<
             {cartCount > 0 && (
               <span
                 data-testid="compact-cart-count"
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ff5000] px-1.5 text-[11px] leading-none font-extrabold text-white"
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-storefront px-1.5 text-[11px] leading-none font-extrabold text-white"
               >
                 {cartCount > 99 ? "99+" : cartCount}
               </span>

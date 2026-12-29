@@ -80,14 +80,34 @@ export function sortPickupPoints(points: PickupPointItem[] | undefined | null): 
 }
 
 const DEFAULT_CATEGORY_NAMES: Record<string, string> = {
-  GENERAL: "日用百货",
-  HARDWARE: "五金工具",
-  APPAREL: "服装鞋帽",
   OFFICE: "办公文具",
+  CLEAN: "个护家清",
+  GENERAL: "日用百货",
+  APPLIANCE: "家电数码",
+  APPAREL: "服装鞋帽",
   PACKAGING: "包装耗材",
-  EQUIPMENT: "商用设备",
+  LOGISTICS: "物流仓储",
+  FURNITURE: "办公家具",
+  HARDWARE: "五金工具",
+  SAFETY: "劳保防护",
   DISPLAY: "展示陈列",
+  EQUIPMENT: "商用设备",
 };
+
+const SELF_OPERATED_TITLE_PREFIX_RE =
+  /^(?:【聚方自营】|\[聚方自营\]|聚方好货自营[\s·・\-—]+|聚方自营[\s·・\-—]+)/u;
+
+export function formatStorefrontDisplayTitle(
+  title: string,
+  options?: { stripSelfOperatedPrefix?: boolean },
+): string {
+  const trimmed = (title ?? "").trim();
+  if (!trimmed || options?.stripSelfOperatedPrefix === false) {
+    return trimmed;
+  }
+  const stripped = trimmed.replace(SELF_OPERATED_TITLE_PREFIX_RE, "").trim();
+  return stripped || trimmed;
+}
 
 const CONDITION_LABELS: Record<string, string> = {
   NEW_OVERSTOCK: "全新尾货",
