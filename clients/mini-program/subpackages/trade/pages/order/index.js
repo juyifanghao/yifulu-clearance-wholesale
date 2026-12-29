@@ -909,11 +909,6 @@ Page({
     this.setData({ docVisible: false, docOpen: false, orderDocOpen: false });
   },
 
-  copyDocumentText() {
-    if (!this.data.docCopyText) return;
-    ui.copyText(this.data.docCopyText, "已复制采购订单确认单");
-  },
-
   goAfterSales() {
     if (!this.data.orderId) return;
     ui.go(routes.ROUTES.AFTERSALES + "?orderId=" + encodeURIComponent(this.data.orderId));

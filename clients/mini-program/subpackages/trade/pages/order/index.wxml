@@ -121,8 +121,8 @@
         </view>
       </view>
 
-      <!-- 包裹物流与确认收货 -->
-      <view wx:if="{{shipments.length > 0}}" class="jf-card od-card">
+      <!-- 包裹物流与确认收货（自提单已展示核销码大卡时隐藏重复包裹卡） -->
+      <view wx:if="{{shipments.length > 0 && !(primaryPickupCode && order.isPickup)}}" class="jf-card od-card">
         <view class="od-card-title">履约包裹 ({{shipments.length}})</view>
         <view wx:for="{{shipments}}" wx:key="id" class="od-parcel-item">
           <view class="flex-between">
@@ -195,14 +195,17 @@
           <text class="font-bold">¥{{order.totalText}}</text>
         </view>
         <view wx:if="{{order.refundedCents > 0}}" class="od-sum-row flex-between">
-          <text class="text-price">已退金额 / 子资产退差</text>
+          <text class="text-price">已退金额</text>
           <text class="text-price font-bold">-¥{{order.refundedText}}</text>
         </view>
         <view wx:if="{{order.state === 'CLOSED' && order.netInvoiceableCents <= 0}}" class="jf-notice-bar">
           <text>订单已全额退款，无可开票金额</text>
         </view>
         <view class="od-sum-total flex-between">
-          <text class="font-bold">可开票实付净额</text>
+          <view class="flex-row od-sum-total-label">
+            <text class="font-bold">实付金额</text>
+            <text wx:if="{{order.refundedCents > 0}}" class="text-3 od-sum-refund-tag">含退款扣减</text>
+          </view>
           <jf-price cents="{{order.netInvoiceableCents}}" size="lg" />
         </view>
         <view class="od-meta-rows">
@@ -228,13 +231,13 @@
         class="btn-soft-orange flex-1"
         hover-class="tap-scale"
         bindtap="goAfterSales"
-      >申请售后 / 子资产退差</button>
+      >申请售后</button>
       <button
         wx:if="{{order.paymentState === 'PAID'}}"
         class="btn-emerald flex-1"
         hover-class="tap-scale"
         bindtap="goInvoices"
-      >{{invoice && invoice.state === 'ISSUED' ? '查看13%专票' : '开具13%净额专票'}}</button>
+      >{{invoice && invoice.state === 'ISSUED' ? '查看发票' : '申请开票'}}</button>
     </view>
   </view>
 
@@ -258,8 +261,6 @@
         <view class="od-doc-meta">状态：{{orderDoc.orderStateText || docData.orderStateText}} / {{orderDoc.paymentStateText || docData.paymentStateText}}</view>
         <view class="od-doc-meta">交付：{{orderDoc.deliveryMethodText || docData.deliveryMethodText}} · {{orderDoc.freightSummaryText || docData.freightSummaryText}}</view>
         <view class="od-doc-meta">税票：{{orderDoc.taxPromiseSummary || docData.taxPromiseSummary}}</view>
-        <view wx:if="{{orderDoc.disclosureAckDigest}}" class="od-doc-meta">瑕疵知情确认留痕：{{orderDoc.disclosureAckDigest}}</view>
-        <view wx:if="{{orderDoc.antiCounterfeitSha256}}" class="od-doc-meta">防伪核验摘要（SHA-256）：{{orderDoc.antiCounterfeitSha256}}</view>
         <view class="divider" style="margin: 14rpx 0;"></view>
         <view wx:for="{{docData.lines}}" wx:key="lineId" class="od-doc-line flex-between">
           <text class="flex-1 ellipsis-1">{{item.title}} ×{{item.quantity}}</text>

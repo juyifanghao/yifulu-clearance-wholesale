@@ -38,13 +38,11 @@
           value="{{buyerOrgName}}"
           bindinput="onOrgNameInput"
         />
-        <button class="btn-soft-orange btn-sm" disabled="{{busy || loading}}" bindtap="refreshSheet">重算</button>
       </view>
     </view>
 
     <!-- 纸质报批单主体卡 -->
     <view wx:if="{{sheet}}" class="ap-paper tnum">
-      <view class="ap-stamp">未锁库试算</view>
       <view class="ap-paper-title">《企业采购预算报批单》</view>
       <view class="ap-paper-sub">单号：{{sheet.sheetNo}}</view>
 
@@ -95,7 +93,7 @@
         {{sheet.mixedBatchNote}}
       </view>
 
-      <!-- 账税严格守恒汇总区 -->
+      <!-- 金额汇总区 -->
       <view class="ap-summary">
         <view class="ap-sum-row flex-between">
           <text class="text-2">商品货款</text>
@@ -130,7 +128,7 @@
       </view>
 
       <view class="ap-disclaimer">
-        注：本单据为只读未锁库预算试算，不预占库存与锁定成交价，最终金额以正式提交订单时服务端权威结算为准。
+        报价当日有效，实际运费以下单地址为准
       </view>
     </view>
 
@@ -144,8 +142,8 @@
 
     <!-- 吸底双按钮 -->
     <view wx:if="{{sheet}}" class="fixed-bottom-bar flex-between">
-      <button class="btn-soft-orange flex-1" hover-class="tap-scale" bindtap="copySummary">一键复制报批摘要</button>
-      <button class="btn-primary-orange flex-1" hover-class="tap-scale" open-type="share">转发微信给老板签批</button>
+      <button class="btn-soft-orange flex-1" hover-class="tap-scale" bindtap="copySummary">复制文字版</button>
+      <button class="btn-primary-orange flex-1" hover-class="tap-scale" open-type="share">发微信给领导审批</button>
     </view>
   </view>
 </view>

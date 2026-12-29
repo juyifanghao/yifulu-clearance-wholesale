@@ -114,14 +114,9 @@ Page({
     swiperIndex: 0,
     fallbackImage: "/assets/flagship/prod-paper.png",
 
-    specSummary: "",
-    specGroups: [],
     siblingList: [],
     hasMultiSku: false,
     mixedText: "",
-    packagingText: "",
-    sampleText: "",
-    expiresText: "",
     paramRows: [],
 
     // 批发阶梯拖拽引擎状态
@@ -134,24 +129,16 @@ Page({
     qtyHint: "",
     cartHint: "",
     unitText: "件",
-    nextTier: null,
-    tierDiff: 0,
-    nextTierPrice: "",
-    nextTierThreshold: 0,
-    atBestTier: false,
     canMinus: false,
     canPlus: false,
     canSubmit: false,
     canAddToCart: false,
     clearanceActionDisabled: false,
-    activeUnitPriceText: "0.00",
-    estSubtotalText: "0.00",
     tierList: [],
 
-    // 清仓瑕疵点位与子资产
+    // 清仓瑕疵点位与批内明细
     hotspots: [],
     hasHotspots: false,
-    hotspotCount: 0,
     activeHotspotIndex: 0,
     activeHotspot: null,
     defectSummary: "",
@@ -160,10 +147,8 @@ Page({
     assetCount: 0,
     hasAssetAllocation: false,
     totalAllocatedText: "",
-    assetConserved: false,
     countdownText: "",
     countdownUrgent: false,
-    countdownExpired: false,
 
     // 自提与店铺
     pickupPoints: [],
@@ -171,6 +156,9 @@ Page({
     cartCount: 0,
     isFavorite: false,
     favBusy: false,
+
+    // 自营保障说明抽屉
+    guaranteeSheetOpen: false,
 
     // 清仓议价 / 预约看货双 Tab 抽屉
     clearanceSheetOpen: false,
@@ -296,7 +284,7 @@ Page({
       const sliderMax =
         available >= sliderMin ? Math.min(available, Math.max(sliderMin, desiredMax)) : sliderMin;
 
-      // 清仓瑕疵点位与子资产分摊
+      // 清仓瑕疵点位与批内明细折算
       const flaw = detailModel.normalizeFlawHotspots(raw.disclosure, raw);
       const clampedHotspots = flaw.hotspots.map((h) =>
         Object.assign({}, h, {
@@ -341,7 +329,6 @@ Page({
           quickChips: isWholesale ? buildQuickChips(raw, decorated) : [],
           hotspots: clampedHotspots,
           hasHotspots: flaw.hasHotspots,
-          hotspotCount: flaw.hotspotCount,
           activeHotspotIndex: 0,
           activeHotspot: clampedHotspots[0] || null,
           defectSummary: flaw.defectSummary,
@@ -350,10 +337,8 @@ Page({
           assetCount: assetView.assetCount,
           hasAssetAllocation: assetView.hasAllocation,
           totalAllocatedText: assetView.totalAllocatedText,
-          assetConserved: assetView.conserved,
           countdownText: countdown.text,
           countdownUrgent: countdown.urgent,
-          countdownExpired: countdown.expired,
           bidMinCents: bidBounds.minCents,
           bidMaxCents: bidBounds.maxCents,
           bidStepCents: bidBounds.stepCents,
@@ -490,18 +475,11 @@ Page({
       qtyHint: qtyState.qtyHint,
       cartHint: qtyState.cartHint,
       unitText: qtyState.unitText,
-      nextTier: qtyState.nextTier,
-      tierDiff: qtyState.tierDiff,
-      nextTierPrice: qtyState.nextTierPrice,
-      nextTierThreshold: qtyState.nextTierThreshold,
-      atBestTier: qtyState.atBestTier,
       canMinus: qtyState.canMinus,
       canPlus: qtyState.canPlus,
       canSubmit: qtyState.canSubmit,
       canAddToCart: qtyState.canAddToCart,
       clearanceActionDisabled: qtyState.clearanceActionDisabled,
-      activeUnitPriceText: qtyState.activeUnitPriceText,
-      estSubtotalText: qtyState.estSubtotalText,
       sliderQty: clampedSlider,
     });
   },
@@ -768,6 +746,21 @@ Page({
     });
   },
 
+  openGuaranteeSheet() {
+    this.setData({ guaranteeSheetOpen: true });
+  },
+
+  closeGuaranteeSheet() {
+    this.setData({ guaranteeSheetOpen: false });
+  },
+
+  onGuaranteePopupVisibleChange(e) {
+    const visible = Boolean(e && e.detail && e.detail.visible);
+    if (!visible && this.data.guaranteeSheetOpen) {
+      this.closeGuaranteeSheet();
+    }
+  },
+
   // 清仓议价 & 到仓看货抽屉
   openClearanceSheet(e) {
     const blocked = detailModel.clearanceUnavailableToast(this.data.item);
@@ -807,8 +800,6 @@ Page({
       sheetError: "",
     });
   },
-
-  noop() {},
 
   onBidSliderChanging(e) {
     const now = Date.now();

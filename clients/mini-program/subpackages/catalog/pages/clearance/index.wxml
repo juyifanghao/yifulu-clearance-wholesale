@@ -6,15 +6,15 @@
     <view class="cl-sell-row">
       <view class="cl-sell-item">
         <text class="cl-sell-dot">●</text>
-        <text>实拍瑕疵验货</text>
+        <text>实拍验货</text>
       </view>
       <view class="cl-sell-item">
         <text class="cl-sell-dot">●</text>
-        <text>在线议价锁库</text>
+        <text>在线议价</text>
       </view>
       <view class="cl-sell-item">
         <text class="cl-sell-dot">●</text>
-        <text>单台子资产退差</text>
+        <text>单件破损可退差</text>
       </view>
     </view>
   </view>
@@ -65,7 +65,7 @@
     <view
       wx:for="{{items}}"
       wx:key="id"
-      class="cl-card"
+      class="cl-card {{item.soldOut ? 'cl-card-soldout' : ''}}"
       hover-class="tap-scale"
       hover-stay-time="70"
       data-id="{{item.id}}"
@@ -91,7 +91,7 @@
 
         <view class="cl-card-tags">
           <text wx:if="{{item.hotspotCount > 0}}" class="tag-red">实拍瑕疵点位 {{item.hotspotCount}} 处</text>
-          <text wx:if="{{item.assetCount > 0}}" class="tag-indigo">含 {{item.assetCount}} 项子资产</text>
+          <text wx:if="{{item.assetCount > 0}}" class="tag-indigo">含 {{item.assetCount}} 项明细</text>
           <text wx:if="{{item.canNegotiate}}" class="tag-emerald">支持议价</text>
           <text wx:if="{{item.canInspect}}" class="tag-outline">支持看货</text>
         </view>
@@ -102,7 +102,7 @@
           <view class="cl-price-slot">
             <jf-price intText="{{item.priceInt}}" decText="{{item.priceDec}}" unit="{{item.unitText}}" size="md" />
           </view>
-          <view class="cl-cta-btn">查瑕疵 &amp; 议价</view>
+          <view class="cl-cta-btn">{{item.canNegotiate ? '看实拍 / 议价' : '看实拍 / 购买'}}</view>
         </view>
       </view>
     </view>

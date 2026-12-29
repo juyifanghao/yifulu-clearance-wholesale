@@ -69,11 +69,13 @@ Page({
     {
       loggedIn: false,
       invoiceProfiles: [],
+      invoiceProfileIndex: 0,
       selectedInvoiceProfileId: "",
       selectedInvoiceTitle: "",
+      purchasePurposeIndex: 0,
+      purchasePurposeLabel: "企业采购",
       buyerRemark: "",
       disclosureHighlight: false,
-      quoteRequiresAckHint: false,
       discountText: "0.00",
       totalPartsInt: "0",
       totalPartsDec: ".00",
@@ -286,11 +288,17 @@ Page({
       const profiles = await api.all("invoiceProfiles");
       if (this._unloaded) return;
       const active = (profiles || []).filter((p) => p && p.state === "ACTIVE");
-      const first = active[0] || null;
+      const currentId = this.data.selectedInvoiceProfileId;
+      const matchedIdx = currentId
+        ? active.findIndex((p) => p.id === currentId)
+        : -1;
+      const chosenIdx = matchedIdx >= 0 ? matchedIdx : 0;
+      const chosen = active[chosenIdx] || null;
       this.setData({
         invoiceProfiles: active,
-        selectedInvoiceProfileId: this.data.selectedInvoiceProfileId || (first ? first.id : ""),
-        selectedInvoiceTitle: first ? first.title : "",
+        invoiceProfileIndex: chosenIdx,
+        selectedInvoiceProfileId: chosen ? chosen.id : "",
+        selectedInvoiceTitle: chosen ? chosen.title : "",
       });
     } catch (ignored) {}
   },
@@ -423,18 +431,35 @@ Page({
     this.scheduleAutoPreview();
   },
 
-  pickPurchasePurpose(e) {
-    const val = e.currentTarget.dataset.value || "ENTERPRISE_PROCUREMENT";
-    this.setData({ purchasePurpose: val });
+  onPurchasePurposePickerChange(e) {
+    const idx = Number((e && e.detail && e.detail.value) || 0);
+    const opts = this.data.purchasePurposeOptions || [];
+    const hit = opts[idx] || opts[0] || null;
+    this.setData({
+      purchasePurposeIndex: hit ? opts.indexOf(hit) : 0,
+      purchasePurpose: (hit && hit.value) || "ENTERPRISE_PROCUREMENT",
+      purchasePurposeLabel: (hit && hit.label) || "企业采购",
+    });
   },
 
-  pickInvoiceProfile(e) {
-    const id = e.currentTarget.dataset.id || "";
-    const hit = (this.data.invoiceProfiles || []).find((p) => p.id === id) || null;
+  _setInvoiceProfileIndex(idx) {
+    const list = this.data.invoiceProfiles || [];
+    const hit = idx >= 0 ? list[idx] || null : null;
     this.setData({
+      invoiceProfileIndex: idx >= 0 ? idx : 0,
       selectedInvoiceProfileId: hit ? hit.id : "",
       selectedInvoiceTitle: hit ? hit.title : "",
     });
+  },
+
+  pickInvoiceProfile(e) {
+    const id = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) || "";
+    const list = this.data.invoiceProfiles || [];
+    this._setInvoiceProfileIndex(list.findIndex((p) => p && p.id === id));
+  },
+
+  onInvoiceProfilePickerChange(e) {
+    this._setInvoiceProfileIndex(Number((e && e.detail && e.detail.value) || 0));
   },
 
   onRemarkInput(e) {

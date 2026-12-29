@@ -72,9 +72,8 @@
           </button>
         </view>
         <view class="ws-banner-tags">
-          <text wx:if="{{item.moqBadge}}" class="banner-pill">{{item.moqBadge}}</text>
-          <text wx:if="{{sampleText}}" class="banner-pill banner-pill-gold">{{sampleText}}</text>
-          <text wx:if="{{packagingText}}" class="banner-pill">{{packagingText}}</text>
+          <text class="banner-pill">{{item.moqBadge || ('1' + unitText + '起批')}}<text wx:if="{{item.stockText}}"> · {{item.stockText}}</text></text>
+          <text wx:if="{{item.referenceBaseUnitPriceText}}" class="ws-banner-ref">折合 {{item.referenceBaseUnitPriceText}}</text>
         </view>
       </view>
 
@@ -312,31 +311,13 @@
             <text class="cl-meta-v tnum {{countdownUrgent ? 'text-price font-bold' : ''}}">{{countdownText}}</text>
           </view>
         </view>
-
-        <!-- 快捷打开议价/看货抽屉入口 -->
-        <view class="cl-action-pills">
-          <button
-            class="btn-reset cl-action-pill cl-pill-bid"
-            hover-class="tap-scale"
-            hover-stay-time="70"
-            data-tab="bid"
-            bindtap="openClearanceSheet"
-          >发起整批议价</button>
-          <button
-            class="btn-reset cl-action-pill cl-pill-visit"
-            hover-class="tap-scale"
-            hover-stay-time="70"
-            data-tab="visit"
-            bindtap="openClearanceSheet"
-          >预约到仓看货</button>
-        </view>
       </view>
 
-      <!-- 整批实物子资产清单卡 -->
+      <!-- 批内包含明细卡 -->
       <view wx:if="{{assetCount > 0}}" class="jf-card detail-card">
         <view class="flex-between" style="margin-bottom: 12rpx;">
-          <text class="jf-section-title" style="font-size: 28rpx;">实物子资产清单（共 {{assetCount}} 项）</text>
-          <text wx:if="{{assetConserved}}" class="tag-emerald">总价守恒校验通过</text>
+          <text class="jf-section-title" style="font-size: 28rpx;">批内包含明细（共 {{assetCount}} 项）</text>
+          <text class="asset-head-hint">单件破损可退差价</text>
         </view>
         <view class="asset-list">
           <view wx:for="{{assetRows}}" wx:key="key" class="asset-row">
@@ -348,16 +329,16 @@
               </view>
             </view>
             <view wx:if="{{item.hasAllocatedPrice}}" class="asset-alloc tnum">
-              <text class="asset-alloc-label">分摊净值</text>
+              <text class="asset-alloc-label">折算单价</text>
               <text class="asset-alloc-val">¥{{item.allocatedPriceText}}</text>
             </view>
           </view>
         </view>
         <view wx:if="{{hasAssetAllocation}}" class="asset-total-bar tnum">
-          <text>子资产分摊合计</text>
+          <text>明细折算合计</text>
           <text class="font-bold">¥{{totalAllocatedText}}</text>
         </view>
-        <view class="asset-note">签收后支持单台子资产部分退差，免退整车。</view>
+        <view class="asset-note">签收后单件破损可退差价，免退整批。</view>
       </view>
     </block>
 
@@ -399,41 +380,10 @@
       </view>
     </view>
 
-    <view class="jf-card detail-card guarantee-card">
-      <view class="guarantee-head">
-        <view class="guarantee-badge">自营保障</view>
-        <text class="guarantee-title">聚方自营 · 采购与开票履约保障</text>
-      </view>
-      <view class="guarantee-list">
-        <view class="guarantee-item">
-          <view class="guarantee-dot"></view>
-          <view class="guarantee-copy">
-            <text class="guarantee-item-title">13% 数电专票直开</text>
-            <text class="guarantee-item-desc">订单实付完成后支持在线提交企业税号抬头，由江西聚方好智能科技有限公司开具正规数电专票/普票。</text>
-          </view>
-        </view>
-        <view class="guarantee-item">
-          <view class="guarantee-dot"></view>
-          <view class="guarantee-copy">
-            <text class="guarantee-item-title">阶梯批采与零买拿样</text>
-            <text class="guarantee-item-desc">系统按采购量实时匹配阶梯批价，同仓混批商品满额自动豁免单品起批量。</text>
-          </view>
-        </view>
-        <view class="guarantee-item">
-          <view class="guarantee-dot"></view>
-          <view class="guarantee-copy">
-            <text class="guarantee-item-title">自营仓配与免运费自提</text>
-            <text class="guarantee-item-desc">支持快递/专线直发，或预约南昌自营中心仓凭 8 位提货码免运费当面核销自提。</text>
-          </view>
-        </view>
-        <view class="guarantee-item">
-          <view class="guarantee-dot"></view>
-          <view class="guarantee-copy">
-            <text class="guarantee-item-title">实拍溯源与售后保障</text>
-            <text class="guarantee-item-desc">正品直供破损包赔；清仓物资按实拍披露锚点透明交接，支持按子资产明细协商退差。</text>
-          </view>
-        </view>
-      </view>
+    <view class="jf-card detail-card guarantee-strip" hover-class="tap-fade" hover-stay-time="70" bindtap="openGuaranteeSheet">
+      <view class="guarantee-badge">自营保障</view>
+      <text class="guarantee-strip-txt flex-1 ellipsis-1">13%专票 · 阶梯批价 · 双仓自提 · 破损包退</text>
+      <t-icon name="chevron-right" size="30rpx" color="#8F959E" />
     </view>
 
     <view class="bottom-spacer"></view>
@@ -475,21 +425,24 @@
           <t-icon name="shop" size="40rpx" color="#59606C" />
           <text class="bar-txt">店铺</text>
         </view>
-        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" data-tab="bid" bindtap="openClearanceSheet">
-          <t-icon name="chat-bubble" size="40rpx" color="#4B44E0" />
-          <text class="bar-txt">议价</text>
-        </view>
-        <view class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" data-tab="visit" bindtap="openClearanceSheet">
+        <view wx:if="{{item.supportsInspection !== false}}" class="bar-icon-btn" hover-class="tap-fade" hover-stay-time="70" data-tab="visit" bindtap="openClearanceSheet">
           <t-icon name="calendar" size="40rpx" color="#059669" />
           <text class="bar-txt">看货</text>
         </view>
       </view>
       <view class="bar-actions">
         <button
-          class="btn-indigo bar-btn flex-1"
+          wx:if="{{item.negotiable !== false}}"
+          class="btn-soft-indigo bar-btn"
+          disabled="{{busy || clearanceActionDisabled}}"
+          data-tab="bid"
+          bindtap="openClearanceSheet"
+        >在线议价</button>
+        <button
+          class="btn-indigo bar-btn"
           disabled="{{busy || !canSubmit || clearanceActionDisabled}}"
           bindtap="buyNow"
-        >{{clearanceActionDisabled ? '暂不可锁单' : isTakeAll ? '整批立即锁单' : '立即采购'}}</button>
+        >{{clearanceActionDisabled ? '暂不可锁单' : '立即购买'}}</button>
       </view>
     </view>
 
@@ -501,7 +454,7 @@
       bindvisible-change="onClearancePopupVisibleChange"
     >
       <view class="cl-sheet-panel">
-        <view class="flex-between" style="margin-bottom: 18rpx;">
+        <view class="flex-between cl-sheet-head">
           <view class="flex-1">
             <view class="sheet-title">{{clearanceTab === 'bid' ? '在线整批议价' : '预约到仓看货'}}</view>
             <view class="sheet-sub ellipsis-1">{{item.title}}</view>
@@ -547,7 +500,7 @@
             <view class="bargain-box tnum">
               <view class="flex-between">
                 <text class="text-2" style="font-size: 24rpx;">挂牌 ¥{{item.priceText}} → 目标出价</text>
-                <text class="bargain-bid-val">¥{{bargain.calcBidMetrics(item.priceCents, bidCents).savedCents >= 0 ? pricing.formatYuan(bidCents) : item.priceText}}</text>
+                <text class="bargain-bid-val">¥{{pricing.formatYuan(bidCents)}}</text>
               </view>
               <slider
                 wx:if="{{bidMaxCents > bidMinCents}}"
@@ -563,9 +516,8 @@
                 bindchanging="onBidSliderChanging"
                 bindchange="onBidSliderChange"
               />
-              <view class="flex-between bargain-metrics">
-                <text class="text-2">{{bargain.calcBidMetrics(item.priceCents, bidCents).discountText}} · 直省 ¥{{bargain.calcBidMetrics(item.priceCents, bidCents).savedText}}</text>
-                <text class="prob-pill prob-{{bargain.calcBidMetrics(item.priceCents, bidCents).probLevel}}">成交率 {{bargain.calcBidMetrics(item.priceCents, bidCents).probPct}}% · {{bargain.calcBidMetrics(item.priceCents, bidCents).probLabel}}</text>
+              <view class="bargain-metrics">
+                <text class="bargain-discount-pill">{{bargain.formatBidHint(item.priceCents, bidCents)}}</text>
               </view>
             </view>
 
@@ -662,6 +614,62 @@
             >{{busy ? '提交中...' : '提交到仓看货预约'}}</button>
           </block>
         </block>
+      </view>
+    </t-popup>
+
+    <!-- ============ 自营采购与开票履约保障抽屉 ============ -->
+    <t-popup
+      visible="{{guaranteeSheetOpen}}"
+      placement="bottom"
+      prevent-scroll-through="{{true}}"
+      bindvisible-change="onGuaranteePopupVisibleChange"
+    >
+      <view class="cl-sheet-panel">
+        <view class="flex-between cl-sheet-head">
+          <view class="guarantee-head guarantee-head-sheet">
+            <view class="guarantee-badge">自营保障</view>
+            <text class="guarantee-title">聚方自营 · 采购与开票履约保障</text>
+          </view>
+          <button
+            class="btn-reset sheet-close-btn"
+            hover-class="tap-fade"
+            hover-stay-time="70"
+            bindtap="closeGuaranteeSheet"
+          >
+            <t-icon name="close" size="34rpx" color="#59606C" />
+          </button>
+        </view>
+        <view class="guarantee-list">
+          <view class="guarantee-item">
+            <view class="guarantee-dot"></view>
+            <view class="guarantee-copy">
+              <text class="guarantee-item-title">13% 数电专票直开</text>
+              <text class="guarantee-item-desc">订单实付完成后支持在线提交企业税号抬头，由江西聚方好智能科技有限公司开具正规数电专票/普票。</text>
+            </view>
+          </view>
+          <view class="guarantee-item">
+            <view class="guarantee-dot"></view>
+            <view class="guarantee-copy">
+              <text class="guarantee-item-title">阶梯批采与零买拿样</text>
+              <text class="guarantee-item-desc">系统按采购量实时匹配阶梯批价，同仓混批商品满额自动豁免单品起批量。</text>
+            </view>
+          </view>
+          <view class="guarantee-item">
+            <view class="guarantee-dot"></view>
+            <view class="guarantee-copy">
+              <text class="guarantee-item-title">自营仓配与免运费自提</text>
+              <text class="guarantee-item-desc">支持快递/专线直发，或预约南昌自营中心仓凭 8 位提货码免运费当面核销自提。</text>
+            </view>
+          </view>
+          <view class="guarantee-item">
+            <view class="guarantee-dot"></view>
+            <view class="guarantee-copy">
+              <text class="guarantee-item-title">实拍溯源与售后保障</text>
+              <text class="guarantee-item-desc">正品直供破损包赔；清仓物资按实拍披露锚点透明交接，支持单件破损退差价。</text>
+            </view>
+          </view>
+        </view>
+        <button class="btn-primary-orange btn-block guarantee-ack-btn" bindtap="closeGuaranteeSheet">知道了</button>
       </view>
     </t-popup>
 

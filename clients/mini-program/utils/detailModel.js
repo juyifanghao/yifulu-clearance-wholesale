@@ -570,7 +570,7 @@ function normalizeFlawHotspots(disclosure, rawItem) {
 }
 
 /**
- * 构建清仓整批实物子资产清单与分摊净值视图（整数分计算与总价守恒校验）。
+ * 构建清仓批内包含明细与折算单价视图（整数分计算与总价一致性校验）。
  * @param {any[]} assets
  * @param {number} listingPriceCents
  */
@@ -596,7 +596,7 @@ function buildAssetAllocationView(assets, listingPriceCents) {
     return {
       key: String((asset && asset.assetRef) || idx),
       index: idx + 1,
-      name: String((asset && asset.name) || "实物子资产").trim(),
+      name: String((asset && asset.name) || "批内明细项").trim(),
       quantity: qty,
       unit,
       assetRef: String((asset && asset.assetRef) || "").trim(),

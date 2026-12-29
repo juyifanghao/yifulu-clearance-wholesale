@@ -72,20 +72,6 @@
   overflow: hidden;
 }
 
-.ap-stamp {
-  position: absolute;
-  top: 22rpx;
-  right: 20rpx;
-  padding: 6rpx 14rpx;
-  border: 2rpx solid var(--red-price);
-  border-radius: 8rpx;
-  color: var(--red-price);
-  font-size: 20rpx;
-  font-weight: 800;
-  transform: rotate(8deg);
-  opacity: 0.78;
-}
-
 .ap-paper-title {
   font-size: 34rpx;
   font-weight: 800;
