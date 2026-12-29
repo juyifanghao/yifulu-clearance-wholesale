@@ -47,8 +47,6 @@ import {
   SF_BTN_GHOST_SM,
   SF_BTN_OUTLINE_SM,
   SF_CONTAINER,
-  SF_SPINNER,
-  SF_STATE_BOX,
 } from "./StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { buildBuyerOrderHash } from "./storefrontRouting";
@@ -609,11 +607,33 @@ export function BuyerCenterView({
           )}
 
           {loading && (
-            <div className={SF_STATE_BOX}>
-              <div className={SF_SPINNER} />
-              <p className="text-console text-ink-muted">
-                正在同步订单与单据…
-              </p>
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="正在加载…"
+              data-testid="buyer-center-loading-skeleton"
+              className="space-y-3.5"
+            >
+              <span className="sr-only">正在加载…</span>
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="animate-pulse overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
+                >
+                  <div className="flex items-center justify-between border-b border-line bg-canvas-subtle px-4 py-3">
+                    <div className="h-4 w-36 rounded bg-canvas-muted" />
+                    <div className="h-5 w-20 rounded-full bg-canvas-muted" />
+                  </div>
+                  <div className="space-y-2.5 p-4">
+                    <div className="h-4 w-3/4 rounded bg-canvas-muted" />
+                    <div className="h-3.5 w-1/2 rounded bg-canvas-muted" />
+                  </div>
+                  <div className="flex items-center justify-between border-t border-line bg-canvas-subtle/60 px-4 py-2.5">
+                    <div className="h-4 w-28 rounded bg-canvas-muted" />
+                    <div className="h-7 w-24 rounded-lg bg-canvas-muted" />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
@@ -654,6 +674,7 @@ export function BuyerCenterView({
                 capabilities={capabilities}
                 onOpenProductById={onOpenProductById}
                 onOpenShop={onOpenShop}
+                onBackToMarket={onBackToMarket}
                 onReorder={onReorder}
                 onNotify={onNotify}
               />
@@ -696,6 +717,7 @@ export function BuyerCenterView({
                 onLoadMore={() => void afterSalesQuery.fetchNextPage()}
                 onReload={refreshActiveTab}
                 onOpenOrder={handleOpenOrder}
+                onBackToOrders={() => onTabChange("orders")}
                 onNotify={onNotify}
               />
             ) : activeTab === "addresses" ? (

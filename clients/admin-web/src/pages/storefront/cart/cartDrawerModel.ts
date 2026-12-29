@@ -3,6 +3,7 @@ import type {
   CartMerchantGroup,
   CartMixedProgress,
   CartView,
+  CatalogItem,
   CheckoutSelection,
 } from "../storefrontTypes";
 import {
@@ -437,4 +438,51 @@ export function buildClearInvalidPatch(
     listingId: l.listingId,
     quantity: 0,
   }));
+}
+
+/**
+ * 从已缓存的商城列表筛选空进货单快捷加购候选商品（仅限在售批发单规格商品，按足迹优先最多 4 款）。
+ */
+export function selectEmptyCartQuickAddCandidates(
+  cachedItems: ReadonlyArray<CatalogItem>,
+  footprintIds: ReadonlyArray<string>,
+  limit = 4,
+): CatalogItem[] {
+  if (cachedItems.length === 0 || limit <= 0) return [];
+  const spuCounts = new Map<string, number>();
+  for (const item of cachedItems) {
+    if (item.spuId) {
+      const key = `${item.merchantId}:${item.spuId}`;
+      spuCounts.set(key, (spuCounts.get(key) ?? 0) + 1);
+    }
+  }
+  const eligible = cachedItems.filter(
+    (item) =>
+      item.availability === "AVAILABLE" &&
+      item.available > 0 &&
+      item.scene === "WHOLESALE" &&
+      (!item.spuId || spuCounts.get(`${item.merchantId}:${item.spuId}`) === 1),
+  );
+  if (eligible.length === 0) return [];
+
+  const eligibleById = new Map(eligible.map((item) => [item.id, item]));
+  const picked: CatalogItem[] = [];
+  const pickedIds = new Set<string>();
+
+  for (const id of footprintIds) {
+    if (picked.length >= limit) break;
+    const hit = eligibleById.get(id);
+    if (hit && !pickedIds.has(hit.id)) {
+      pickedIds.add(hit.id);
+      picked.push(hit);
+    }
+  }
+  for (const item of eligible) {
+    if (picked.length >= limit) break;
+    if (!pickedIds.has(item.id)) {
+      pickedIds.add(item.id);
+      picked.push(item);
+    }
+  }
+  return picked;
 }

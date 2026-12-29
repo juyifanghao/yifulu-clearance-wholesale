@@ -72,6 +72,7 @@ interface BuyerFrequentItemsTabProps {
   capabilities?: StorefrontCapabilities;
   onOpenProductById: (listingId: string) => void;
   onOpenShop: (merchantId: string) => void;
+  onBackToMarket?: () => void;
   onReorder: (
     entries: Array<{ listingId: string; quantity: number }>,
   ) => Promise<void>;
@@ -83,6 +84,7 @@ export function BuyerFrequentItemsTab({
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   onOpenProductById,
   onOpenShop,
+  onBackToMarket,
   onReorder,
   onNotify,
 }: BuyerFrequentItemsTabProps) {
@@ -263,9 +265,27 @@ export function BuyerFrequentItemsTab({
       ) : frequentQuery.error && items.length === 0 ? null : items.length ===
         0 ? (
         <div className={SF_STATE_BOX}>
-          <p className="text-console font-semibold text-ink-primary">
+          <h3 className="text-base font-bold text-ink-storefront">
             暂无常购商品
+          </h3>
+          <p className="max-w-md text-dense text-ink-muted">
+            完成采购下单的商品会自动沉淀至常购清单，方便按历史采购价与规格一键复购补货
           </p>
+          <button
+            type="button"
+            className={SF_BTN_PRIMARY_SM}
+            onClick={() => {
+              if (onBackToMarket) {
+                onBackToMarket();
+                return;
+              }
+              if (typeof window !== "undefined") {
+                window.location.hash = "#market";
+              }
+            }}
+          >
+            去逛商城选品
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
