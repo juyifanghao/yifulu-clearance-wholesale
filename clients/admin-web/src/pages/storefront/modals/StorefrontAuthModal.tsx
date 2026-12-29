@@ -292,7 +292,7 @@ export function StorefrontAuthModal({
       closeLabel="关闭登录窗口"
       maxWidthClass="max-w-md"
     >
-      <div className="space-y-4 overflow-y-auto p-5">
+      <div className="space-y-4 overflow-y-auto bg-surface p-5">
         {promptText && <div className={SF_ALERT_NOTICE}>{promptText}</div>}
 
         <div className="flex items-center gap-3">
@@ -307,15 +307,15 @@ export function StorefrontAuthModal({
             {effectiveCapabilities.wholesaleEnabled &&
             effectiveCapabilities.clearanceEnabled
               ? factoryEnabled
-                ? `${BRAND.brandName} · 源头批发清仓网`
-                : `${BRAND.brandName} · 自营批发清仓网`
+                ? `${BRAND.brandName} · 源头批发 · 企业清仓`
+                : `${BRAND.brandName} · 自营直采 · 企业清仓`
               : effectiveCapabilities.wholesaleEnabled
                 ? selfOpOnly
-                  ? `${BRAND.brandName} · 自营批发采购网`
+                  ? `${BRAND.brandName} · 自营直采批发商城`
                   : factoryEnabled
-                    ? `${BRAND.brandName} · 源头批发采购网`
-                    : `${BRAND.brandName} · 优选批发采购网`
-                : `${BRAND.brandName} · 企业清仓专场`}
+                    ? `${BRAND.brandName} · 源头工厂批发市场`
+                    : `${BRAND.brandName} · 优选批发商城`
+                : `${BRAND.brandName} · 企业撤场清仓专场`}
           </strong>
         </div>
 
@@ -351,10 +351,10 @@ export function StorefrontAuthModal({
               <Tabs.Tab
                 value="login"
                 disabled={submitting}
-                className={`h-8 rounded-lg text-dense font-semibold transition-colors ${
+                className={`h-8 rounded-lg text-dense font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-storefront/25 ${
                   effectiveMode === "login"
                     ? "bg-surface text-brand-storefront shadow-xs"
-                    : "text-ink-muted hover:text-ink-storefront"
+                    : "bg-transparent text-ink-muted hover:text-ink-storefront"
                 }`}
               >
                 会员登录
@@ -362,10 +362,10 @@ export function StorefrontAuthModal({
               <Tabs.Tab
                 value="register"
                 disabled={submitting}
-                className={`h-8 rounded-lg text-dense font-semibold transition-colors ${
+                className={`h-8 rounded-lg text-dense font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-storefront/25 ${
                   effectiveMode === "register"
                     ? "bg-surface text-brand-storefront shadow-xs"
-                    : "text-ink-muted hover:text-ink-storefront"
+                    : "bg-transparent text-ink-muted hover:text-ink-storefront"
                 }`}
               >
                 免费注册
@@ -405,7 +405,7 @@ export function StorefrontAuthModal({
           <label className="block space-y-1">
             <span className="text-dense font-medium text-ink-secondary">
               {effectiveMode === "register"
-                ? "设置登录密码（8位以上，至少两种字符组合） *"
+                ? "设置登录密码（8位以上，至少含字母/数字/符号中两种） *"
                 : "登录密码 *"}
             </span>
             <div className="relative">
@@ -426,7 +426,7 @@ export function StorefrontAuthModal({
                 className={`${SF_INPUT} pr-9`}
                 placeholder={
                   effectiveMode === "register"
-                    ? "8位以上字母数字组合"
+                    ? "8位以上，至少两种字符组合"
                     : "输入登录密码"
                 }
               />

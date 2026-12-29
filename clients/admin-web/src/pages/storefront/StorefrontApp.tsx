@@ -16,6 +16,7 @@ import {
 } from "react-router-dom";
 import { createHashRouterWindow } from "../../app/AppWorkspaceHelpers";
 import { resolveMerchantEntry } from "../../domain/merchantEntry";
+import { useStorefrontPortalHomeQuery } from "../../queries/storefrontQueries";
 import {
   SESSION_CLEARED_EVENT,
   SESSION_EXPIRED_EVENT,
@@ -248,6 +249,10 @@ function StorefrontAppInner({
     onOpenCartDrawer: handleOpenCartDrawer,
     onNotify,
   });
+
+  const portalHomeQuery = useStorefrontPortalHomeQuery(pageView === "market");
+  const portalHome = portalHomeQuery.data ?? null;
+  const heroLoading = data.catalogLoading;
 
   useEffect(() => {
     if (user || !storefrontApi.hasSessionToken()) {
@@ -648,10 +653,8 @@ function StorefrontAppInner({
     <div
       data-testid="storefront-page-shell"
       data-hero-seamless={heroSeamless ? "true" : "false"}
-      className={`flex min-h-screen flex-col bg-[#F8FAFC] font-sans text-ink-storefront ${
-        heroSeamless
-          ? "bg-[linear-gradient(180deg,#FF5000_0%,#FF620F_150px,#FF883D_310px,#FFDCC2_480px,#F8FAFC_640px)]"
-          : ""
+      className={`flex min-h-screen flex-col bg-canvas font-sans text-ink-storefront ${
+        heroSeamless ? "sf-hero-seamless-bg" : ""
       }`}
     >
       <StorefrontHeader
@@ -735,6 +738,8 @@ function StorefrontAppInner({
         categoriesLoaded={data.categoriesLoaded}
         allItems={data.allItems}
         filteredItems={filteredItems}
+        portalHome={portalHome}
+        heroLoading={heroLoading}
         catalogLoading={data.catalogLoading}
         catalogError={data.catalogError}
         catalogHasMore={data.catalogHasMore}

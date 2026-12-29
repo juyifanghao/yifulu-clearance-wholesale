@@ -10,6 +10,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { BRAND } from "../../../generated/brand";
+import type { PortalHomeResponseDTO } from "../../../generated/contracts";
 import { ArrowUp, FileText, Handshake, ShoppingCart } from "lucide-react";
 import {
   isListingUnavailableError,
@@ -407,6 +408,8 @@ export interface StorefrontMainViewProps {
   categoriesLoaded?: boolean;
   allItems: CatalogItem[];
   filteredItems: CatalogItem[];
+  portalHome?: PortalHomeResponseDTO | null;
+  heroLoading?: boolean;
   catalogLoading: boolean;
   catalogError: string;
   catalogHasMore?: boolean;
@@ -475,6 +478,8 @@ export function StorefrontMainView({
   categoriesLoaded = false,
   allItems,
   filteredItems,
+  portalHome = null,
+  heroLoading = false,
   catalogLoading,
   catalogError,
   catalogHasMore = false,
@@ -531,6 +536,8 @@ export function StorefrontMainView({
       categoriesLoaded={categoriesLoaded}
       allItems={allItems}
       filteredItems={filteredItems}
+      portalHome={portalHome}
+      heroLoading={heroLoading}
       loading={catalogLoading}
       error={catalogError}
       hasMore={catalogHasMore}
@@ -682,7 +689,7 @@ export function StorefrontMainView({
         >
           <button
             type="button"
-            className="relative flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
+            className="relative flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
             onClick={onOpenCart}
           >
             <ShoppingCart size={18} strokeWidth={1.9} />
@@ -696,7 +703,7 @@ export function StorefrontMainView({
 
           <button
             type="button"
-            className="flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
+            className="flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
             onClick={() => onOpenBuyerCenter("orders")}
           >
             <FileText size={18} strokeWidth={1.9} />
@@ -706,7 +713,7 @@ export function StorefrontMainView({
           {capabilities.clearanceEnabled && (
             <button
               type="button"
-              className="flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
+              className="flex flex-col items-center justify-center gap-1 border-b border-[#f1f3f5] px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
               onClick={() => onOpenBuyerCenter("quotes", "ALL", "quotes")}
             >
               <Handshake size={18} strokeWidth={1.9} />
@@ -716,7 +723,7 @@ export function StorefrontMainView({
 
           <button
             type="button"
-            className="flex flex-col items-center justify-center gap-1 px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-[#fff4ee] hover:text-brand-storefront"
+            className="flex flex-col items-center justify-center gap-1 px-1.5 py-3 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           >
             <ArrowUp size={18} strokeWidth={1.9} />
@@ -734,15 +741,15 @@ export function StorefrontMainView({
               {BRAND.brandName} ·{" "}
               {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
                 ? factoryEnabled
-                  ? "源头批发 & 企业清仓"
-                  : "自营直采 & 企业清仓"
+                  ? "源头批发 · 企业清仓"
+                  : "自营直采 · 企业清仓"
                 : capabilities.wholesaleEnabled
                   ? selfOpOnly
                     ? "自营直采批发商城"
                     : factoryEnabled
                       ? "源头工厂批发市场"
                       : "优选批发商城"
-                  : "企业清仓交易市场"}
+                  : "企业撤场清仓专场"}
             </strong>
             <p className="text-caption">
               © {BRAND.legalEntityName} · 客服电话：{BRAND.supportPhone}

@@ -37,6 +37,7 @@ import type {
   NativePrepayResponseDTO,
   PaymentOrderResponseDTO,
   PaymentReferenceRequestDTO,
+  PortalHomeResponseDTO,
   ResolveApiPathResponse,
 } from "../generated/contracts";
 import type { CategoryOption, HealthStatus } from "../types";
@@ -162,6 +163,10 @@ export const buyerClient = {
     return buyerRequest<
       Array<CategoryResponseDTO & Pick<CategoryOption, "scenes">>
     >(`/api/categories${query}`);
+  },
+
+  loadPortalHome(signal?: AbortSignal): Promise<PortalHomeResponseDTO> {
+    return buyerRequest("/api/portal/home", { signal });
   },
 
   async loadCatalogPage(

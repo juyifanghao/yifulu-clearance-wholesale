@@ -24,6 +24,7 @@ import {
 import type {
   BuyerAddressResponseDTO,
   BuyerFavoriteListResponseDTO,
+  PortalHomeResponseDTO,
 } from "../generated/contracts";
 import { RUNTIME_HEALTH_QUERY_KEY, useAppQueryClient } from "../hooks/useAppQueryClient";
 import { buyerClient, type CatalogQueryParams } from "../services/buyerClient";
@@ -145,6 +146,20 @@ export function useStorefrontCategoriesQuery(scene?: string) {
       queryKey: queryKeys.buyer.resource(null, "categories", { scene }),
       queryFn: () => buyerClient.loadCategories(scene),
       staleTime: 60_000,
+    },
+    queryClient,
+  );
+}
+
+export function useStorefrontPortalHomeQuery(enabled = true) {
+  const queryClient = useAppQueryClient();
+  return useQuery<PortalHomeResponseDTO>(
+    {
+      queryKey: queryKeys.buyer.resource(null, "portal-home"),
+      enabled,
+      queryFn: ({ signal }) => buyerClient.loadPortalHome(signal),
+      staleTime: 30_000,
+      retry: false,
     },
     queryClient,
   );

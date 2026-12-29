@@ -266,7 +266,8 @@ describe("Storefront 1688-style Homepage Redesign", () => {
 
     // 等待商品流渲染
     const productGrid = await screen.findByTestId("storefront-product-grid");
-    expect(productGrid.className).toContain("xl:grid-cols-6");
+    expect(productGrid.className).toContain("xl:grid-cols-5");
+    expect(productGrid.className).toContain("2xl:grid-cols-6");
 
     // ① 顶栏：Logo 与 14px 下拉菜单居左，右侧无竖线双层图标矩阵 + 实时角标（Top 3 已下线伪“以图找货”入口）
     const heroHeader = screen.getByTestId("storefront-hero-header");
@@ -280,20 +281,21 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     expect(screen.queryByRole("button", { name: "以图找货" })).toBeNull();
     expect(await screen.findByLabelText("进货单共 3 件")).toBeTruthy();
 
-    // ② 左侧双列 8 行紧凑分类导航（无多余「全部分类」标题行、无个位数 SKU 统计、16 项、36px 行高、14px 字号）
+    // ② 左侧双列紧凑分类导航（无多余「全部分类」标题行、无个位数 SKU 统计、按已启用类目去重 + 全部货源、零滚动条、13px 不截断）
     const categoryAside = screen.getByLabelText("全部分类导航");
     expect(categoryAside.className).toContain("xl:h-[332px]");
+    expect(categoryAside.className).toContain("overflow-hidden");
     expect(within(categoryAside).queryByText("全部分类")).toBeNull();
     expect(within(categoryAside).queryByText(/^\d+款$/)).toBeNull();
-    expect(within(categoryAside).queryByText("全部货源")).toBeNull();
+    expect(within(categoryAside).getByText("全部货源")).toBeTruthy();
     const categoryButtons = within(categoryAside).getAllByRole("button");
-    expect(categoryButtons).toHaveLength(16);
+    expect(categoryButtons).toHaveLength(8);
     expect(categoryButtons[0].className).toContain("h-[36px]");
-    expect(categoryButtons[0].className).toContain("text-[14px]");
+    expect(categoryButtons[0].className).toContain("text-[13px]");
     expect(within(categoryAside).getByText("日用百货")).toBeTruthy();
-    expect(within(categoryAside).getByText("清洁收纳")).toBeTruthy();
-    expect(within(categoryAside).getByText("仓储货架")).toBeTruthy();
-    expect(within(categoryAside).getByText("数码办公")).toBeTruthy();
+    expect(within(categoryAside).getByText("五金工具")).toBeTruthy();
+    expect(within(categoryAside).getByText("展示陈列")).toBeTruthy();
+    expect(within(categoryAside).queryByText("清洁收纳")).toBeNull();
 
     // ③ 100% 全宽置顶主横幅（含 5 张场景方卡）+ 下层 332px 5 列等高榜单
     const fullBanner = screen.getByTestId("hero-fullwidth-banner");
@@ -389,9 +391,7 @@ describe("Storefront 1688-style Homepage Redesign", () => {
     // 1. 外层父容器铺设多色标平滑渐变，红框 header 透明、非 sticky、无边框无阴影
     const pageShell = screen.getByTestId("storefront-page-shell");
     expect(pageShell.getAttribute("data-hero-seamless")).toBe("true");
-    expect(pageShell.className).toContain(
-      "bg-[linear-gradient(180deg,#FF5000_0%,#FF620F_150px,#FF883D_310px,#FFDCC2_480px,#F8FAFC_640px)]",
-    );
+    expect(pageShell.className).toContain("sf-hero-seamless-bg");
 
     const heroHeader = screen.getByTestId("storefront-hero-header");
     expect(heroHeader.className).toContain("bg-transparent");
@@ -480,11 +480,11 @@ describe("Storefront 1688-style Homepage Redesign", () => {
 
     // 未登录右侧采购工作台：无四个 0、无商家入驻双橙按钮、三列价值点 + 唯一主按钮「立即登录」
     const workbench = screen.getByLabelText("买家快捷工作台");
-    expect(within(workbench).getByText("欢迎来到聚方好货采购工作台")).toBeTruthy();
+    expect(within(workbench).getByText("欢迎来到聚方好货")).toBeTruthy();
     expect(within(workbench).queryByText("0")).toBeNull();
     expect(within(workbench).queryByText("工厂/批发商免费入驻")).toBeNull();
     const valueProps = within(workbench).getByTestId("workbench-value-props");
-    expect(valueProps.className).toContain("bg-[#FFF7F2]");
+    expect(valueProps.className).toContain("bg-brand-storefront-soft");
     expect(within(valueProps).getByText("阶梯批价")).toBeTruthy();
     expect(within(valueProps).getByText("议价看货")).toBeTruthy();
     expect(within(valueProps).getByText("免邮自提")).toBeTruthy();

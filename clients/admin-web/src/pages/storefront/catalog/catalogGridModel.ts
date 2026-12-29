@@ -1,4 +1,10 @@
+import type {
+  PortalHomeResponseDTO,
+  PortalHomeResponseDTOKingkongCategoryDTO,
+} from "../../../generated/contracts";
 import type { CategoryOption, SellerType } from "../../../types";
+import { BRAND } from "../../../generated/brand";
+import { isDirectPublicMediaUrl } from "../../../services/buyerClient";
 import {
   computeSceneCounts,
   resolveVisibleSellerFilterOptions,
@@ -20,82 +26,197 @@ import {
 
 export type CatalogSellerFilter = StorefrontSellerFilter;
 
+export type HeroCategoryIconKey =
+  | "OFFICE"
+  | "CLEAN"
+  | "GENERAL"
+  | "APPLIANCE"
+  | "APPAREL"
+  | "PACKAGING"
+  | "LOGISTICS"
+  | "FURNITURE"
+  | "HARDWARE"
+  | "SAFETY"
+  | "DISPLAY"
+  | "EQUIPMENT"
+  | "ALL"
+  | "CUSTOM";
+
 export interface HeroCategoryShortcut {
   id: string;
   label: string;
   categoryCode: string;
-  iconKey:
-    | "GENERAL"
-    | "CLEANING"
-    | "HARDWARE"
-    | "SAFETY"
-    | "APPAREL"
-    | "WORKWEAR"
-    | "OFFICE"
-    | "STORE_SUPPLY"
-    | "PACKAGING"
-    | "CRATE"
-    | "EQUIPMENT"
-    | "KITCHEN"
-    | "DISPLAY"
-    | "RACK"
-    | "SECURITY"
-    | "DIGITAL_OFFICE"
-    | "CUSTOM";
+  iconKey: HeroCategoryIconKey;
 }
 
-/** 首页左侧双列 8 行紧凑分类导航（16 项、36px 行高、零 SKU 计数，锁定 330px 与右侧榜单严丝合缝等高） */
+const MAX_HERO_CATEGORY_CELLS = 16;
+const MAX_HERO_CORE_CATEGORIES = MAX_HERO_CATEGORY_CELLS - 1;
+
+const ALL_CATEGORIES_SHORTCUT: HeroCategoryShortcut = {
+  id: "all",
+  label: "全部货源",
+  categoryCode: "ALL",
+  iconKey: "ALL",
+};
+
+const ICON_KEY_MAP: Readonly<Record<string, HeroCategoryIconKey>> = {
+  OFFICE: "OFFICE",
+  CLEAN: "CLEAN",
+  CLEANING: "CLEAN",
+  GENERAL: "GENERAL",
+  APPLIANCE: "APPLIANCE",
+  DIGITAL_OFFICE: "APPLIANCE",
+  APPAREL: "APPAREL",
+  PACKAGING: "PACKAGING",
+  LOGISTICS: "LOGISTICS",
+  CRATE: "LOGISTICS",
+  FURNITURE: "FURNITURE",
+  RACK: "FURNITURE",
+  HARDWARE: "HARDWARE",
+  SAFETY: "SAFETY",
+  WORKWEAR: "SAFETY",
+  DISPLAY: "DISPLAY",
+  EQUIPMENT: "EQUIPMENT",
+  KITCHEN: "EQUIPMENT",
+  ALL: "ALL",
+};
+
+function resolveCategoryIconKey(
+  code: string,
+  kingkongIconKey?: string | null,
+): HeroCategoryIconKey {
+  const byCode = ICON_KEY_MAP[code.toUpperCase()];
+  if (byCode) return byCode;
+  if (kingkongIconKey) {
+    const byKingkong = ICON_KEY_MAP[kingkongIconKey.toUpperCase()];
+    if (byKingkong) return byKingkong;
+  }
+  return "CUSTOM";
+}
+
+/** 首页左侧双列紧凑分类导航默认 12 类目 + 「全部货源」（严格不超过 8 行 × 2 列 = 16 格，永不触发内部滚动条） */
 export const HERO_CATEGORY_SHORTCUTS: readonly HeroCategoryShortcut[] = [
-  { id: "general", label: "日用百货", categoryCode: "GENERAL", iconKey: "GENERAL" },
-  { id: "cleaning", label: "清洁收纳", categoryCode: "GENERAL", iconKey: "CLEANING" },
-  { id: "hardware", label: "五金工具", categoryCode: "HARDWARE", iconKey: "HARDWARE" },
-  { id: "safety", label: "劳保安防", categoryCode: "APPAREL", iconKey: "SAFETY" },
-  { id: "apparel", label: "服装鞋帽", categoryCode: "APPAREL", iconKey: "APPAREL" },
-  { id: "workwear", label: "工装定制", categoryCode: "APPAREL", iconKey: "WORKWEAR" },
   { id: "office", label: "办公文具", categoryCode: "OFFICE", iconKey: "OFFICE" },
-  { id: "store_supply", label: "门店耗材", categoryCode: "PACKAGING", iconKey: "STORE_SUPPLY" },
+  { id: "clean", label: "个护家清", categoryCode: "CLEAN", iconKey: "CLEAN" },
+  { id: "general", label: "日用百货", categoryCode: "GENERAL", iconKey: "GENERAL" },
+  { id: "appliance", label: "家电数码", categoryCode: "APPLIANCE", iconKey: "APPLIANCE" },
+  { id: "apparel", label: "服装鞋帽", categoryCode: "APPAREL", iconKey: "APPAREL" },
   { id: "packaging", label: "包装耗材", categoryCode: "PACKAGING", iconKey: "PACKAGING" },
-  { id: "crate", label: "周转箱袋", categoryCode: "PACKAGING", iconKey: "CRATE" },
-  { id: "equipment", label: "商用设备", categoryCode: "EQUIPMENT", iconKey: "EQUIPMENT" },
-  { id: "kitchen", label: "餐饮厨具", categoryCode: "EQUIPMENT", iconKey: "KITCHEN" },
+  { id: "logistics", label: "物流仓储", categoryCode: "LOGISTICS", iconKey: "LOGISTICS" },
+  { id: "furniture", label: "办公家具", categoryCode: "FURNITURE", iconKey: "FURNITURE" },
+  { id: "hardware", label: "五金工具", categoryCode: "HARDWARE", iconKey: "HARDWARE" },
+  { id: "safety", label: "劳保防护", categoryCode: "SAFETY", iconKey: "SAFETY" },
   { id: "display", label: "展示陈列", categoryCode: "DISPLAY", iconKey: "DISPLAY" },
-  { id: "rack", label: "仓储货架", categoryCode: "DISPLAY", iconKey: "RACK" },
-  { id: "security", label: "安防监控", categoryCode: "HARDWARE", iconKey: "SECURITY" },
-  { id: "digital_office", label: "数码办公", categoryCode: "OFFICE", iconKey: "DIGITAL_OFFICE" },
+  { id: "equipment", label: "商用设备", categoryCode: "EQUIPMENT", iconKey: "EQUIPMENT" },
+  ALL_CATEGORIES_SHORTCUT,
 ];
 
 /**
  * 动态解析首页左栏快捷分类导航：
- * - 类目字典未成功加载时回退内置快捷项避免空栏；
- * - 加载成功后过滤已停用内置类目，并把平台新增的第 8+ 启用类目自动补入快捷导航。
+ * - 类目字典未加载完成时展示 12 大标准类目 + 「全部货源」；
+ * - 加载完成后严格按 cat.code 去重展示已启用类目（最多 15 个核心类目 + 1 个「全部货源」，上限 16 格零滚动条），
+ *   并可选利用 /api/portal/home 的 kingkongCategories 补充图标映射而不丢弃第 11/12 类目。
  */
 export function resolveHeroCategoryShortcuts(
   visibleCategories: ReadonlyArray<CategoryOption>,
   categoriesLoaded: boolean,
+  kingkongCategories?: ReadonlyArray<PortalHomeResponseDTOKingkongCategoryDTO> | null,
 ): HeroCategoryShortcut[] {
   if (!categoriesLoaded) {
     return Array.from(HERO_CATEGORY_SHORTCUTS);
   }
-  const enabledCodes = new Set(
-    visibleCategories
-      .filter((cat) => cat.enabled !== false)
-      .map((cat) => cat.code),
-  );
-  const filteredBuiltins = HERO_CATEGORY_SHORTCUTS.filter((entry) =>
-    enabledCodes.has(entry.categoryCode),
-  );
-  const coveredCodes = new Set(
-    filteredBuiltins.map((entry) => entry.categoryCode),
-  );
-  const dynamicExtras: HeroCategoryShortcut[] = visibleCategories
-    .filter((cat) => cat.enabled !== false && !coveredCodes.has(cat.code))
-    .map((cat) => ({
-      id: cat.code.toLowerCase(),
-      label: cat.name,
-      categoryCode: cat.code,
-      iconKey: "CUSTOM" as const,
-    }));
-  return [...filteredBuiltins, ...dynamicExtras];
+  const kingkongIconMap = new Map<string, string>();
+  if (Array.isArray(kingkongCategories)) {
+    for (const entry of kingkongCategories) {
+      if (entry?.code && entry?.iconKey) {
+        kingkongIconMap.set(entry.code, entry.iconKey);
+      }
+    }
+  }
+  const seenCodes = new Set<string>();
+  const coreEntries: HeroCategoryShortcut[] = [];
+  for (const cat of visibleCategories) {
+    if (cat.enabled === false) continue;
+    const code = (cat.code ?? "").trim();
+    if (!code || code === "ALL" || seenCodes.has(code)) continue;
+    seenCodes.add(code);
+    coreEntries.push({
+      id: code.toLowerCase(),
+      label: cat.name || code,
+      categoryCode: code,
+      iconKey: resolveCategoryIconKey(code, kingkongIconMap.get(code)),
+    });
+    if (coreEntries.length >= MAX_HERO_CORE_CATEGORIES) {
+      break;
+    }
+  }
+  return [...coreEntries, ALL_CATEGORIES_SHORTCUT];
+}
+
+export function resolvePortalHotWholesaleItems(
+  portalHome: PortalHomeResponseDTO | null | undefined,
+  allItems: ReadonlyArray<CatalogItem>,
+  fallbackItems: ReadonlyArray<CatalogItem>,
+  wholesaleEnabled = true,
+): CatalogItem[] {
+  if (!Array.isArray(portalHome?.hotRankings) || portalHome.hotRankings.length === 0) {
+    return Array.from(fallbackItems);
+  }
+  const byId = new Map<string, CatalogItem>();
+  for (const item of allItems) {
+    byId.set(item.id, item);
+  }
+  const candidateRankings = wholesaleEnabled
+    ? portalHome.hotRankings.filter((ranking) => ranking?.scene !== "CLEARANCE")
+    : portalHome.hotRankings;
+
+  const resolved: CatalogItem[] = [];
+  const seen = new Set<string>();
+  for (const ranking of candidateRankings) {
+    if (resolved.length >= 3) break;
+    const listingId = (ranking?.listingId ?? "").trim();
+    if (!listingId || seen.has(listingId)) continue;
+    seen.add(listingId);
+    const existing = byId.get(listingId);
+    if (existing) {
+      if (wholesaleEnabled && existing.scene === "CLEARANCE") continue;
+      resolved.push(existing);
+      continue;
+    }
+    const imageRef = (ranking.image ?? "").trim();
+    const directUrl = isDirectPublicMediaUrl(imageRef) ? imageRef : undefined;
+    const scene = ranking.scene === "CLEARANCE" ? "CLEARANCE" : "WHOLESALE";
+    const priceCents =
+      typeof ranking.unitPriceCents === "number" ? ranking.unitPriceCents : 0;
+    resolved.push({
+      id: listingId,
+      scene,
+      merchantId: "",
+      merchantName: ranking.merchantName || BRAND.brandName,
+      available: 1,
+      availability: "AVAILABLE",
+      title: ranking.title || "热销货源",
+      category: "GENERAL",
+      priceCents,
+      moqUnitPriceCents: priceCents,
+      lowestUnitPriceCents: priceCents,
+      unit: ranking.unit || "件",
+      minOrderQty: Math.max(1, Number(ranking.minOrderQty || 1)),
+      publicUrl: directUrl,
+      images: scene === "WHOLESALE" && imageRef && !directUrl ? [imageRef] : [],
+      ...(scene === "CLEARANCE" && imageRef && !directUrl
+        ? { disclosure: { images: [imageRef] } }
+        : {}),
+    });
+  }
+  for (const item of fallbackItems) {
+    if (resolved.length >= 3) break;
+    if (wholesaleEnabled && item.scene === "CLEARANCE") continue;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    resolved.push(item);
+  }
+  return resolved;
 }
 
 export interface HeroSceneCardData {
@@ -108,6 +229,7 @@ export interface CatalogSummary {
   totalCount: number;
   wholesaleCount: number;
   clearanceCount: number;
+  lowestWholesalePriceCents: number;
   sceneCounts: SceneCounts;
   categoryCounts: Map<string, number>;
   multiSkuKeys: Set<string>;
@@ -205,6 +327,7 @@ export function buildCatalogSummary({
   categories,
   categoriesLoaded = false,
   capabilities,
+  portalHome = null,
   scene,
   selectedCategory,
   sellerFilter,
@@ -219,6 +342,7 @@ export function buildCatalogSummary({
   categories: CategoryOption[];
   categoriesLoaded?: boolean;
   capabilities: StorefrontCapabilities;
+  portalHome?: PortalHomeResponseDTO | null;
   scene: StorefrontScene;
   selectedCategory: string;
   sellerFilter: StorefrontSellerFilter;
@@ -374,23 +498,37 @@ export function buildCatalogSummary({
       : []),
   ];
 
-  const hotWholesaleItems = collectUpTo(
-    [
-      ...wholesalePool.filter(
-        (it) => (it.tiers?.length ?? 0) > 1 || it.sellerType === "FACTORY",
-      ),
-      ...wholesalePool,
-    ],
-    availableFirst,
-    3,
+  const fallbackHotWholesaleItems = capabilities.wholesaleEnabled
+    ? collectUpTo(
+        wholesalePool.filter(
+          (it) => (it.tiers?.length ?? 0) > 1 || it.sellerType === "FACTORY",
+        ),
+        capabilities.clearanceEnabled ? wholesalePool : availableFirst,
+        3,
+      )
+    : collectUpTo(availableFirst, [], 3);
+  const hotWholesaleItems = resolvePortalHotWholesaleItems(
+    portalHome,
+    allItems,
+    fallbackHotWholesaleItems,
+    capabilities.wholesaleEnabled,
   );
+
+  const wholesalePositivePrices = wholesalePool
+    .map((item) => lowestUnitPriceCents(item))
+    .filter((cents) => Number.isFinite(cents) && cents > 0);
+  const lowestWholesalePriceCents =
+    wholesalePositivePrices.length > 0 ? Math.min(...wholesalePositivePrices) : 0;
 
   const hotIds = new Set(hotWholesaleItems.map((it) => it.id));
 
   const clearanceBentoItems = capabilities.clearanceEnabled
     ? collectUpTo(
-        clearancePool,
-        wholesalePool.filter((it) => !hotIds.has(it.id)),
+        clearancePool.filter((it) => !hotIds.has(it.id)),
+        [
+          ...wholesalePool.filter((it) => !hotIds.has(it.id)),
+          ...clearancePool,
+        ],
         4,
       )
     : collectUpTo(
@@ -427,6 +565,7 @@ export function buildCatalogSummary({
     totalCount,
     wholesaleCount,
     clearanceCount,
+    lowestWholesalePriceCents,
     sceneCounts,
     categoryCounts,
     multiSkuKeys,
@@ -445,7 +584,9 @@ export function buildCatalogSummary({
 
 export function resolveClearanceTrustTag(item: CatalogItem): string {
   if (item.scene === "CLEARANCE") {
-    const cond = conditionLabelOf(item.disclosure?.condition);
+    const cond = item.disclosure?.condition
+      ? conditionLabelOf(item.disclosure.condition)
+      : "";
     if (cond) return cond.length <= 3 ? `${cond}实拍` : cond;
     if (item.negotiable) return "可议价看货";
     if (item.saleMode === "TAKE_ALL") return "整批特惠";
@@ -469,6 +610,7 @@ export function resolveConsumableTag(item: CatalogItem): string {
 }
 
 export function resolveHotWholesaleTag(item: CatalogItem): string {
+  if (item.scene === "CLEARANCE") return resolveClearanceTrustTag(item);
   if ((item.tiers?.length ?? 0) > 1) return "阶梯批价";
   if (item.sellerType === "FACTORY") return "源头厂价";
   if (item.sellerType === "SELF_OPERATED") return "自营直发";

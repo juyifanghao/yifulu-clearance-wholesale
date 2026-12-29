@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { PortalHomeResponseDTO } from "../../generated/contracts";
 import type { CategoryOption, LiveUser } from "../../types";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
@@ -32,6 +33,8 @@ export function CatalogGrid({
   categoriesLoaded = false,
   allItems,
   filteredItems,
+  portalHome = null,
+  heroLoading = false,
   loading,
   error,
   hasMore = false,
@@ -83,6 +86,8 @@ export function CatalogGrid({
   categoriesLoaded?: boolean;
   allItems: CatalogItem[];
   filteredItems: CatalogItem[];
+  portalHome?: PortalHomeResponseDTO | null;
+  heroLoading?: boolean;
   loading: boolean;
   error: string;
   hasMore?: boolean;
@@ -139,6 +144,7 @@ export function CatalogGrid({
         categories,
         categoriesLoaded,
         capabilities,
+        portalHome,
         scene,
         selectedCategory,
         sellerFilter,
@@ -158,6 +164,7 @@ export function CatalogGrid({
       inspectionOnly,
       mixedBatchOnly,
       pickupOnly,
+      portalHome,
       sampleOnly,
       scene,
       selectedCategory,
@@ -181,6 +188,11 @@ export function CatalogGrid({
           <CatalogHeroSection
             user={user}
             capabilities={capabilities}
+            portalHome={portalHome}
+            heroLoading={heroLoading}
+            wholesaleCount={summary.wholesaleCount}
+            clearanceCount={summary.clearanceCount}
+            lowestWholesalePriceCents={summary.lowestWholesalePriceCents}
             visibleCategories={summary.visibleCategories}
             categoriesLoaded={categoriesLoaded}
             selectedCategory={selectedCategory}

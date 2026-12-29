@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   ChevronDown,
   Clock,
@@ -160,6 +166,22 @@ export function StorefrontHeader({
   const searchAreaRef = useRef<HTMLDivElement | null>(null);
   const topNavRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const dropdownTriggerRefs = useRef<
+    Record<TopDropdownKey, HTMLButtonElement | null>
+  >({
+    wholesale: null,
+    clearance: null,
+    merchant: null,
+    account: null,
+  });
+  const dropdownMenuRefs = useRef<
+    Record<TopDropdownKey, HTMLDivElement | null>
+  >({
+    wholesale: null,
+    clearance: null,
+    merchant: null,
+    account: null,
+  });
   const historyScopeId = userId ?? user?.id ?? null;
   const [searchHistory, setSearchHistory] = useState<string[]>(() =>
     loadSearchHistory(historyScopeId),
@@ -207,7 +229,11 @@ export function StorefrontHeader({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setOpenDropdown(null);
+        if (openDropdown) {
+          const activeKey = openDropdown;
+          setOpenDropdown(null);
+          dropdownTriggerRefs.current[activeKey]?.focus();
+        }
         setHistoryOpen(false);
       }
     };
@@ -287,6 +313,46 @@ export function StorefrontHeader({
     setOpenDropdown((prev) => (prev === key ? null : key));
   };
 
+  const handleMenuKeyDown = (
+    key: TopDropdownKey,
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) => {
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    const menuEl = dropdownMenuRefs.current[key];
+    if (!menuEl) return;
+    const items = Array.from(
+      menuEl.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'),
+    );
+    if (items.length === 0) return;
+    event.preventDefault();
+    const currentIndex = items.findIndex(
+      (item) => item === document.activeElement,
+    );
+    if (event.key === "Home") {
+      items[0]?.focus();
+      return;
+    }
+    if (event.key === "End") {
+      items[items.length - 1]?.focus();
+      return;
+    }
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex =
+      currentIndex === -1
+        ? event.key === "ArrowDown"
+          ? 0
+          : items.length - 1
+        : (currentIndex + delta + items.length) % items.length;
+    items[nextIndex]?.focus();
+  };
+
   const externalEntryEnabled = capabilities.externalMerchantEntryEnabled;
   const canEnterMerchantCenter =
     hasMerchantCenter && (!ownerRejectedMerchant || !externalEntryEnabled);
@@ -320,7 +386,7 @@ export function StorefrontHeader({
         className={`relative z-30 text-white ${
           isHeroSeamless
             ? "bg-transparent"
-            : "bg-[linear-gradient(180deg,#FF5000_0%,#FF620F_100%)]"
+            : "bg-gradient-to-b from-brand-storefront to-brand-storefront-accent"
         }`}
       >
         {/* ① 1688 级顶部导航栏：Logo 提上首行左侧 + 14px 下拉菜单 + 右侧双层图标矩阵（gap 24px，零竖线） + 纯白登录按钮 */}
@@ -359,6 +425,9 @@ export function StorefrontHeader({
                 {capabilities.wholesaleEnabled && (
                   <div className="relative">
                     <button
+                      ref={(el) => {
+                        dropdownTriggerRefs.current.wholesale = el;
+                      }}
                       type="button"
                       aria-expanded={openDropdown === "wholesale"}
                       className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
@@ -375,14 +444,18 @@ export function StorefrontHeader({
                     </button>
                     {openDropdown === "wholesale" && (
                       <div
+                        ref={(el) => {
+                          dropdownMenuRefs.current.wholesale = el;
+                        }}
                         role="menu"
                         aria-label={`${wholesaleMenuTitle}菜单`}
+                        onKeyDown={(e) => handleMenuKeyDown("wholesale", e)}
                         className="absolute top-[calc(100%+6px)] left-0 z-50 w-40 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
                       >
                         <button
                           type="button"
                           role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                           onClick={() => {
                             setOpenDropdown(null);
                             onTogglePickupOnly?.(false);
@@ -395,7 +468,7 @@ export function StorefrontHeader({
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                             onClick={() => {
                               setOpenDropdown(null);
                               onSceneChange("WHOLESALE");
@@ -409,7 +482,7 @@ export function StorefrontHeader({
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                             onClick={() => {
                               setOpenDropdown(null);
                               onSelectCategory?.("PACKAGING");
@@ -426,6 +499,9 @@ export function StorefrontHeader({
                 {capabilities.clearanceEnabled && (
                   <div className="relative">
                     <button
+                      ref={(el) => {
+                        dropdownTriggerRefs.current.clearance = el;
+                      }}
                       type="button"
                       aria-expanded={openDropdown === "clearance"}
                       className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
@@ -442,14 +518,18 @@ export function StorefrontHeader({
                     </button>
                     {openDropdown === "clearance" && (
                       <div
+                        ref={(el) => {
+                          dropdownMenuRefs.current.clearance = el;
+                        }}
                         role="menu"
                         aria-label="企业清仓菜单"
+                        onKeyDown={(e) => handleMenuKeyDown("clearance", e)}
                         className="absolute top-[calc(100%+6px)] left-0 z-50 w-40 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
                       >
                         <button
                           type="button"
                           role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                           onClick={() => {
                             setOpenDropdown(null);
                             onTogglePickupOnly?.(false);
@@ -462,7 +542,7 @@ export function StorefrontHeader({
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                             onClick={() => {
                               setOpenDropdown(null);
                               onSceneChange("CLEARANCE");
@@ -475,7 +555,7 @@ export function StorefrontHeader({
                         <button
                           type="button"
                           role="menuitem"
-                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                           onClick={() => {
                             setOpenDropdown(null);
                             onOpenBuyerCenter("quotes");
@@ -491,6 +571,9 @@ export function StorefrontHeader({
                 {showMerchantDropdown && (
                   <div className="relative">
                     <button
+                      ref={(el) => {
+                        dropdownTriggerRefs.current.merchant = el;
+                      }}
                       type="button"
                       aria-expanded={openDropdown === "merchant"}
                       className="inline-flex items-center gap-1 py-1 text-[14px] font-medium text-white/95 transition-colors hover:text-white"
@@ -507,15 +590,19 @@ export function StorefrontHeader({
                     </button>
                     {openDropdown === "merchant" && (
                       <div
+                        ref={(el) => {
+                          dropdownMenuRefs.current.merchant = el;
+                        }}
                         role="menu"
                         aria-label="入驻与工作台菜单"
+                        onKeyDown={(e) => handleMenuKeyDown("merchant", e)}
                         className="absolute top-[calc(100%+6px)] left-0 z-50 w-44 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
                       >
                         {canEnterMerchantCenter && (
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront-soft"
                             onClick={() => {
                               setOpenDropdown(null);
                               onSwitchWorkspace("merchant");
@@ -529,7 +616,7 @@ export function StorefrontHeader({
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront-soft"
                             onClick={() => {
                               setOpenDropdown(null);
                               onOpenShopApply();
@@ -547,7 +634,7 @@ export function StorefrontHeader({
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-[#FF5500] transition-colors hover:bg-[#FFF5EE]"
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront-soft"
                             onClick={() => {
                               setOpenDropdown(null);
                               onOpenShopApply();
@@ -561,7 +648,7 @@ export function StorefrontHeader({
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                             onClick={() => {
                               setOpenDropdown(null);
                               onSwitchWorkspace("supplier");
@@ -574,7 +661,7 @@ export function StorefrontHeader({
                           <button
                             type="button"
                             role="menuitem"
-                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                             onClick={() => {
                               setOpenDropdown(null);
                               onSwitchWorkspace("platform");
@@ -603,7 +690,7 @@ export function StorefrontHeader({
                     收藏
                   </span>
                   {favoriteCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] leading-none font-bold text-[#FF5500] shadow-xs">
+                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] leading-none font-bold text-brand-storefront shadow-xs">
                       {favoriteCount > 99 ? "99+" : favoriteCount}
                     </span>
                   )}
@@ -619,7 +706,7 @@ export function StorefrontHeader({
                     足迹
                   </span>
                   {footprintCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white/95 px-1 text-[10px] leading-none font-bold text-[#FF5500] shadow-xs">
+                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white/95 px-1 text-[10px] leading-none font-bold text-brand-storefront shadow-xs">
                       {footprintCount > 99 ? "99+" : footprintCount}
                     </span>
                   )}
@@ -641,7 +728,7 @@ export function StorefrontHeader({
                   {cartCount > 0 && (
                     <span
                       aria-label={`进货单共 ${cartCount} 件`}
-                      className="absolute -top-1.5 -right-2.5 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-white px-1 text-[10px] leading-none font-extrabold text-[#FF5500] shadow-xs"
+                      className="absolute -top-1.5 -right-2.5 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-white px-1 text-[10px] leading-none font-extrabold text-brand-storefront shadow-xs"
                     >
                       {cartCount > 99 ? "99+" : cartCount}
                     </span>
@@ -695,25 +782,81 @@ export function StorefrontHeader({
               {user ? (
                 <div className="relative">
                   <button
+                    ref={(el) => {
+                      dropdownTriggerRefs.current.account = el;
+                    }}
                     type="button"
                     aria-expanded={openDropdown === "account"}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-3.5 text-[13px] font-semibold text-[#FF5500] shadow-[0_2px_10px_rgba(180,45,0,0.14)] transition-colors hover:bg-[#FFF8F4]"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-3.5 text-[13px] font-semibold text-brand-storefront shadow-[0_2px_10px_rgba(180,45,0,0.14)] transition-colors hover:bg-brand-storefront-soft"
                     onClick={() => toggleDropdown("account")}
                   >
                     <User size={14} aria-hidden="true" />
-                    <span className="max-w-[96px] truncate">{user.login}</span>
+                    <span className="max-w-[160px] truncate">{user.login}</span>
                     <ChevronDown size={13} aria-hidden="true" />
                   </button>
                   {openDropdown === "account" && (
                     <div
+                      ref={(el) => {
+                        dropdownMenuRefs.current.account = el;
+                      }}
                       role="menu"
                       aria-label="会员账号菜单"
+                      onKeyDown={(e) => handleMenuKeyDown("account", e)}
                       className="absolute top-[calc(100%+6px)] right-0 z-50 w-44 rounded-xl border border-slate-100 bg-white p-1.5 text-[#1F2937] shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
                     >
+                      {(canEnterMerchantCenter ||
+                        hasSupplierCenter ||
+                        hasPlatformCenter) && (
+                        <>
+                          {canEnterMerchantCenter && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-brand-storefront transition-colors hover:bg-brand-storefront-soft"
+                              onClick={() => {
+                                setOpenDropdown(null);
+                                onSwitchWorkspace("merchant");
+                              }}
+                            >
+                              <Store size={14} aria-hidden="true" />
+                              进入商家工作台
+                            </button>
+                          )}
+                          {hasSupplierCenter && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+                              onClick={() => {
+                                setOpenDropdown(null);
+                                onSwitchWorkspace("supplier");
+                              }}
+                            >
+                              <Store size={14} aria-hidden="true" />
+                              代发工作台
+                            </button>
+                          )}
+                          {hasPlatformCenter && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
+                              onClick={() => {
+                                setOpenDropdown(null);
+                                onSwitchWorkspace("platform");
+                              }}
+                            >
+                              <Store size={14} aria-hidden="true" />
+                              平台后台
+                            </button>
+                          )}
+                          <div className="my-1 border-t border-slate-100" />
+                        </>
+                      )}
                       <button
                         type="button"
                         role="menuitem"
-                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                         onClick={() => {
                           setOpenDropdown(null);
                           onOpenBuyerCenter("orders");
@@ -725,7 +868,7 @@ export function StorefrontHeader({
                       <button
                         type="button"
                         role="menuitem"
-                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-[#FFF5EE] hover:text-[#FF5500]"
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors hover:bg-brand-storefront-soft hover:text-brand-storefront"
                         onClick={() => {
                           setOpenDropdown(null);
                           onOpenBuyerCenter("invoices");
@@ -753,7 +896,7 @@ export function StorefrontHeader({
               ) : (
                 <button
                   type="button"
-                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-white px-5 text-[14px] font-semibold text-[#FF5500] shadow-[0_2px_10px_rgba(180,45,0,0.14)] transition-colors hover:bg-[#FFF8F4]"
+                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-white px-5 text-[14px] font-semibold text-brand-storefront shadow-[0_2px_10px_rgba(180,45,0,0.14)] transition-colors hover:bg-brand-storefront-soft"
                   onClick={() => onOpenAuth("login")}
                 >
                   登录
@@ -763,7 +906,7 @@ export function StorefrontHeader({
           </div>
         </div>
 
-        {/* ② 居中大搜索区：17px 居中频道 Tab（3px 圆角白底线）+ 46px 12px圆角搜索框 + 独立纯白「以图找货」块 + 18px 纯净暖橙留白 */}
+        {/* ② 居中大搜索区：17px 居中频道 Tab（3px 圆角白底线）+ 46px 12px圆角搜索框 + 18px 纯净暖橙留白 */}
         <div className="pt-1.5 pb-[18px]">
           <div className={`${SF_CONTAINER}`}>
             <div ref={searchAreaRef} className="relative mx-auto max-w-[790px]">
@@ -822,7 +965,7 @@ export function StorefrontHeader({
                 </button>
               </div>
 
-              {/* 46px 12px圆角矩形搜索框 + 右侧相隔 10px 独立纯白「以图找货」块 */}
+              {/* 46px 12px圆角矩形搜索框 */}
               <div className="flex items-center gap-[10px]">
                 <form
                   className="flex h-[46px] min-w-0 flex-1 items-center gap-2 rounded-[12px] bg-white pr-1.5 pl-4 shadow-[0_6px_20px_rgba(168,42,0,0.16)] ring-1 ring-white/50 transition-shadow focus-within:ring-2 focus-within:ring-white"
@@ -868,7 +1011,7 @@ export function StorefrontHeader({
 
                   <button
                     type="submit"
-                    className="inline-flex h-[36px] shrink-0 items-center gap-1.5 rounded-[9px] bg-gradient-to-r from-[#FF6A00] to-[#FF4B00] px-5 text-[14px] font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+                    className="inline-flex h-[36px] shrink-0 items-center gap-1.5 rounded-[9px] bg-gradient-to-r from-brand-storefront-accent to-brand-storefront px-5 text-[14px] font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
                   >
                     <Search size={15} aria-hidden="true" />
                     搜索
