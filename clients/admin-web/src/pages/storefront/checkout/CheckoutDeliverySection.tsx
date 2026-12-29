@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Check, MapPin, Truck } from "lucide-react";
 import {
@@ -24,6 +25,9 @@ export interface CheckoutDeliverySectionProps {
   phone: string;
   address: string;
   isDemoEnv: boolean;
+  receiverInputRef?: RefObject<HTMLInputElement | null>;
+  phoneInputRef?: RefObject<HTMLInputElement | null>;
+  addressInputRef?: RefObject<HTMLInputElement | null>;
   onMethodChange: (method: "SHIP" | "PICKUP") => void;
   onPickupPointChange: (pickupPointId: string) => void;
   onSelectSavedAddress: (item: SavedBuyerAddress) => void;
@@ -51,6 +55,9 @@ export function CheckoutDeliverySection({
   phone,
   address,
   isDemoEnv,
+  receiverInputRef,
+  phoneInputRef,
+  addressInputRef,
   onMethodChange,
   onPickupPointChange,
   onSelectSavedAddress,
@@ -245,6 +252,7 @@ export function CheckoutDeliverySection({
                 提货人姓名 *
               </span>
               <input
+                ref={receiverInputRef}
                 type="text"
                 maxLength={80}
                 value={receiver}
@@ -259,6 +267,7 @@ export function CheckoutDeliverySection({
                 联系手机 *
               </span>
               <input
+                ref={phoneInputRef}
                 type="tel"
                 maxLength={40}
                 value={phone}
@@ -343,6 +352,7 @@ export function CheckoutDeliverySection({
                     收货人姓名 *
                   </span>
                   <input
+                    ref={receiverInputRef}
                     type="text"
                     maxLength={80}
                     value={receiver}
@@ -357,6 +367,7 @@ export function CheckoutDeliverySection({
                     联系电话 *
                   </span>
                   <input
+                    ref={phoneInputRef}
                     type="tel"
                     maxLength={40}
                     value={phone}
@@ -372,6 +383,7 @@ export function CheckoutDeliverySection({
                   详细收货地址 *
                 </span>
                 <input
+                  ref={addressInputRef}
                   type="text"
                   maxLength={500}
                   value={address}

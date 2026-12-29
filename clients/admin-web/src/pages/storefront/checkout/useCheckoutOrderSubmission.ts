@@ -89,6 +89,7 @@ export interface UseCheckoutOrderSubmissionParams {
   disclosureAcknowledged?: boolean;
   activeSelectionsRef: MutableRefObject<CheckoutSelection[]>;
   quote: CheckoutQuoteView | null;
+  estimatedGoodsCents?: number;
   quotedSignature: string;
   currentSignature: string;
   negotiatedQuoteFailure: NegotiatedQuoteFailure | null;
@@ -104,6 +105,7 @@ export interface UseCheckoutOrderSubmissionParams {
   clearQuote: () => void;
   clearDiffNotices: () => void;
   setError: (message: string) => void;
+  onInvalidDeliveryInput?: () => void;
   onListingUnavailableBlocked: (message: string) => void;
   onPersistShipAddress: (contact: CheckoutContactInput) => void;
   onOrderCommitted: (order: BuyerOrder, removedCartListingIds: string[]) => void;
@@ -122,6 +124,7 @@ export function useCheckoutOrderSubmission({
   disclosureAcknowledged = false,
   activeSelectionsRef,
   quote,
+  estimatedGoodsCents,
   quotedSignature,
   currentSignature,
   negotiatedQuoteFailure,
@@ -131,6 +134,7 @@ export function useCheckoutOrderSubmission({
   clearQuote,
   clearDiffNotices,
   setError,
+  onInvalidDeliveryInput,
   onListingUnavailableBlocked,
   onPersistShipAddress,
   onOrderCommitted,
@@ -367,41 +371,76 @@ export function useCheckoutOrderSubmission({
     });
     if (!validation.ok) {
       setError(validation.message);
+      onInvalidDeliveryInput?.();
       return;
     }
     const cleanContact = validation.contact;
-
-    // S1 -> S2: If there is no server-verified quote rendered on screen yet,
-    // compute and display the quote FIRST — NEVER jump straight from no-quote to order.place!
-    if (!quote) {
-      if (negotiatedQuoteFailure) {
-        await onFallbackToListingPrice();
-        return;
-      }
-      await requestServerPreview(cleanContact, false, "ifShown");
-      return;
-    }
 
     if (submittingRef.current || verifyingPendingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
-      let activeQuote = quote;
-      const quoteExpired = isCheckoutQuoteExpired(activeQuote);
-
-      if (quotedSignature !== currentSignature || quoteExpired) {
-        const previewOut = await requestServerPreview(cleanContact, false, true);
-        if (!previewOut.quote || previewOut.priceChanged) return;
-        activeQuote = previewOut.quote;
-      }
-      if (!mountedRef.current) return;
-
-      if (activeQuote.requiresDisclosureAck && !disclosureAcknowledged) {
-        setError(
-          "请先阅读并勾选确认清仓商品成色、瑕疵及交接售后披露条款后再提交订单",
+      let activeQuote: CheckoutQuoteView;
+      if (!quote) {
+        if (negotiatedQuoteFailure) {
+          await onFallbackToListingPrice();
+          return;
+        }
+        const previewOut = await requestServerPreview(
+          cleanContact,
+          false,
+          "ifShown",
         );
-        return;
+        if (!mountedRef.current) return;
+        if (
+          !previewOut.quote ||
+          previewOut.priceChanged ||
+          previewOut.cartChanged
+        ) {
+          return;
+        }
+        if (previewOut.quote.requiresDisclosureAck && !disclosureAcknowledged) {
+          setError(
+            "请先阅读并勾选确认清仓商品成色、瑕疵及交接售后披露条款后再提交订单",
+          );
+          return;
+        }
+        if (
+          previewOut.quote.totalCents !== estimatedGoodsCents ||
+          previewOut.quote.freightMode === "NEGOTIATED_FREIGHT"
+        ) {
+          onNotify("运费与应付总额已核定，请确认金额后提交订单", "info");
+          return;
+        }
+        activeQuote = previewOut.quote;
+      } else {
+        activeQuote = quote;
+        const quoteExpired = isCheckoutQuoteExpired(activeQuote);
+
+        if (quotedSignature !== currentSignature || quoteExpired) {
+          const previewOut = await requestServerPreview(
+            cleanContact,
+            false,
+            true,
+          );
+          if (
+            !previewOut.quote ||
+            previewOut.priceChanged ||
+            previewOut.cartChanged
+          ) {
+            return;
+          }
+          activeQuote = previewOut.quote;
+        }
+        if (!mountedRef.current) return;
+
+        if (activeQuote.requiresDisclosureAck && !disclosureAcknowledged) {
+          setError(
+            "请先阅读并勾选确认清仓商品成色、瑕疵及交接售后披露条款后再提交订单",
+          );
+          return;
+        }
       }
 
       clearDiffNotices();

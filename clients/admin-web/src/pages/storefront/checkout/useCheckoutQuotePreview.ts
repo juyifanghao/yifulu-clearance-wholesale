@@ -87,6 +87,8 @@ export function useCheckoutQuotePreview({
   const [negotiatedQuoteFailure, setNegotiatedQuoteFailure] = useState<NegotiatedQuoteFailure | null>(null);
 
   const previewSeqRef = useRef(0);
+  const quotedSignatureRef = useRef("");
+  const inFlightSignatureRef = useRef("");
   const negotiatedQuoteFailedRef = useRef(false);
   const shownSnapshotRef = useRef<CheckoutPriceSnapshot | null>(null);
   const prevDeliveryKeyRef = useRef<string | null>(null);
@@ -185,14 +187,16 @@ export function useCheckoutQuotePreview({
 
       setPreviewLoading(true);
       callbacksRef.current.setError("");
+      let sig = "";
       try {
-        const sig = buildCheckoutQuoteSignature({
+        sig = buildCheckoutQuoteSignature({
           selections: effectiveSelections,
           fromCart,
           method,
           pickupPointId,
           contact: validation.contact,
         });
+        inFlightSignatureRef.current = sig;
 
         const res = await storefrontApi.previewCheckout(
           buildPreviewCheckoutPayload({
@@ -229,6 +233,7 @@ export function useCheckoutQuotePreview({
         negotiatedQuoteFailedRef.current = false;
         setNegotiatedQuoteFailure(null);
         setQuote(res);
+        quotedSignatureRef.current = sig;
         setQuotedSignature(sig);
         shownSnapshotRef.current = toCheckoutPriceSnapshot(res);
 
@@ -246,6 +251,7 @@ export function useCheckoutQuotePreview({
         }
 
         setQuote(null);
+        quotedSignatureRef.current = "";
         setQuotedSignature("");
         if (fromCart && code === "CART_CHANGED_REPREVIEW") {
           return {
@@ -294,6 +300,7 @@ export function useCheckoutQuotePreview({
         };
       } finally {
         if (seq === previewSeqRef.current) {
+          inFlightSignatureRef.current = "";
           setPreviewLoading(false);
         }
       }
@@ -323,6 +330,7 @@ export function useCheckoutQuotePreview({
         } catch (loadErr) {
           if (syncSeq !== previewSeqRef.current) return;
           setQuote(null);
+          quotedSignatureRef.current = "";
           setQuotedSignature("");
           callbacksRef.current.setError(
             translateStorefrontError(
@@ -349,6 +357,7 @@ export function useCheckoutQuotePreview({
           activeSelectionsRef.current = [];
           callbacksRef.current.setActiveSelections([]);
           setQuote(null);
+          quotedSignatureRef.current = "";
           setQuotedSignature("");
           setPriceDiffNotice(null);
           setCartChangeNotice(null);
@@ -412,6 +421,7 @@ export function useCheckoutQuotePreview({
       }
 
       setQuote(null);
+      quotedSignatureRef.current = "";
       setQuotedSignature("");
       setCartChangeNotice(
         buildCartChangeNotice({
@@ -487,6 +497,63 @@ export function useCheckoutQuotePreview({
     deliveryConflict, contextLines.length, method, pickupPointId, requestServerPreview,
   ]);
 
+  // Auto-debounced quote preview upon completing SHIP delivery inputs
+  useEffect(() => {
+    if (
+      step !== "confirm" ||
+      method !== "SHIP" ||
+      initLoading ||
+      blockedUnavailableMessage ||
+      initLoadError ||
+      deliveryConflict ||
+      contextLines.length === 0 ||
+      negotiatedQuoteFailedRef.current ||
+      Boolean(negotiatedQuoteFailure)
+    ) {
+      return;
+    }
+    const validation = validateCheckoutDeliveryInput({
+      contact,
+      method,
+      pickupPointCount,
+      pickupPointId,
+    });
+    if (!validation.ok) return;
+    if (
+      quotedSignatureRef.current === currentSignature ||
+      inFlightSignatureRef.current === currentSignature
+    ) {
+      return;
+    }
+    const timerId = window.setTimeout(() => {
+      if (
+        negotiatedQuoteFailedRef.current ||
+        quotedSignatureRef.current === currentSignature ||
+        inFlightSignatureRef.current === currentSignature
+      ) {
+        return;
+      }
+      void requestServerPreview(undefined, true, "ifShown");
+    }, 350);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [
+    blockedUnavailableMessage,
+    contact,
+    contextLines.length,
+    currentSignature,
+    deliveryConflict,
+    initLoadError,
+    initLoading,
+    method,
+    negotiatedQuoteFailure,
+    pickupPointCount,
+    pickupPointId,
+    requestServerPreview,
+    step,
+  ]);
+
   const fallbackToListingPrice = useCallback(
     async (
       plainSelections: CheckoutSelection[],
@@ -516,6 +583,7 @@ export function useCheckoutQuotePreview({
 
   const clearQuote = useCallback(() => {
     setQuote(null);
+    quotedSignatureRef.current = "";
     setQuotedSignature("");
   }, []);
 
@@ -532,8 +600,10 @@ export function useCheckoutQuotePreview({
 
   const resetQuoteState = useCallback(() => {
     previewSeqRef.current += 1;
+    inFlightSignatureRef.current = "";
     setPreviewLoading(false);
     setQuote(null);
+    quotedSignatureRef.current = "";
     setQuotedSignature("");
     setPriceDiffNotice(null);
     setCartChangeNotice(null);
@@ -550,7 +620,7 @@ export function useCheckoutQuotePreview({
 
   return {
     quote, quotedSignature, currentSignature, priceDiffNotice, cartChangeNotice,
-    previewLoading, negotiatedQuoteFailure, pricingLines,
+    previewLoading, negotiatedQuoteFailure, pricingLines, estimatedGoodsCents,
     displayGoodsCents, displayFreightCents, displayTotalCents,
     requestServerPreview, syncFromLatestCartAndRePreview, fallbackToListingPrice,
     triggerBlurPreview, clearQuote, clearDiffNotices, resetDeliveryComparison, resetQuoteState,

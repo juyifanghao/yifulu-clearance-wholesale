@@ -17,6 +17,7 @@ export interface CartMerchantGroupCardProps {
   group: CartMerchantGroup;
   busyListingId: string;
   batchBusy: boolean;
+  hideGroupFooter?: boolean;
   imageMap: Record<string, string>;
   draftQtys: Record<string, string>;
   onOpenShop: (merchantId: string) => void;
@@ -44,6 +45,7 @@ export function CartMerchantGroupCard({
   group,
   busyListingId,
   batchBusy,
+  hideGroupFooter = false,
   imageMap,
   draftQtys,
   onOpenShop,
@@ -149,28 +151,30 @@ export function CartMerchantGroupCard({
         ))}
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t border-line bg-canvas-subtle/70 px-3.5 py-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-1 text-dense text-ink-secondary">
-            <span>已选 {group.selectedCount} 款 · 货款小计：</span>
-            <PriceDisplay cents={group.selectedGoodsCents} size="md" />
+      {!hideGroupFooter && (
+        <div className="flex items-center justify-between gap-3 border-t border-line bg-canvas-subtle/70 px-3.5 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-1 text-dense text-ink-secondary">
+              <span>已选 {group.selectedCount} 款 · 货款小计：</span>
+              <PriceDisplay cents={group.selectedGoodsCents} size="md" />
+            </div>
+            {!canCheckout && blockedHint && (
+              <small className="mt-0.5 block break-words text-caption font-medium text-status-warning-orange">
+                {blockedHint}
+              </small>
+            )}
           </div>
-          {!canCheckout && blockedHint && (
-            <small className="mt-0.5 block break-words text-caption font-medium text-status-warning-orange">
-              {blockedHint}
-            </small>
-          )}
+          <button
+            type="button"
+            className={`${SF_BTN_PRIMARY} shrink-0 whitespace-nowrap`}
+            disabled={!canCheckout}
+            title={!canCheckout ? blockedHint : "单独结算本店商品"}
+            onClick={() => onCheckoutGroup(group)}
+          >
+            去结算
+          </button>
         </div>
-        <button
-          type="button"
-          className={`${SF_BTN_PRIMARY} shrink-0 whitespace-nowrap`}
-          disabled={!canCheckout}
-          title={!canCheckout ? blockedHint : "单独结算本店商品"}
-          onClick={() => onCheckoutGroup(group)}
-        >
-          去结算
-        </button>
-      </div>
+      )}
     </section>
   );
 }

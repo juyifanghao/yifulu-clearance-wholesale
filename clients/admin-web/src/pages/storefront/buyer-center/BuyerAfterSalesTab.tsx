@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -39,6 +40,24 @@ import { allocationYuan, storefrontToneBadgeClass } from "./buyerCenterModels";
 interface ReturnDraft {
   carrier: string;
   tracking: string;
+}
+
+type AfterSalesFilterBucket = "ALL" | "PENDING" | "RETURN" | "DISPUTED" | "DONE";
+
+const TERMINAL_AFTERSALES_STATES = new Set([
+  "REFUNDED",
+  "WITHDRAWN",
+  "CLOSED",
+]);
+
+function resolveAfterSalesFilterBucket(
+  state: string | undefined | null,
+): Exclude<AfterSalesFilterBucket, "ALL"> {
+  const normalized = (state ?? "").trim().toUpperCase();
+  if (normalized === "RETURN_REQUIRED") return "RETURN";
+  if (normalized === "DISPUTED") return "DISPUTED";
+  if (TERMINAL_AFTERSALES_STATES.has(normalized)) return "DONE";
+  return "PENDING";
 }
 
 const DEFAULT_RETURN_DRAFT: ReturnDraft = {
@@ -133,6 +152,7 @@ export function BuyerAfterSalesTab({
   onLoadMore,
   onReload,
   onOpenOrder,
+  onBackToOrders,
   onNotify,
 }: {
   actionGateRef: MutableRefObject<KeyedActionGate>;
@@ -143,8 +163,11 @@ export function BuyerAfterSalesTab({
   onLoadMore?: () => void;
   onReload: () => Promise<void>;
   onOpenOrder?: (orderId: string) => void;
+  onBackToOrders?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
+  const [statusFilter, setStatusFilter] =
+    useState<AfterSalesFilterBucket>("ALL");
   const [returnTargetId, setReturnTargetId] = useState("");
   const [returnDrafts, setReturnDrafts] = useState<Record<string, ReturnDraft>>(
     {},
@@ -263,6 +286,47 @@ export function BuyerAfterSalesTab({
       window.location.hash = buildBuyerOrderHash(cleanId);
     }
   };
+
+  const jumpToOrdersTab = () => {
+    if (onBackToOrders) {
+      onBackToOrders();
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.location.hash = "#market/buyer/orders";
+    }
+  };
+
+  const bucketCounts = useMemo(() => {
+    const counts: Record<AfterSalesFilterBucket, number> = {
+      ALL: afterSales.length,
+      PENDING: 0,
+      RETURN: 0,
+      DISPUTED: 0,
+      DONE: 0,
+    };
+    for (const af of afterSales) {
+      counts[resolveAfterSalesFilterBucket(af.state)] += 1;
+    }
+    return counts;
+  }, [afterSales]);
+
+  const filteredAfterSales = useMemo(() => {
+    if (statusFilter === "ALL") return afterSales;
+    return afterSales.filter(
+      (af) => resolveAfterSalesFilterBucket(af.state) === statusFilter,
+    );
+  }, [afterSales, statusFilter]);
+
+  const filterOptions: ReadonlyArray<
+    readonly [AfterSalesFilterBucket, string, number]
+  > = [
+    ["ALL", "全部", bucketCounts.ALL],
+    ["PENDING", "待处理/协商中", bucketCounts.PENDING],
+    ["RETURN", "待退货寄回", bucketCounts.RETURN],
+    ["DISPUTED", "平台介入中", bucketCounts.DISPUTED],
+    ["DONE", "已完结", bucketCounts.DONE],
+  ];
 
   const runLocked = (
     lockKey: string,
@@ -408,10 +472,34 @@ export function BuyerAfterSalesTab({
 
   return (
     <section className="space-y-4">
-      <div className="rounded-2xl border border-line bg-surface px-5 py-3.5 shadow-card">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-5 py-3.5 shadow-card">
         <h2 className="m-0 text-base font-bold text-ink-storefront">
           售后与退款
         </h2>
+        <div
+          role="group"
+          aria-label="售后状态筛选"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {filterOptions.map(([bucket, label, cnt]) => {
+            const active = statusFilter === bucket;
+            return (
+              <button
+                key={bucket}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setStatusFilter(bucket)}
+                className={`rounded-full px-3 py-1 text-caption font-semibold transition-colors ${
+                  active
+                    ? "bg-brand-storefront text-white shadow-xs"
+                    : "border border-line bg-surface text-ink-secondary hover:border-brand-storefront hover:text-brand-storefront"
+                }`}
+              >
+                {label} ({cnt})
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {afterSalesError && (
@@ -426,12 +514,35 @@ export function BuyerAfterSalesTab({
         0 ? (
         <div className={SF_STATE_BOX}>
           <h3 className="text-base font-bold text-ink-storefront">
-            暂无售后退款单
+            暂无售后与退款记录
           </h3>
+          <p className="max-w-md text-dense text-ink-muted">
+            签收发现货损、缺件或清仓子资产异常，可在对应采购订单卡片直接发起退货退款或局部折价赔付
+          </p>
+          <button
+            type="button"
+            className={SF_BTN_PRIMARY_SM}
+            onClick={jumpToOrdersTab}
+          >
+            前往我的订单
+          </button>
+        </div>
+      ) : filteredAfterSales.length === 0 ? (
+        <div className={SF_STATE_BOX}>
+          <h3 className="text-base font-bold text-ink-storefront">
+            当前筛选状态下暂无售后记录
+          </h3>
+          <button
+            type="button"
+            className={SF_BTN_OUTLINE_SM}
+            onClick={() => setStatusFilter("ALL")}
+          >
+            查看全部售后
+          </button>
         </div>
       ) : (
         <div className="space-y-3.5">
-          {afterSales.map((af) => {
+          {filteredAfterSales.map((af) => {
             const st = afterSalesStateInfo(af.state);
             const timeline = af.timeline ?? [];
             const returnDeadlineIso = deriveReturnShipmentDeadlineIso(

@@ -121,7 +121,7 @@ export function resolveCheckoutPrimaryAction(
     }
     return {
       mode: "REPREVIEW",
-      label: input.hasError ? "重新计算价格" : "计算结算价",
+      label: input.hasError ? "重新计算价格" : "提交订单",
     };
   }
   if (input.hasCartChangeNotice) {

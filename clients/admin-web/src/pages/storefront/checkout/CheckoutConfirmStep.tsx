@@ -14,6 +14,7 @@ import { queryKeys } from "../../../queries/queryKeys";
 import type { HealthStatus, LiveUser } from "../../../types";
 import {
   addressFingerprint,
+  isValidContactPhone,
   MAX_SAVED_ADDRESSES,
 } from "../address-book/addressBookFormModel";
 import {
@@ -162,6 +163,9 @@ export function CheckoutConfirmStep({
   });
   const addressBookRef = useRef<SavedBuyerAddress[]>([]);
   const resetQuoteStateRef = useRef<() => void>(() => undefined);
+  const receiverInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  const addressInputRef = useRef<HTMLInputElement | null>(null);
   const callbacksRef = useRef({
     onShopLoaded,
     onFallbackSellerType,
@@ -421,6 +425,35 @@ export function CheckoutConfirmStep({
     [onOrderCommitted],
   );
 
+  const focusFirstMissingDeliveryInput = useCallback(() => {
+    const cleanReceiver = delivery.receiver.trim();
+    const cleanPhone = delivery.phone.trim();
+    const cleanAddress = delivery.address.trim();
+    if (!cleanReceiver || cleanReceiver.length > 80) {
+      receiverInputRef.current?.focus();
+      return;
+    }
+    if (
+      !cleanPhone ||
+      cleanPhone.length > 40 ||
+      !isValidContactPhone(cleanPhone)
+    ) {
+      phoneInputRef.current?.focus();
+      return;
+    }
+    if (
+      delivery.method === "SHIP" &&
+      (!cleanAddress || cleanAddress.length > 500)
+    ) {
+      addressInputRef.current?.focus();
+    }
+  }, [
+    delivery.address,
+    delivery.method,
+    delivery.phone,
+    delivery.receiver,
+  ]);
+
   const submission = useCheckoutOrderSubmission({
     user,
     fromCart,
@@ -432,6 +465,7 @@ export function CheckoutConfirmStep({
     disclosureAcknowledged,
     activeSelectionsRef,
     quote: preview.quote,
+    estimatedGoodsCents: preview.estimatedGoodsCents,
     quotedSignature: preview.quotedSignature,
     currentSignature: preview.currentSignature,
     negotiatedQuoteFailure: preview.negotiatedQuoteFailure,
@@ -441,6 +475,7 @@ export function CheckoutConfirmStep({
     clearQuote: preview.clearQuote,
     clearDiffNotices: preview.clearDiffNotices,
     setError,
+    onInvalidDeliveryInput: focusFirstMissingDeliveryInput,
     onListingUnavailableBlocked: handleListingUnavailableBlocked,
     onPersistShipAddress: handlePersistShipAddress,
     onOrderCommitted: handleOrderCommittedWithCleanup,
@@ -643,36 +678,45 @@ export function CheckoutConfirmStep({
         phone={delivery.phone}
         address={delivery.address}
         isDemoEnv={health?.liveMode === false}
+        receiverInputRef={receiverInputRef}
+        phoneInputRef={phoneInputRef}
+        addressInputRef={addressInputRef}
         onMethodChange={(next) => {
           if (next === delivery.method) return;
+          setError("");
           preview.resetDeliveryComparison();
           setDelivery((prev) => ({ ...prev, method: next }));
         }}
         onPickupPointChange={(next) => {
           if (next === delivery.pickupPointId) return;
+          setError("");
           preview.resetDeliveryComparison();
           setDelivery((prev) => ({ ...prev, pickupPointId: next }));
         }}
         onSelectSavedAddress={handleSelectSavedAddress}
-        onResetNewAddress={() =>
+        onResetNewAddress={() => {
+          setError("");
           setDelivery((prev) => ({
             ...prev,
             selectedAddressId: "NEW",
             receiver: "",
             phone: "",
             address: "",
-          }))
-        }
+          }));
+        }}
         onFillDemoAddress={handleFillDemoAddress}
-        onReceiverChange={(next) =>
-          setDelivery((prev) => ({ ...prev, receiver: next }))
-        }
-        onPhoneChange={(next) =>
-          setDelivery((prev) => ({ ...prev, phone: next }))
-        }
-        onAddressChange={(next) =>
-          setDelivery((prev) => ({ ...prev, address: next }))
-        }
+        onReceiverChange={(next) => {
+          setError("");
+          setDelivery((prev) => ({ ...prev, receiver: next }));
+        }}
+        onPhoneChange={(next) => {
+          setError("");
+          setDelivery((prev) => ({ ...prev, phone: next }));
+        }}
+        onAddressChange={(next) => {
+          setError("");
+          setDelivery((prev) => ({ ...prev, address: next }));
+        }}
         onBlurPreview={preview.triggerBlurPreview}
         onReturnToCart={onReturnToCart}
         onClose={onClose}

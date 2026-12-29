@@ -8,10 +8,10 @@ import {
 } from "../../../domain/invoicePresentation";
 import type { QueryErrorInfo } from "../../../utils/queryError";
 import {
-  SF_ALERT_NOTICE,
   SF_BTN_GHOST_SM,
   SF_BTN_OUTLINE_SM,
   SF_BTN_PRIMARY_SM,
+  SF_STATE_BOX,
 } from "../StorefrontPrimitives";
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
@@ -248,7 +248,24 @@ export function BuyerInvoicesTab({
           </div>
         ))}
         {profiles.length === 0 && !profilesError && !showProfileCreator && (
-          <div className={`${SF_ALERT_NOTICE} md:col-span-2`}>暂无开票抬头</div>
+          <div className={`${SF_STATE_BOX} md:col-span-2`}>
+            <h3 className="text-base font-bold text-ink-storefront">
+              暂无常用开票抬头
+            </h3>
+            <p className="max-w-md text-dense text-ink-muted">
+              预先维护企业税号或专票开户行信息，订单结算后可一键申请开票
+            </p>
+            <button
+              type="button"
+              className={SF_BTN_PRIMARY_SM}
+              onClick={() => {
+                setEditingProfile(null);
+                setShowProfileCreator(true);
+              }}
+            >
+              + 新增开票抬头
+            </button>
+          </div>
         )}
       </div>
 
@@ -476,7 +493,14 @@ export function BuyerInvoicesTab({
           <h3 className="px-1 text-console font-bold text-ink-storefront">
             开票申请记录
           </h3>
-          <div className={SF_ALERT_NOTICE}>暂无开票记录</div>
+          <div className={SF_STATE_BOX}>
+            <h4 className="text-base font-bold text-ink-storefront">
+              暂无开票申请记录
+            </h4>
+            <p className="max-w-md text-dense text-ink-muted">
+              订单确认收货或支付完成后，可在「我的订单」发起电子普票或增值税专票申请
+            </p>
+          </div>
         </div>
       ) : null}
     </section>

@@ -532,8 +532,7 @@ describe("B09 #472 #473 #477 #479: 买家发票抬头清洗、编辑、下载错
     fireEvent.change(taxInput, { target: { value: "12345" } });
 
     // Switch to PERSONAL -> hidden taxId must be cleared
-    const selects = screen.getAllByRole("combobox");
-    fireEvent.change(selects[1], { target: { value: "PERSONAL" } });
+    fireEvent.click(screen.getByRole("radio", { name: "个人" }));
     expect(screen.queryByPlaceholderText("15~20位税号")).toBeNull();
 
     // First submit triggers mocked failure

@@ -10,7 +10,6 @@ import {
   SF_BTN_GHOST_SM,
   SF_BTN_PRIMARY_SM,
   SF_INPUT,
-  SF_SELECT,
 } from "../StorefrontPrimitives";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import type { InvoiceProfileItem } from "../storefrontTypes";
@@ -179,40 +178,79 @@ export function BuyerInvoiceProfileForm({
       onSubmit={(e) => void handleSubmit(e)}
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="block space-y-1">
-          <span className="text-dense font-medium text-ink-secondary">
+        <div className="space-y-1.5">
+          <span className="block text-dense font-medium text-ink-secondary">
             发票类型
           </span>
-          <select
-            value={draft.invoiceType}
-            onChange={(e) =>
-              patchDraft("invoiceType", e.target.value as "NORMAL" | "SPECIAL")
-            }
-            className={SF_SELECT}
+          <div
+            role="radiogroup"
+            aria-label="发票类型"
+            className="grid grid-cols-2 gap-1 rounded-xl bg-canvas-storefront p-1"
           >
-            <option value="NORMAL">增值税普通发票（电子）</option>
-            <option value="SPECIAL">增值税专用发票</option>
-          </select>
-        </label>
+            {(
+              [
+                ["NORMAL", "增值税普通发票（电子）"],
+                ["SPECIAL", "增值税专用发票"],
+              ] as const
+            ).map(([value, label]) => {
+              const active = draft.invoiceType === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={busy}
+                  onClick={() => patchDraft("invoiceType", value)}
+                  className={`rounded-lg px-2.5 py-1.5 text-center text-dense transition-all ${
+                    active
+                      ? "bg-surface font-semibold text-brand-storefront shadow-xs ring-1 ring-brand-storefront-border"
+                      : "font-medium text-ink-secondary hover:text-ink-storefront"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         {draft.invoiceType === "NORMAL" && (
-          <label className="block space-y-1">
-            <span className="text-dense font-medium text-ink-secondary">
+          <div className="space-y-1.5">
+            <span className="block text-dense font-medium text-ink-secondary">
               抬头类型
             </span>
-            <select
-              value={draft.buyerKind}
-              onChange={(e) =>
-                patchDraft(
-                  "buyerKind",
-                  e.target.value as "ENTERPRISE" | "PERSONAL",
-                )
-              }
-              className={SF_SELECT}
+            <div
+              role="radiogroup"
+              aria-label="抬头类型"
+              className="grid grid-cols-2 gap-1 rounded-xl bg-canvas-storefront p-1"
             >
-              <option value="ENTERPRISE">企业 / 机构单位</option>
-              <option value="PERSONAL">个人</option>
-            </select>
-          </label>
+              {(
+                [
+                  ["ENTERPRISE", "企业 / 机构单位"],
+                  ["PERSONAL", "个人"],
+                ] as const
+              ).map(([value, label]) => {
+                const active = draft.buyerKind === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={busy}
+                    onClick={() => patchDraft("buyerKind", value)}
+                    className={`rounded-lg px-2.5 py-1.5 text-center text-dense transition-all ${
+                      active
+                        ? "bg-surface font-semibold text-brand-storefront shadow-xs ring-1 ring-brand-storefront-border"
+                        : "font-medium text-ink-secondary hover:text-ink-storefront"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         )}
       </div>
 
