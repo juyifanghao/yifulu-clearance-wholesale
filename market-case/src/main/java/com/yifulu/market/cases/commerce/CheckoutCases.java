@@ -660,17 +660,23 @@ public class CheckoutCases {
         String cursor = null;
         var dispatchIds = new ArrayList<String>();
         do {
-            List<FulfillmentDispatch> page = tx.query(
-                    FulfillmentDispatch.class,
-                    new Repository.Query(null, updated.merchantId(), null, cursor, 200));
+            var q = new Repository.Query(null, updated.merchantId(), FulfillmentDispatchState.PENDING.name(), cursor,
+                    200);
+            var pushed = tx.queryNewestPageByOrderId(FulfillmentDispatch.class, updated.id(), q);
+            List<FulfillmentDispatch> page = pushed.isPresent()
+                    ? pushed.get().items()
+                    : tx.query(FulfillmentDispatch.class, q);
             for (FulfillmentDispatch dispatch : page) {
                 if (dispatch.orderId().equals(updated.id())
                         && dispatch.stateEnum() == FulfillmentDispatchState.PENDING) {
                     dispatchIds.add(dispatch.id());
                 }
             }
-            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+            cursor = pushed.isPresent()
+                    ? pushed.get().nextCursor()
+                    : (page.size() == 200 ? page.get(page.size() - 1).id() : null);
         } while (cursor != null);
+        dispatchIds.sort(Comparator.naturalOrder());
         for (String dispatchId : dispatchIds) {
             FulfillmentDispatch locked = tx.getForUpdate(FulfillmentDispatch.class, dispatchId);
             if (locked.stateEnum() == FulfillmentDispatchState.PENDING

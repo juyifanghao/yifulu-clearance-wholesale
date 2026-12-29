@@ -169,13 +169,13 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
             if (affected == 0) {
                 throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
             }
-            Map<String, TradeOrderLineRow> existingLines = indexLinesByLineId(
-                    mapper.selectLinesByOrderId(order.id()));
+            Map<String, TradeOrderLineLedgerRow> existingLines = indexLineLedgersByLineId(
+                    mapper.selectLineLedgersByOrderId(order.id()));
             if (existingLines.size() != lineRows.size()) {
                 throw new BusinessException(TradeErrorCode.INVALID_ORDER_LINES);
             }
             for (TradeOrderLineRow lineRow : lineRows) {
-                TradeOrderLineRow current = existingLines.get(lineRow.lineId());
+                TradeOrderLineLedgerRow current = existingLines.get(lineRow.lineId());
                 if (current == null) {
                     throw new BusinessException(TradeErrorCode.INVALID_ORDER_LINES);
                 }
@@ -558,15 +558,16 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         }
     }
 
-    private static Map<String, TradeOrderLineRow> indexLinesByLineId(List<TradeOrderLineRow> rows) {
-        var indexed = new LinkedHashMap<String, TradeOrderLineRow>(rows.size());
-        for (TradeOrderLineRow row : rows) {
+    private static Map<String, TradeOrderLineLedgerRow> indexLineLedgersByLineId(
+            List<TradeOrderLineLedgerRow> rows) {
+        var indexed = new LinkedHashMap<String, TradeOrderLineLedgerRow>(rows.size());
+        for (TradeOrderLineLedgerRow row : rows) {
             indexed.put(row.lineId(), row);
         }
         return indexed;
     }
 
-    private static boolean ledgerEquals(TradeOrderLineRow existingRow, TradeOrderLineRow targetRow) {
+    private static boolean ledgerEquals(TradeOrderLineLedgerRow existingRow, TradeOrderLineRow targetRow) {
         return existingRow.shippedQty() == targetRow.shippedQty()
                 && existingRow.receivedQty() == targetRow.receivedQty()
                 && existingRow.heldQty() == targetRow.heldQty()

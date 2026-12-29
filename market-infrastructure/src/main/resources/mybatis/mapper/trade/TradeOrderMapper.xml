@@ -72,6 +72,15 @@
         ORDER BY line_id ASC
     </select>
 
+    <select id="selectLineLedgersByOrderId"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderLineLedgerRow">
+        SELECT line_id, shipped_qty, received_qty, held_qty, paid_refund_qty,
+               held_cents, paid_refund_cents, unshipped_refunded_qty, in_transit_refunded_qty
+        FROM trade_order_line
+        WHERE order_id = #{orderId}
+        ORDER BY line_id ASC
+    </select>
+
     <select id="selectLinesByOrderIds" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderLineRow">
         SELECT
         <include refid="TradeOrderLineColumns"/>
@@ -286,6 +295,11 @@
         FROM trade_order USE INDEX (ix_trade_order_state_expires)
         WHERE state = #{state}
           AND expires_at &lt; #{now}
+        <if test="afterTime != null">
+          AND expires_at &gt;= #{afterTime}
+          AND (expires_at &gt; #{afterTime}
+               OR (expires_at = #{afterTime} AND id &gt; #{afterId}))
+        </if>
         ORDER BY expires_at ASC, id ASC
         LIMIT #{limit}
     </select>

@@ -31,6 +31,9 @@ public interface TradeOrderMapper {
     /** 按单个订单 ID 查询全部订单行及预算账本（命中 PRIMARY 前缀）。 */
     List<TradeOrderLineRow> selectLinesByOrderId(@Param("orderId") String orderId);
 
+    /** 仅查询订单行主键与 8 个账本列，免拉取 MEDIUMTEXT disclosure_snapshot（命中 PRIMARY 前缀）。 */
+    List<TradeOrderLineLedgerRow> selectLineLedgersByOrderId(@Param("orderId") String orderId);
+
     /** 按订单 ID 集合批量查询全部订单行，保障分页恒定 ≤ 2 条 SQL（命中 PRIMARY 前缀）。 */
     List<TradeOrderLineRow> selectLinesByOrderIds(@Param("orderIds") List<String> orderIds);
 
@@ -140,10 +143,12 @@ public interface TradeOrderMapper {
             @Param("now") LocalDateTime now,
             @Param("limit") int limit);
 
-    /** P1-5：仅查已超时的交易订单主键（覆盖命中 ix_trade_order_state_expires，零回表、零聚合水合）。 */
+    /** P1-5：仅查已超时的交易订单主键（覆盖命中 ix_trade_order_state_expires，支持可选 keyset 游标防饥饿）。 */
     List<String> selectDueIdsByState(
             @Param("state") String state,
             @Param("now") LocalDateTime now,
+            @Param("afterTime") LocalDateTime afterTime,
+            @Param("afterId") String afterId,
             @Param("limit") int limit);
 
     /** 商家窗口内已支付订单看板汇总（单条 SQL 命中覆盖索引 ix_trade_order_merchant_state_paid）。 */

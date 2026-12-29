@@ -78,10 +78,12 @@ public interface AfterSalesCaseMapper {
             @Param("now") LocalDateTime now,
             @Param("limit") int limit);
 
-    /** P1-5：仅查已达超时截止线的售后单主键（覆盖命中 ix_after_sales_state_deadline，零回表、零聚合水合）。 */
+    /** P1-5：仅查已达超时截止线的售后单主键（覆盖命中 ix_after_sales_state_deadline，支持 keyset 游标防饥饿）。 */
     List<String> selectDueTimeoutIds(
             @Param("state") String state,
             @Param("now") LocalDateTime now,
+            @Param("afterTime") LocalDateTime afterTime,
+            @Param("afterId") String afterId,
             @Param("limit") int limit);
 
     /** 查询售后商品行明细（命中 PRIMARY）。 */

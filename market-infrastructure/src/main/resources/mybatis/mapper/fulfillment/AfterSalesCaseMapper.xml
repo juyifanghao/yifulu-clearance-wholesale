@@ -154,6 +154,11 @@
         WHERE state = #{state}
           AND review_deadline IS NOT NULL
           AND review_deadline &lt;= #{now}
+        <if test="afterTime != null">
+          AND review_deadline &gt;= #{afterTime}
+          AND (review_deadline &gt; #{afterTime}
+               OR (review_deadline = #{afterTime} AND id &gt; #{afterId}))
+        </if>
         ORDER BY review_deadline ASC, id ASC
         LIMIT #{limit}
     </select>

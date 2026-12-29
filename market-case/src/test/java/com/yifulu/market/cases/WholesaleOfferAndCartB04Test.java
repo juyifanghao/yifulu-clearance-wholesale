@@ -30,7 +30,10 @@ import com.yifulu.market.types.Codec;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,6 +81,8 @@ class WholesaleOfferAndCartB04Test {
 
     private static final class StubReadRepo implements ReadRepository {
         private final Map<String, Aggregate> store = new HashMap<>();
+        int findCalls;
+        int findAllCalls;
 
         void put(Aggregate aggregate) {
             store.put(aggregate.getClass().getName() + ":" + aggregate.id(), aggregate);
@@ -85,7 +90,20 @@ class WholesaleOfferAndCartB04Test {
 
         @Override
         public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
+            findCalls++;
             return Optional.ofNullable(type.cast(store.get(type.getName() + ":" + id)));
+        }
+
+        @Override
+        public <T extends Aggregate> Map<String, T> findAll(Class<T> type, Collection<String> ids) {
+            findAllCalls++;
+            var out = new LinkedHashMap<String, T>();
+            for (String id : ids) {
+                Aggregate found = store.get(type.getName() + ":" + id);
+                if (found != null)
+                    out.put(id, type.cast(found));
+            }
+            return out;
         }
 
         @Override
@@ -273,5 +291,29 @@ class WholesaleOfferAndCartB04Test {
         var bothLine = (CatalogQueryService.PricedCartLineView) compatibleGroup.lines().get(1);
         assertEquals(List.of("PICKUP", "SHIP"), bothLine.deliveryMethods());
         assertTrue(compatibleGroup.canCheckout(), "non-empty delivery intersection must allow checkout");
+    }
+
+    @Test
+    void cartViewProjectorBatchPrefetchesWithoutPerItemFindNPlusOne() {
+        var repo = new StubReadRepo();
+        var items = new ArrayList<Cart.Item>();
+        for (int m = 1; m <= 2; m++) {
+            String shop = "m_batch_" + m;
+            repo.put(new Merchant(shop, 0L, "s" + m, "批量店" + m, "q" + m, Set.of("GENERAL"), Map.of(),
+                    "ACTIVE", "ok", "p" + m, false, SellerType.MERCHANT));
+            for (int i = 1; i <= 5; i++) {
+                String id = "off_" + m + "_" + i;
+                repo.put(sampleOffer(id, shop, 1, 1, "", Set.of(DeliveryMethod.SHIP))
+                        .withReviewProjection("PUBLISHED", "ok", NOW, id));
+                repo.put(new InventoryItem(id, 0L, shop, 20, 0, 0, true, 0));
+                items.add(new Cart.Item(id, shop, 2, 0L, true));
+            }
+        }
+        var view = new CartViewProjector(stubRuntime(repo))
+                .project(repo, new Cart("buyer_batch", 0L, "buyer_batch", items));
+        assertEquals(2, view.merchantGroups().size());
+        assertTrue(view.merchantGroups().stream().allMatch(g -> g.selectedCount() == 5 && g.canCheckout()));
+        assertTrue(repo.findAllCalls > 0);
+        assertEquals(0, repo.findCalls);
     }
 }

@@ -217,20 +217,10 @@ public class PaymentCases {
         require(existingOwner.isEmpty() || existingOwner.get().equals(payment.id()),
                 CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
     }
-    /** Scans the owner's vouchers for one matching payment; a null state means any state. */
     private boolean hasVoucher(ReadRepository tx, PaymentOrder payment, PaymentVoucherState state) {
-        String stateCode = state == null ? null : state.name();
-        String cursor = null;
-        do {
-            var page = tx.query(PaymentVoucher.class,
-                    new Repository.Query(payment.ownerId(), null, stateCode, cursor, 200));
-            for (var voucher : page) {
-                if (voucher.paymentId().equals(payment.id()))
-                    return true;
-            }
-            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        return false;
+        var vouchers = tx.findPaymentVouchersByPaymentIds(payment.ownerId(), List.of(payment.id()));
+        return vouchers != null && vouchers.stream().anyMatch(
+                v -> v.paymentId().equals(payment.id()) && (state == null || v.stateEnum() == state));
     }
     private void requireSelfOperatedForBank(ReadRepository tx, TradeOrder order) {
         boolean selfOp = !order.sellerType().isBlank()
@@ -240,20 +230,13 @@ public class PaymentCases {
     }
     private void closeSiblingSubmittedVouchers(Repository tx, PaymentOrder payment, String operatorId, String reasonRef,
             String excludeVoucherId) {
-        var ids = new ArrayList<String>();
-        for (PaymentVoucherState openState : List.of(PaymentVoucherState.SUBMITTED, PaymentVoucherState.PRE_VERIFIED)) {
-            String cursor = null;
-            do {
-                var page = tx.query(PaymentVoucher.class,
-                        new Repository.Query(payment.ownerId(), null, openState.name(), cursor, 200));
-                for (var voucher : page) {
-                    if (voucher.paymentId().equals(payment.id()) && !voucher.id().equals(excludeVoucherId)) {
-                        ids.add(voucher.id());
-                    }
-                }
-                cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
-            } while (cursor != null);
-        }
+        var vouchers = tx.findPaymentVouchersByPaymentIds(payment.ownerId(), List.of(payment.id()));
+        if (vouchers == null || vouchers.isEmpty())
+            return;
+        var ids = vouchers.stream()
+                .filter(v -> v.paymentId().equals(payment.id()) && !v.id().equals(excludeVoucherId)
+                        && (v.isSubmitted() || v.isPreVerified()))
+                .map(PaymentVoucher::id).sorted().toList();
         for (String id : ids) {
             var sibling = tx.getForUpdate(PaymentVoucher.class, id);
             if (sibling.isSubmitted() || sibling.isPreVerified()) {

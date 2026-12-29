@@ -448,7 +448,7 @@ class CatalogUnitPriceAndServerSortTest {
                     long currPrice = ((Number) row.get("priceCents")).longValue();
                     assertTrue(
                             prevPrice > currPrice
-                                    || (prevPrice == currPrice && ((String) prev.get("id")).compareTo(id) < 0),
+                                    || (prevPrice == currPrice && ((String) prev.get("id")).compareTo(id) > 0),
                             "Global PRICE_DESC total order violated at index " + idx);
                 }
             }

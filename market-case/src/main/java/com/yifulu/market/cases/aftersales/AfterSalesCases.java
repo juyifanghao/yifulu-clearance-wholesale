@@ -767,14 +767,17 @@ public class AfterSalesCases {
         var result = new ArrayList<AfterSalesCase>();
         String cursor = null;
         do {
-            var page = tx.query(AfterSalesCase.class,
-                    new Repository.Query(order.ownerId(), order.merchantId(), null, cursor, 100));
+            var q = new Repository.Query(order.ownerId(), order.merchantId(), null, cursor, 100);
+            var pushed = tx.queryNewestPageByOrderId(AfterSalesCase.class, order.id(), q);
+            List<AfterSalesCase> page = pushed.isPresent() ? pushed.get().items() : tx.query(AfterSalesCase.class, q);
             for (var afterSales : page) {
                 if (afterSales.orderId().equals(order.id()) && !afterSales.isTerminal()) {
                     result.add(afterSales);
                 }
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            cursor = pushed.isPresent()
+                    ? pushed.get().nextCursor()
+                    : (page.size() == 100 ? page.get(page.size() - 1).id() : null);
         } while (cursor != null);
         return result;
     }
