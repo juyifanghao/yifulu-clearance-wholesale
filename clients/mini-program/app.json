@@ -39,6 +39,38 @@
       ]
     }
   ],
+  "preloadRule": {
+    "pages/home/index": {
+      "network": "all",
+      "packages": [
+        "catalog"
+      ]
+    },
+    "pages/category/index": {
+      "network": "all",
+      "packages": [
+        "catalog"
+      ]
+    },
+    "pages/cart/index": {
+      "network": "all",
+      "packages": [
+        "trade"
+      ]
+    },
+    "pages/orders/index": {
+      "network": "all",
+      "packages": [
+        "trade"
+      ]
+    },
+    "pages/mine/index": {
+      "network": "all",
+      "packages": [
+        "service"
+      ]
+    }
+  },
   "window": {
     "navigationBarTitleText": "聚方好货",
     "navigationBarBackgroundColor": "#FFFFFF",

@@ -384,15 +384,17 @@ Page({
   },
 
   onShow() {
-    this.setData({
+    /** @type {Record<string, any>} */
+    const patch = {
       hasSession: Boolean(ui.api.session()),
       searchHistory: ui.getSearchHistory(),
-    });
-    ui.refreshCartBadge();
+    };
     if (this._flashEndsAtEpochMs > 0) {
       const syncedNow = Date.now() + this._clockOffsetMs;
-      this.setData({ flashRemainMs: Math.max(0, this._flashEndsAtEpochMs - syncedNow) });
+      patch.flashRemainMs = Math.max(0, this._flashEndsAtEpochMs - syncedNow);
     }
+    this.setData(patch);
+    ui.refreshCartBadge();
   },
 
   onHide() {
@@ -436,7 +438,8 @@ Page({
     if (!this.data.loaded || isRefresh) {
       this.setData({ loading: !this.data.loaded, error: "", feedError: "" });
     }
-    const healthTask = ui.api
+    // 非阻塞辅助请求独立回填，不拖慢首屏主内容渲染
+    ui.api
       .request("/api/health")
       .then((health) => {
         if (health && typeof health === "object") {
@@ -445,7 +448,7 @@ Page({
         }
       })
       .catch(() => {});
-    const catsTask = ui.api
+    ui.api
       .request("/api/categories")
       .then((cats) => {
         const list = Array.isArray(cats) ? cats : [];
@@ -462,9 +465,11 @@ Page({
     const homeTask = ui.api.portalHome();
     const catTask = ui.api.request("/api/catalog?limit=12");
 
-    return Promise.allSettled([healthTask, catsTask, homeTask, catTask]).then((results) => {
-      const homeRes = results[2];
-      const catRes = results[3];
+    return Promise.allSettled([homeTask, catTask]).then((results) => {
+      const homeRes = results[0];
+      const catRes = results[1];
+      /** @type {Record<string, any>} */
+      const patch = {};
 
       if (homeRes.status === "fulfilled" && homeRes.value) {
         const home = homeRes.value;
@@ -489,7 +494,7 @@ Page({
         );
         const names = ui.categoryNames(home.kingkongCategories || []);
 
-        this.setData({
+        Object.assign(patch, {
           loading: false,
           loaded: true,
           error: "",
@@ -513,12 +518,12 @@ Page({
         });
       } else if (catRes.status === "rejected") {
         const err = homeRes.status === "rejected" ? homeRes.reason : null;
-        this.setData({
+        Object.assign(patch, {
           loading: false,
           error: (err && err.message) || "网络异常，请稍后重试",
         });
       } else {
-        this.setData({
+        Object.assign(patch, {
           loading: false,
           loaded: true,
           error: "",
@@ -527,13 +532,14 @@ Page({
 
       if (catRes.status === "fulfilled" && catRes.value) {
         const payload = catRes.value;
+        const catNames = patch.names || this.data.names;
         const list = ui.routes.markMultiSpecItems(
           (Array.isArray(payload.items) ? payload.items : []).map((row) =>
-            decorateFeedItem(row, this.data.names),
+            decorateFeedItem(row, catNames),
           ),
         );
         this._rawItems = list;
-        this.setData({
+        Object.assign(patch, {
           items: this.applyFeedFilter(list, this.data.activeFeedTab),
           cursor: payload.nextCursor || "",
           feedLoaded: true,
@@ -542,12 +548,13 @@ Page({
         });
       } else {
         const catErr = catRes.status === "rejected" ? catRes.reason : null;
-        this.setData({
+        Object.assign(patch, {
           feedLoading: false,
           feedLoaded: true,
           feedError: (catErr && catErr.message) || "精选货源加载失败",
         });
       }
+      this.setData(patch);
     });
   },
 

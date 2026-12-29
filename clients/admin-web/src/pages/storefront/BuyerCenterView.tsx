@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { withChunkReload } from "../../app/chunkReload";
 import { useAppQueryClient } from "../../hooks/useAppQueryClient";
 import { useExpiryClock } from "../../hooks/useExpiryClock";
 import { queryKeys } from "../../queries/queryKeys";
@@ -16,13 +17,10 @@ import {
 } from "../../queries/storefrontQueries";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { classifyQueryError } from "../../utils/queryError";
-import { AfterSalesOpenModal } from "./AfterSalesOpenModal";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   type StorefrontCapabilities,
 } from "./app/storefrontCatalogRules";
-import { BuyerAddressBookPanel } from "./BuyerAddressBookPanel";
-import { BuyerAfterSalesTab } from "./buyer-center/BuyerAfterSalesTab";
 import {
   BuyerCenterNav,
   countPendingBuyerAfterSales,
@@ -33,15 +31,77 @@ import {
   summarizeBuyerInquiryStats,
   type InvoiceModalTarget,
 } from "./buyer-center/buyerCenterModels";
-import { BuyerFrequentItemsTab } from "./buyer-center/BuyerFrequentItemsTab";
 import { BuyerInquiriesTab } from "./buyer-center/BuyerInquiriesTab";
-import { BuyerInvoicesTab } from "./buyer-center/BuyerInvoicesTab";
 import { BuyerOrdersTab } from "./buyer-center/BuyerOrdersTab";
-import { BuyerSecurityModal } from "./buyer-center/BuyerSecurityModal";
-import {
-  InvoiceRequestModal,
-  TrackingDetailModal,
-} from "./BuyerCenterModals";
+
+const AfterSalesOpenModal = lazy(() =>
+  withChunkReload(() =>
+    import("./AfterSalesOpenModal").then((m) => ({
+      default: m.AfterSalesOpenModal,
+    })),
+  ),
+);
+const BuyerAddressBookPanel = lazy(() =>
+  withChunkReload(() =>
+    import("./BuyerAddressBookPanel").then((m) => ({
+      default: m.BuyerAddressBookPanel,
+    })),
+  ),
+);
+const BuyerAfterSalesTab = lazy(() =>
+  withChunkReload(() =>
+    import("./buyer-center/BuyerAfterSalesTab").then((m) => ({
+      default: m.BuyerAfterSalesTab,
+    })),
+  ),
+);
+const BuyerFrequentItemsTab = lazy(() =>
+  withChunkReload(() =>
+    import("./buyer-center/BuyerFrequentItemsTab").then((m) => ({
+      default: m.BuyerFrequentItemsTab,
+    })),
+  ),
+);
+const BuyerInvoicesTab = lazy(() =>
+  withChunkReload(() =>
+    import("./buyer-center/BuyerInvoicesTab").then((m) => ({
+      default: m.BuyerInvoicesTab,
+    })),
+  ),
+);
+const BuyerSecurityModal = lazy(() =>
+  withChunkReload(() =>
+    import("./buyer-center/BuyerSecurityModal").then((m) => ({
+      default: m.BuyerSecurityModal,
+    })),
+  ),
+);
+const InvoiceRequestModal = lazy(() =>
+  withChunkReload(() =>
+    import("./BuyerCenterModals").then((m) => ({
+      default: m.InvoiceRequestModal,
+    })),
+  ),
+);
+const TrackingDetailModal = lazy(() =>
+  withChunkReload(() =>
+    import("./BuyerCenterModals").then((m) => ({
+      default: m.TrackingDetailModal,
+    })),
+  ),
+);
+
+function BuyerTabLazyFallback() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      className="animate-pulse rounded-2xl border border-line bg-surface p-6 text-center text-caption text-ink-muted shadow-card"
+    >
+      正在加载…
+    </div>
+  );
+}
 import {
   SF_ALERT_ERROR,
   SF_BTN_GHOST_SM,
@@ -669,15 +729,17 @@ export function BuyerCenterView({
                 onNotify={onNotify}
               />
             ) : activeTab === "frequent" ? (
-              <BuyerFrequentItemsTab
-                userId={userId}
-                capabilities={capabilities}
-                onOpenProductById={onOpenProductById}
-                onOpenShop={onOpenShop}
-                onBackToMarket={onBackToMarket}
-                onReorder={onReorder}
-                onNotify={onNotify}
-              />
+              <Suspense fallback={<BuyerTabLazyFallback />}>
+                <BuyerFrequentItemsTab
+                  userId={userId}
+                  capabilities={capabilities}
+                  onOpenProductById={onOpenProductById}
+                  onOpenShop={onOpenShop}
+                  onBackToMarket={onBackToMarket}
+                  onReorder={onReorder}
+                  onNotify={onNotify}
+                />
+              </Suspense>
             ) : isQuotesTab ? (
               <BuyerInquiriesTab
                 key={tabInstanceKey}
@@ -707,90 +769,122 @@ export function BuyerCenterView({
                 onNotify={onNotify}
               />
             ) : isAfterSalesTab ? (
-              <BuyerAfterSalesTab
-                key={tabInstanceKey}
-                actionGateRef={actionGateRef}
-                afterSales={afterSales}
-                afterSalesError={afterSalesError}
-                hasMore={Boolean(afterSalesQuery.hasNextPage)}
-                loadingMore={afterSalesQuery.isFetchingNextPage}
-                onLoadMore={() => void afterSalesQuery.fetchNextPage()}
-                onReload={refreshActiveTab}
-                onOpenOrder={handleOpenOrder}
-                onBackToOrders={() => onTabChange("orders")}
-                onNotify={onNotify}
-              />
+              <Suspense fallback={<BuyerTabLazyFallback />}>
+                <BuyerAfterSalesTab
+                  key={tabInstanceKey}
+                  actionGateRef={actionGateRef}
+                  afterSales={afterSales}
+                  afterSalesError={afterSalesError}
+                  hasMore={Boolean(afterSalesQuery.hasNextPage)}
+                  loadingMore={afterSalesQuery.isFetchingNextPage}
+                  onLoadMore={() => void afterSalesQuery.fetchNextPage()}
+                  onReload={refreshActiveTab}
+                  onOpenOrder={handleOpenOrder}
+                  onBackToOrders={() => onTabChange("orders")}
+                  onNotify={onNotify}
+                />
+              </Suspense>
             ) : activeTab === "addresses" ? (
-              <BuyerAddressBookPanel
-                userId={userId}
-                onNotify={onNotify}
-              />
+              <Suspense fallback={<BuyerTabLazyFallback />}>
+                <BuyerAddressBookPanel
+                  userId={userId}
+                  onNotify={onNotify}
+                />
+              </Suspense>
             ) : (
-              <BuyerInvoicesTab
-                key={tabInstanceKey}
-                actionGateRef={actionGateRef}
-                profiles={profiles}
-                invoices={invoices}
-                invoicesError={invoicesError}
-                profilesError={profilesError}
-                hasMore={Boolean(invoicesQuery.hasNextPage)}
-                loadingMore={invoicesQuery.isFetchingNextPage}
-                onLoadMore={() => void invoicesQuery.fetchNextPage()}
-                onOpenInvoiceModal={setInvoiceModalTarget}
-                onReload={refreshActiveTab}
-                onNotify={onNotify}
-              />
+              <Suspense fallback={<BuyerTabLazyFallback />}>
+                <BuyerInvoicesTab
+                  key={tabInstanceKey}
+                  actionGateRef={actionGateRef}
+                  profiles={profiles}
+                  invoices={invoices}
+                  invoicesError={invoicesError}
+                  profilesError={profilesError}
+                  hasMore={Boolean(invoicesQuery.hasNextPage)}
+                  loadingMore={invoicesQuery.isFetchingNextPage}
+                  onLoadMore={() => void invoicesQuery.fetchNextPage()}
+                  onOpenInvoiceModal={setInvoiceModalTarget}
+                  onReload={refreshActiveTab}
+                  onNotify={onNotify}
+                />
+              </Suspense>
             )}
           </div>
         </div>
       </div>
 
-      <TrackingDetailModal
-        shipment={trackingTarget}
-        loading={trackingQuery.isPending && Boolean(trackingTarget)}
-        data={trackingQuery.data ?? null}
-        notice={trackingNotice}
-        onCopy={copyText}
-        onClose={closeTrackingModal}
-      />
+      {trackingTarget && (
+        <Suspense fallback={null}>
+          <TrackingDetailModal
+            shipment={trackingTarget}
+            loading={trackingQuery.isPending && Boolean(trackingTarget)}
+            data={trackingQuery.data ?? null}
+            notice={trackingNotice}
+            onCopy={copyText}
+            onClose={closeTrackingModal}
+          />
+        </Suspense>
+      )}
 
-      <InvoiceRequestModal
-        order={modalTargets.invoice?.order ?? null}
-        existingInvoice={modalTargets.invoice?.existingInvoice ?? null}
-        shopTaxPolicy={
-          modalTargets.invoice?.order
-            ? (modalTargets.invoice.order.taxPolicySnapshot ??
-              modalTargets.invoice.order._taxPolicy ??
-              modalTargets.invoice.existingInvoice?._taxPolicy ??
-              null)
-            : null
-        }
-        profiles={profiles}
-        onClose={() => setInvoiceModalTarget(null)}
-        onSubmitted={async () => {
-          await invalidateAfterModalSubmit(["orders", "invoices", "stats"]);
-        }}
-        onNotify={onNotify}
-      />
+      {modalTargets.invoice && (
+        <Suspense fallback={null}>
+          <InvoiceRequestModal
+            order={modalTargets.invoice.order}
+            existingInvoice={modalTargets.invoice.existingInvoice ?? null}
+            shopTaxPolicy={
+              modalTargets.invoice.order
+                ? (modalTargets.invoice.order.taxPolicySnapshot ??
+                  modalTargets.invoice.order._taxPolicy ??
+                  modalTargets.invoice.existingInvoice?._taxPolicy ??
+                  null)
+                : null
+            }
+            profiles={profiles}
+            onClose={() => setInvoiceModalTarget(null)}
+            onSubmitted={async () => {
+              await invalidateAfterModalSubmit([
+                "orders",
+                "invoices",
+                "invoiceProfiles",
+                "stats",
+              ]);
+            }}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
 
-      <AfterSalesOpenModal
-        userId={userId}
-        order={modalTargets.afOrder}
-        shipments={modalTargets.afOrder?._shipments ?? []}
-        onClose={() => setAfOrder(null)}
-        onSubmitted={async () => {
-          await invalidateAfterModalSubmit(["orders", "aftersales", "stats"]);
-          onTabChange("aftersales");
-        }}
-        onNotify={onNotify}
-      />
+      {modalTargets.afOrder && (
+        <Suspense fallback={null}>
+          <AfterSalesOpenModal
+            userId={userId}
+            order={modalTargets.afOrder}
+            shipments={modalTargets.afOrder._shipments ?? []}
+            onClose={() => setAfOrder(null)}
+            onSubmitted={async () => {
+              await invalidateAfterModalSubmit([
+                "orders",
+                "aftersales",
+                "aftersales-pools",
+                "stats",
+              ]);
+              onTabChange("aftersales");
+            }}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
 
-      <BuyerSecurityModal
-        open={securityModalOpen}
-        onClose={() => setSecurityModalOpen(false)}
-        onCompleted={handleSecurityCompleted}
-        onNotify={onNotify}
-      />
+      {securityModalOpen && (
+        <Suspense fallback={null}>
+          <BuyerSecurityModal
+            open={securityModalOpen}
+            onClose={() => setSecurityModalOpen(false)}
+            onCompleted={handleSecurityCompleted}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

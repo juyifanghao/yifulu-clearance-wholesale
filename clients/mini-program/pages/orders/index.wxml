@@ -38,7 +38,7 @@
 
     <!-- 前 4 个订单列表 Tab -->
     <view wx:if="{{activeTab !== 'QUOTES'}}" class="orders-list">
-      <view wx:if="{{orders.length === 0}}" class="orders-state-wrap">
+      <view wx:if="{{items.length === 0}}" class="orders-state-wrap">
         <state-panel
           title="暂无订单"
           actionText="{{wholesaleEnabled ? '去首页逛逛' : '去逛企业清仓'}}"
@@ -57,7 +57,7 @@
         </view>
       </view>
 
-      <view wx:for="{{orders}}" wx:key="id" class="ord-card">
+      <view wx:for="{{items}}" wx:key="id" class="ord-card">
         <view class="ord-card-head flex-between" hover-class="tap-fade" data-id="{{item.id}}" bindtap="goOrderDetail">
           <view class="flex-row ord-head-left">
             <text class="tag-indigo" wx:if="{{item.isClearance}}">清仓</text>
@@ -76,6 +76,7 @@
               class="ord-thumb"
               src="{{th.thumb}}"
               mode="aspectFill"
+              lazy-load="true"
               data-order-id="{{item.id}}"
               data-index="{{index}}"
               binderror="onOrderThumbError"
@@ -148,7 +149,7 @@
       </view>
 
       <view wx:if="{{loadingMore}}" class="ord-more-tip">正在加载更多订单...</view>
-      <view wx:if="{{!hasMore && orders.length > 0}}" class="ord-more-tip">已展示全部订单</view>
+      <view wx:if="{{!hasMore && items.length > 0}}" class="ord-more-tip">已展示全部订单</view>
     </view>
 
     <!-- 第 5 个 Tab：议价 · 看货 -->

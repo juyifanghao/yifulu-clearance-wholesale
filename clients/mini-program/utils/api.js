@@ -47,8 +47,17 @@ function classifyCommandOutcome(err) {
 function session() {
   return /** @type {Session} */ (wx.getStorageSync(SESSION)) || null;
 }
+const DEDUPE_GET_PATHS = new Set([
+  "/api/health",
+  "/api/categories",
+  "/api/portal/home",
+]);
+/** @type {Map<string, Promise<any>>} */
+const inflightPublicGets = new Map();
+
 function setSession(value) {
   sessionEpoch += 1;
+  inflightPublicGets.clear();
   wx.setStorageSync(SESSION, value);
 }
 const orderMediaTempCache = new Map();
@@ -58,6 +67,7 @@ const orderMediaInflight = new Map();
 function clearSession() {
   const prev = session();
   sessionEpoch += 1;
+  inflightPublicGets.clear();
   pendingCommandKeys.clear();
   orderMediaTempCache.clear();
   orderMediaInflight.clear();
@@ -176,7 +186,18 @@ function request(path, method = "GET", data, headers = {}, options = {}) {
   if (isApiBaseUnconfigured()) {
     return Promise.reject(buildApiBaseUnconfiguredError());
   }
-  return new Promise((resolve, reject) => {
+  const canDedupe =
+    method === "GET" &&
+    data === undefined &&
+    DEDUPE_GET_PATHS.has(path) &&
+    (!headers || Object.keys(headers).length === 0) &&
+    (!options || !options.strictCommandEnvelope);
+  const dedupeKey = canDedupe ? sessionEpoch + ":" + path : "";
+  if (dedupeKey) {
+    const existing = inflightPublicGets.get(dedupeKey);
+    if (existing) return existing;
+  }
+  const promise = new Promise((resolve, reject) => {
     const s = session();
     const capturedToken = s && s.token ? s.token : "";
     const capturedEpoch = sessionEpoch;
@@ -241,6 +262,22 @@ function request(path, method = "GET", data, headers = {}, options = {}) {
       },
     });
   });
+  if (dedupeKey) {
+    inflightPublicGets.set(dedupeKey, promise);
+    promise.then(
+      () => {
+        if (inflightPublicGets.get(dedupeKey) === promise) {
+          inflightPublicGets.delete(dedupeKey);
+        }
+      },
+      () => {
+        if (inflightPublicGets.get(dedupeKey) === promise) {
+          inflightPublicGets.delete(dedupeKey);
+        }
+      },
+    );
+  }
+  return promise;
 }
 function uid() {
   return (

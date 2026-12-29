@@ -9,13 +9,6 @@ export const ConsoleThemeProvider = lazy(() =>
     })),
   ),
 );
-export const ConsoleLayout = lazy(() =>
-  withChunkReload(() =>
-    import("../components/console/ConsoleLayout").then((m) => ({
-      default: m.ConsoleLayout,
-    })),
-  ),
-);
 export const PlatformDashboard = lazy(() =>
   withChunkReload(() =>
     import("../pages/Dashboards").then((m) => ({
