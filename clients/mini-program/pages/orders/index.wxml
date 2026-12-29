@@ -59,10 +59,10 @@
 
       <view wx:for="{{orders}}" wx:key="id" class="ord-card">
         <view class="ord-card-head flex-between" hover-class="tap-fade" data-id="{{item.id}}" bindtap="goOrderDetail">
-          <view class="flex-row" style="gap: 10rpx;">
+          <view class="flex-row ord-head-left">
             <text class="tag-indigo" wx:if="{{item.isClearance}}">清仓</text>
             <text class="tag-orange" wx:if="{{!item.isClearance && item.sceneText}}">{{item.sceneText}}</text>
-            <text class="ord-no tnum">订单 {{item.shortNo}}</text>
+            <text class="ord-no tnum ellipsis-1">订单 {{item.shortNo}}</text>
           </view>
           <text class="ord-state">{{item.stateText}}</text>
         </view>
@@ -100,9 +100,9 @@
           >复制</button>
         </view>
 
-        <!-- 部分退款差价提示 -->
+        <!-- 部分退款提示 -->
         <view wx:if="{{item.refundedCents > 0}}" class="ord-refund-bar tnum">
-          已退差价 ¥{{item.refundedText}} · 可开票实付净额 ¥{{item.netText}}
+          已退 ¥{{item.refundedText}} · 实付 ¥{{item.netText}}
         </view>
         <view wx:if="{{item.heldRefundCents > 0}}" class="ord-hold-bar tnum">
           售后处理中（冻结退款 ¥{{item.heldRefundText}}）
@@ -110,7 +110,7 @@
 
         <view class="ord-card-foot">
           <view class="ord-amount-row">
-            <text class="ord-amount-lbl">{{item.refundedCents > 0 ? '实付净额' : '应付总额'}}</text>
+            <text class="ord-amount-lbl">{{item.refundedCents > 0 ? '实付' : '应付'}}</text>
             <jf-price intText="{{item.netInt}}" decText="{{item.netDec}}" size="lg" />
           </view>
 
@@ -135,14 +135,14 @@
               hover-class="tap-scale"
               data-id="{{item.id}}"
               bindtap="goAfterSales"
-            >子资产退差</button>
+            >申请售后</button>
             <button
               wx:if="{{item.canOpenInvoice}}"
               class="ord-btn-outline btn-sm"
               hover-class="tap-scale"
               data-id="{{item.id}}"
               bindtap="goInvoices"
-            >{{item.hasIssuedInvoice ? '查看专票' : '开13%专票'}}</button>
+            >{{item.hasIssuedInvoice ? '查看发票' : '申请开票'}}</button>
           </view>
         </view>
       </view>
@@ -177,8 +177,9 @@
         </view>
         <view class="ord-card-foot">
           <view class="ord-amount-row">
-            <text class="ord-amount-lbl">核准/出价</text>
-            <jf-price intText="{{item.totalInt}}" decText="{{item.totalDec}}" size="lg" />
+            <text class="ord-amount-lbl">{{item.goodsTotalCents > 0 ? '当前报价' : '报价状态'}}</text>
+            <jf-price wx:if="{{item.goodsTotalCents > 0}}" intText="{{item.totalInt}}" decText="{{item.totalDec}}" size="lg" />
+            <text wx:else="" class="ord-quote-pending">待商家报价</text>
           </view>
           <view wx:if="{{item.canAccept || item.orderId}}" class="ord-actions-row">
             <button

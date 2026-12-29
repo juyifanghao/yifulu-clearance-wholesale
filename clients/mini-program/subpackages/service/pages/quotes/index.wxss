@@ -48,6 +48,7 @@
 
 .qt-head {
   margin-bottom: 12rpx;
+  gap: 12rpx;
 }
 
 .qt-state {
@@ -55,6 +56,8 @@
   border-radius: 999rpx;
   font-size: 22rpx;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .qt-state-active {
@@ -94,6 +97,24 @@
 
 .qt-price-line:last-child {
   margin-bottom: 0;
+}
+
+.qt-quote-price {
+  font-size: 32rpx;
+  white-space: nowrap;
+}
+
+.qt-savings-tag {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: var(--orange-deep);
+}
+
+.qt-pending-price {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--indigo-btn);
+  white-space: nowrap;
 }
 
 .qt-expiry {

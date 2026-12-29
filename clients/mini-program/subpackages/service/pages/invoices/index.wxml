@@ -44,7 +44,7 @@
       <view class="inv-card-title">{{item.title}}</view>
       <view class="flex-between inv-card-mid tnum">
         <view>
-          <text class="text-3" style="font-size: 22rpx;">价税合计（实付净额）</text>
+          <text class="text-3" style="font-size: 22rpx;">开票金额</text>
           <view class="inv-amount">¥{{item.amountText}}</view>
         </view>
         <view class="inv-meta-right">
@@ -58,7 +58,7 @@
 
       <view class="inv-card-actions">
         <button class="btn-ghost btn-sm inv-btn" hover-class="tap-scale" data-order-id="{{item.orderId}}" bindtap="onGoOrderDetail">查看订单</button>
-        <button class="btn-soft-orange btn-sm inv-btn" hover-class="tap-scale" data-id="{{item.id}}" bindtap="onOpenPreview">数电票面预览</button>
+        <button class="btn-soft-orange btn-sm inv-btn" hover-class="tap-scale" data-id="{{item.id}}" bindtap="onOpenPreview">查看发票</button>
         <button
           wx:if="{{item.evidenceId}}"
           class="btn-emerald btn-sm inv-btn"
@@ -120,7 +120,7 @@
   >
     <view wx:if="{{preview}}" class="inv-popup-sheet">
       <view class="flex-between inv-sheet-head">
-        <text class="jf-section-title">13% 数电发票预览</text>
+        <text class="jf-section-title">电子发票预览</text>
         <view class="inv-sheet-close flex-center" hover-class="tap-fade" bindtap="onClosePreview">
           <t-icon name="close" size="34rpx" color="#59606C" />
         </view>
@@ -149,7 +149,7 @@
         </view>
 
         <view wx:if="{{preview.refundedCents > 0}}" class="vat-refund-note">
-          * 已自动扣减退款 -¥{{preview.refundedText}}，按实付净额开票，账税严格守恒
+          * 已扣减退款 ¥{{preview.refundedText}}，按退款后实付金额开票
         </view>
 
         <view class="vat-split-row flex-between">
@@ -159,7 +159,7 @@
         </view>
 
         <view class="vat-total-row flex-between">
-          <text class="font-bold">价税合计（实付净额）：</text>
+          <text class="font-bold">价税合计：</text>
           <text class="vat-total-val">¥{{preview.netText}}</text>
         </view>
       </view>

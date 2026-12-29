@@ -48,8 +48,9 @@
           <text>¥{{item.targetPriceText}}</text>
         </view>
         <view class="flex-between qt-price-line">
-          <text class="font-bold text-1">{{item.effectiveState === 'REQUESTED' ? '当前申请总额' : '当前有效报价'}}</text>
-          <text class="font-bold text-price" style="font-size: 32rpx;">¥{{item.totalText}}</text>
+          <text class="font-bold text-1">{{item.hasValidTotal ? (item.effectiveState === 'REQUESTED' ? '意向报价' : '商家报价') : '报价状态'}}</text>
+          <text wx:if="{{item.hasValidTotal}}" class="font-bold text-price qt-quote-price">¥{{item.totalText}}<text wx:if="{{item.savingsText}}" class="qt-savings-tag">（立省 ¥{{item.savingsText}}）</text></text>
+          <text wx:else="" class="qt-pending-price">待商家报价</text>
         </view>
       </view>
 

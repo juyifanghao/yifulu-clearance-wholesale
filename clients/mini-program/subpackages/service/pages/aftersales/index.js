@@ -1,5 +1,6 @@
 const ui = require("../../../../utils/ui");
 const api = require("../../../../utils/api");
+const { isInternalIdentifier } = require("../../../../utils/format");
 const afterSalesView = require("../../../../utils/afterSalesView");
 const subscribeNotify = require("../../../../utils/subscribeNotify");
 const { calcOrderRefundedCents } = require("../../../../utils/orderView");
@@ -9,25 +10,37 @@ function computeTaxConservation(order, requestedCents) {
   const paidCents = o
     ? Math.max(0, Number(o.totalCents || 0) || (Number(o.goodsCents || 0) + Number(o.freightCents || 0)))
     : 0;
-  const refundedCents = o ? calcOrderRefundedCents(o) : 0;
-  const req = Math.max(0, Math.floor(Number(requestedCents || 0)));
-  const netCents = Math.max(0, paidCents - refundedCents - req);
-  const exTaxCents = Math.round((netCents * 100) / 113);
-  const taxCents = netCents - exTaxCents;
   return {
     paidCents,
     paidText: ui.money(paidCents),
-    refundedCents,
-    refundedText: ui.money(refundedCents),
-    requestedCents: req,
-    requestedText: ui.money(req),
-    netCents,
-    netText: ui.money(netCents),
-    exTaxCents,
-    exTaxText: ui.money(exTaxCents),
-    taxCents,
-    taxText: ui.money(taxCents),
+    refundedCents: o ? calcOrderRefundedCents(o) : 0,
+    requestedCents: Math.max(0, Math.floor(Number(requestedCents || 0))),
   };
+}
+
+function caseHasUnresolvedInternalClaim(c) {
+  if (!c || !Array.isArray(c.assetClaims) || !c.assetClaims.length) return false;
+  return c.assetClaims.some((claim) => {
+    if (!claim || typeof claim !== "object") return false;
+    const hasReadableName = [claim.assetName, claim.name, claim.title].some(
+      (v) => String(v || "").trim() && !isInternalIdentifier(v),
+    );
+    if (hasReadableName) return false;
+    const ref = String(claim.assetRef || "").trim();
+    return Boolean(ref && isInternalIdentifier(ref));
+  });
+}
+
+function decorateCaseRow(c, orderAssetCache) {
+  const assetMap =
+    c && c.orderId && orderAssetCache ? orderAssetCache[c.orderId] : undefined;
+  const dec = afterSalesView.decorateCase(c, assetMap);
+  const rawCounter = String(dec.counterAmountText || "");
+  return Object.assign({}, dec, {
+    counterShortText: rawCounter.endsWith(".00")
+      ? rawCounter.slice(0, -3)
+      : rawCounter,
+  });
 }
 
 function buildAssetChecklist(order, clearanceAssets) {
@@ -120,6 +133,11 @@ function computeRequestedCents(data) {
 }
 
 Page({
+  /** @type {Record<string, Record<string, string>> | null} */
+  _orderAssetNameCache: null,
+  _casesSeq: 0,
+  _unloaded: false,
+
   data: {
     activeTab: "list",
     orderId: "",
@@ -183,12 +201,18 @@ Page({
   },
 
   onLoad(options) {
+    this._unloaded = false;
+    this._orderAssetNameCache = this._orderAssetNameCache || Object.create(null);
     const orderId = (options && options.orderId) ? String(options.orderId).trim() : "";
     this.setData({
       orderId,
       activeTab: orderId ? "apply" : "list",
     });
     subscribeNotify.prefetchSubscribeHealth(this, ui.api);
+  },
+
+  onUnload() {
+    this._unloaded = true;
   },
 
   onShow() {
@@ -228,12 +252,80 @@ Page({
 
   async loadCases() {
     const apiRef = ui.api;
+    this._casesSeq = (this._casesSeq || 0) + 1;
+    const seq = this._casesSeq;
+    const cache =
+      this._orderAssetNameCache || (this._orderAssetNameCache = Object.create(null));
     try {
       const list = await apiRef.all("aftersales");
-      const decorated = (list || []).map(afterSalesView.decorateCase);
-      this.setData({ cases: decorated });
+      if (seq !== this._casesSeq || this._unloaded) return;
+      const rawCases = Array.isArray(list) ? list : [];
+      if (
+        this.data.order &&
+        this.data.order.id &&
+        !Object.prototype.hasOwnProperty.call(cache, this.data.order.id)
+      ) {
+        cache[this.data.order.id] = afterSalesView.buildAssetNameMapFromOrders([
+          this.data.order,
+        ]);
+      }
+      this.setData({
+        cases: rawCases.map((c) => decorateCaseRow(c, cache)),
+      });
+
+      const needOrderIds = Array.from(
+        new Set(
+          rawCases
+            .filter(
+              (c) =>
+                c &&
+                c.orderId &&
+                !Object.prototype.hasOwnProperty.call(cache, String(c.orderId)) &&
+                caseHasUnresolvedInternalClaim(c),
+            )
+            .map((c) => String(c.orderId)),
+        ),
+      ).slice(0, 5);
+      if (needOrderIds.length > 0) {
+        this.backfillCaseAssetNames(rawCases, needOrderIds, seq);
+      }
     } catch (e) {
-      this.setData({ error: (e && e.message) || "售后记录加载失败" });
+      if (seq === this._casesSeq && !this._unloaded) {
+        this.setData({ error: (e && e.message) || "售后记录加载失败" });
+      }
+    }
+  },
+
+  async backfillCaseAssetNames(rawCases, orderIds, seq) {
+    const apiRef = ui.api;
+    const cache =
+      this._orderAssetNameCache || (this._orderAssetNameCache = Object.create(null));
+    let cursor = 0;
+    let updatedAny = false;
+    const worker = async () => {
+      while (!this._unloaded && seq === this._casesSeq) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= orderIds.length) return;
+        const oid = orderIds[idx];
+        try {
+          const order = await apiRef.request(
+            "/api/resources/orders/" + encodeURIComponent(oid),
+          );
+          if (order) {
+            cache[oid] = afterSalesView.buildAssetNameMapFromOrders([order]);
+            updatedAny = true;
+          }
+        } catch (ignored) {}
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(2, orderIds.length) }, () => worker()),
+    );
+    if (updatedAny && seq === this._casesSeq && !this._unloaded) {
+      this.setData({
+        cases: rawCases.map((c) => decorateCaseRow(c, cache)),
+      });
     }
   },
 
@@ -242,6 +334,11 @@ Page({
     try {
       const order = await apiRef.request("/api/resources/orders/" + encodeURIComponent(orderId));
       if (!order) return;
+      const cache =
+        this._orderAssetNameCache || (this._orderAssetNameCache = Object.create(null));
+      if (order.id) {
+        cache[order.id] = afterSalesView.buildAssetNameMapFromOrders([order]);
+      }
       const [poolsRes, shipsRes] = await Promise.allSettled([
         apiRef.request("/api/orders/" + encodeURIComponent(orderId) + "/aftersales-pools"),
         apiRef.all("shipments", { orderId }),
@@ -347,25 +444,6 @@ Page({
     const canRefundFreight = afterSalesView.computeCanRefundFreight(this.data.order, nextRows);
     this.refreshTaxCalc({
       type: nextType,
-      rows: nextRows,
-      canRefundFreight,
-      includeFreight: canRefundFreight ? this.data.includeFreight : false,
-    });
-  },
-
-  onTargetChange(e) {
-    const index = Number((e && e.detail && e.detail.value) || 0);
-    const targetValue = afterSalesView.resolveTargetValue(this.data.refundTargets, index);
-    const nextRows = afterSalesView.decorateRowsForTarget(
-      this.data.rows,
-      this.data.type,
-      targetValue,
-      this.data.pools,
-      this.data.shipmentsById,
-    );
-    const canRefundFreight = afterSalesView.computeCanRefundFreight(this.data.order, nextRows);
-    this.refreshTaxCalc({
-      refundTargetIndex: index,
       rows: nextRows,
       canRefundFreight,
       includeFreight: canRefundFreight ? this.data.includeFreight : false,
@@ -740,13 +818,13 @@ Page({
   acceptCounter(e) {
     const id =
       (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
-      this.data.id ||
       this.data.counterCaseId ||
+      this.data.id ||
       "";
     if (!id) return Promise.resolve();
     const amountText =
-      (this.data.item && this.data.item.counterAmountText) ||
       this.data.counterAmountText ||
+      (this.data.item && this.data.item.counterAmountText) ||
       "0.00";
     const doAccept = () =>
       ui.run(this, async () => {
@@ -755,7 +833,10 @@ Page({
           accept: true,
           note: String(this.data.counterNote || "").trim() || "买家确认接受商家协商赔偿方案",
         });
-        this.setData({ counterModalOpen: false });
+        this.setData({ counterModalOpen: false, counterNote: "" });
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "已接受协商方案", icon: "success" });
+        }
         await this.load();
       });
     if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
@@ -778,13 +859,13 @@ Page({
   rejectCounter(e) {
     const id =
       (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.id) ||
-      this.data.id ||
       this.data.counterCaseId ||
+      this.data.id ||
       "";
     if (!id) return Promise.resolve();
     const amountText =
-      (this.data.item && this.data.item.counterAmountText) ||
       this.data.counterAmountText ||
+      (this.data.item && this.data.item.counterAmountText) ||
       "0.00";
     const doReject = () =>
       ui.run(this, async () => {
@@ -793,7 +874,10 @@ Page({
           accept: false,
           note: String(this.data.counterNote || "").trim() || "买家拒绝商家协商方案",
         });
-        this.setData({ counterModalOpen: false });
+        this.setData({ counterModalOpen: false, counterNote: "" });
+        if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
+          wx.showToast({ title: "已拒绝协商方案", icon: "success" });
+        }
         await this.load();
       });
     if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
@@ -811,6 +895,28 @@ Page({
       });
     }
     return doReject();
+  },
+
+  onQuickAcceptCounter(e) {
+    const id = e && e.currentTarget && e.currentTarget.dataset.id;
+    const target = this.data.cases.find((c) => c.id === id);
+    if (!target) return Promise.resolve();
+    this.setData({
+      counterCaseId: id,
+      counterAmountText: target.counterAmountText || "",
+      counterNote: "",
+    });
+    return this.acceptCounter({ currentTarget: { dataset: { id } } });
+  },
+
+  onOpenDisputeFromCounter() {
+    const id = this.data.counterCaseId;
+    this.setData({
+      counterModalOpen: false,
+      disputeModalOpen: Boolean(id),
+      disputeCaseId: id || "",
+      disputeReason: "",
+    });
   },
 
   onOpenCounterModal(e) {
@@ -835,21 +941,9 @@ Page({
     }
   },
 
-  async onConfirmCounter(e) {
+  onConfirmCounter(e) {
     const accept = (e && e.currentTarget && e.currentTarget.dataset.accept) === "1";
-    await ui.run(this, async () => {
-      await api.command("aftersales.confirmCounter", {
-        caseId: this.data.counterCaseId,
-        accept,
-        note: String(this.data.counterNote || "").trim(),
-      });
-      this.setData({ counterModalOpen: false });
-      wx.showToast({
-        title: accept ? "已接受协商方案" : "已拒绝协商方案",
-        icon: "success",
-      });
-      await this.loadCases();
-    });
+    return accept ? this.acceptCounter(e) : this.rejectCounter(e);
   },
 
   onOpenDisputeModal(e) {

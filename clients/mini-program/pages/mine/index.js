@@ -1,6 +1,7 @@
 const brand = require("../../generated/brand");
 const ui = require("../../utils/ui");
 const api = require("../../utils/api");
+const { resolveMemberHeaderDisplay } = require("../../utils/format");
 const capabilities = require("../../utils/capabilities");
 const wechatPhone = require("../../utils/wechatPhone");
 const {
@@ -197,7 +198,8 @@ Page({
     errorRef: "",
     authState: "",
 
-    accountText: "",
+    accountDisplayName: "企业采购会员",
+    accountSubHandle: "",
     rawLogin: "",
     userIdShort: "",
     phone: "",
@@ -217,10 +219,13 @@ Page({
     frequentScene: "",
     allFrequentItems: [],
     frequentItems: [],
+    frequentPreviewItems: [],
+    frequentSheetOpen: false,
     frequentLoading: false,
     frequentError: "",
 
     favoriteItems: [],
+    favoriteSheetOpen: false,
     staleListingIds: [],
     favoriteStaleCount: 0,
     favoriteLoading: false,
@@ -246,7 +251,6 @@ Page({
     pwdConfirm: "",
     pwdError: "",
 
-    deleteConfirmText: "",
     deleteError: "",
   },
 
@@ -323,7 +327,8 @@ Page({
     if (!loggedIn) {
       this.setData({
         loggedIn: false,
-        accountText: "",
+        accountDisplayName: "企业采购会员",
+        accountSubHandle: "",
         rawLogin: "",
         userIdShort: "",
         phone: "",
@@ -332,7 +337,10 @@ Page({
         dashboard: buildEmptyDashboard(),
         allFrequentItems: [],
         frequentItems: [],
+        frequentPreviewItems: [],
+        frequentSheetOpen: false,
         favoriteItems: [],
+        favoriteSheetOpen: false,
         staleListingIds: [],
         favoriteStaleCount: 0,
         frequentError: "",
@@ -340,10 +348,17 @@ Page({
       });
       return;
     }
+    const shortId = ui.shortId(sess.userId);
+    const header = resolveMemberHeaderDisplay(sess, "", shortId);
     this.setData({
       loggedIn: true,
-      userIdShort: ui.shortId(sess.userId),
-      accountText: this.data.accountText || ui.accountLabel(sess),
+      userIdShort: shortId,
+      accountDisplayName: this.data.rawLogin
+        ? this.data.accountDisplayName
+        : header.accountDisplayName,
+      accountSubHandle: this.data.rawLogin
+        ? this.data.accountSubHandle
+        : header.accountSubHandle,
     });
   },
 
@@ -381,10 +396,13 @@ Page({
       const phone = typeof me.phone === "string" ? me.phone.trim() : "";
       const rawLogin = typeof me.login === "string" ? me.login.trim() : "";
       const hasPcLogin = Boolean(rawLogin && !rawLogin.startsWith("wx_"));
+      const userIdShort = ui.shortId(me.id);
+      const header = resolveMemberHeaderDisplay(me, rawLogin, userIdShort);
       this.setData({
-        accountText: ui.accountLabel(me),
+        accountDisplayName: header.accountDisplayName,
+        accountSubHandle: header.accountSubHandle,
         rawLogin,
-        userIdShort: ui.shortId(me.id),
+        userIdShort,
         phone,
         maskedPhone: wechatPhone.maskPhone(phone),
         hasPcLogin,
@@ -425,9 +443,11 @@ Page({
       const res = await ui.api.request("/api/frequent-items?limit=20");
       const raw = res && Array.isArray(res.items) ? res.items : [];
       const decorated = raw.map(decorateFrequentItem);
+      const filtered = this.filterFrequent(decorated, this.data.frequentScene);
       this.setData({
         allFrequentItems: decorated,
-        frequentItems: this.filterFrequent(decorated, this.data.frequentScene),
+        frequentItems: filtered,
+        frequentPreviewItems: filtered.slice(0, 2),
       });
     } catch (e) {
       this.setData({
@@ -512,10 +532,6 @@ Page({
     });
   },
 
-  async batchAddFrequent() {
-    return this.quickAddAllFrequent();
-  },
-
   filterFrequent(list, scene) {
     if (!scene) return list;
     return list.filter((x) => x.scene === scene);
@@ -523,10 +539,45 @@ Page({
 
   onFrequentSceneTap(e) {
     const scene = (e && e.currentTarget && e.currentTarget.dataset.scene) || "";
+    const filtered = this.filterFrequent(this.data.allFrequentItems, scene);
     this.setData({
       frequentScene: scene,
-      frequentItems: this.filterFrequent(this.data.allFrequentItems, scene),
+      frequentItems: filtered,
+      frequentPreviewItems: filtered.slice(0, 2),
     });
+  },
+
+  onOpenFrequentSheet() {
+    if (!api.requireLogin(ROUTES.MINE)) return;
+    this.setData({ frequentSheetOpen: true });
+  },
+
+  onCloseFrequentSheet() {
+    this.setData({ frequentSheetOpen: false });
+  },
+
+  onFrequentSheetVisibleChange(e) {
+    if (!e || !e.detail || !e.detail.visible) {
+      this.setData({ frequentSheetOpen: false });
+    }
+  },
+
+  onOpenFavoritesSheet() {
+    if (!api.requireLogin(ROUTES.MINE)) return;
+    this.setData({ favoriteSheetOpen: true });
+    if (!this.data.favoriteLoading && !this.data.favoriteItems.length) {
+      this.loadFavorites();
+    }
+  },
+
+  onCloseFavoritesSheet() {
+    this.setData({ favoriteSheetOpen: false });
+  },
+
+  onFavoriteSheetVisibleChange(e) {
+    if (!e || !e.detail || !e.detail.visible) {
+      this.setData({ favoriteSheetOpen: false });
+    }
   },
 
   onBrandImgError() {
@@ -542,9 +593,12 @@ Page({
       list.map((it) =>
         it.listingId === id ? Object.assign({}, it, { imageSrc: it.fallbackImg }) : it,
       );
+    const nextAll = patchList(this.data.allFrequentItems);
+    const nextFiltered = patchList(this.data.frequentItems);
     this.setData({
-      allFrequentItems: patchList(this.data.allFrequentItems),
-      frequentItems: patchList(this.data.frequentItems),
+      allFrequentItems: nextAll,
+      frequentItems: nextFiltered,
+      frequentPreviewItems: nextFiltered.slice(0, 2),
     });
   },
 
@@ -598,7 +652,7 @@ Page({
       });
     } catch (e) {
       this.setData({
-        favoriteError: (e && e.message) || "云端收藏暂未加载成功",
+        favoriteError: (e && e.message) || "我的收藏暂未加载成功",
       });
     } finally {
       this.setData({ favoriteLoading: false });
@@ -631,30 +685,6 @@ Page({
       await api.clearStaleFavorites();
       wx.showToast({ title: "已清理失效收藏", icon: "success" });
       await this.loadFavorites();
-    });
-  },
-
-  onBindPhone(e) {
-    const parsed = wechatPhone.extractPhoneCode(e);
-    if (parsed.status === "DENIED") {
-      wx.showToast({ title: "已取消手机号授权", icon: "none" });
-      return;
-    }
-    if (parsed.status !== "OK") {
-      wx.showToast({
-        title: parsed.message || "暂不支持快捷获取手机号",
-        icon: "none",
-      });
-      return;
-    }
-    if (!api.requireLogin(ROUTES.MINE)) return;
-    return ui.run(this, async () => {
-      const bound = await wechatPhone.bindWechatPhoneCode(api, parsed.code);
-      this.setData({
-        phone: bound.phone,
-        maskedPhone: bound.maskedPhone,
-      });
-      wx.showToast({ title: "手机号已绑定", icon: "success" });
     });
   },
 
@@ -723,7 +753,6 @@ Page({
       pwdNew: "",
       pwdConfirm: "",
       pwdError: "",
-      deleteConfirmText: "",
       deleteError: "",
     });
     return Promise.resolve()
@@ -764,15 +793,6 @@ Page({
       });
   },
 
-  closeSecurityModal() {
-    this.setData({
-      securitySheetOpen: false,
-      securityModalOpen: false,
-      securityLoadError: "",
-      securityError: "",
-    });
-  },
-
   submitBindCredentials() {
     const apiRef = ui.api;
     if (this.data.busy) return Promise.resolve();
@@ -803,16 +823,25 @@ Page({
       )
       .then((updated) => {
         const finalLogin = (updated && updated.login) || loginCheck.normalized;
+        const header = resolveMemberHeaderDisplay(
+          updated || { login: finalLogin },
+          finalLogin,
+          this.data.userIdShort,
+        );
         this.setData({
           hasPcLogin: true,
           isWechatUnbound: false,
           accountLogin: finalLogin,
           rawLogin: finalLogin,
-          accountText: ui.accountLabel(updated || { login: finalLogin }),
+          accountDisplayName: header.accountDisplayName,
+          accountSubHandle: header.accountSubHandle,
           pwdMode: "change",
+          pwdLogin: finalLogin,
           bindLogin: "",
+          currentPassword: "",
           newPassword: "",
           confirmPassword: "",
+          pwdCurrent: "",
           pwdNew: "",
           pwdConfirm: "",
           securityError: "",
@@ -923,10 +952,6 @@ Page({
       });
   },
 
-  onOpenSecurity() {
-    return this.openSecurityModal();
-  },
-
   onCloseSecurity() {
     this.setData({ securitySheetOpen: false, securityModalOpen: false });
   },
@@ -940,88 +965,25 @@ Page({
 
   onSwitchSecurityTab(e) {
     const tab = (e && e.currentTarget && e.currentTarget.dataset.tab) || "password";
-    this.setData({ securityTab: tab, pwdError: "", deleteError: "" });
+    this.setData({ securityTab: tab, pwdError: "", securityError: "", deleteError: "" });
   },
 
   onFormInput(e) {
     this.setData(ui.form(e));
   },
 
-  async onSubmitPassword() {
-    const { pwdMode, pwdLogin, pwdCurrent, pwdNew, pwdConfirm } = this.data;
-    const cleanNew = String(pwdNew || "").trim();
-    const cleanConfirm = String(pwdConfirm || "").trim();
-    if (cleanNew.length < 8) {
-      this.setData({ pwdError: "新密码至少 8 位字符" });
-      return;
-    }
-    if (cleanNew !== cleanConfirm) {
-      this.setData({ pwdError: "两次输入的新密码不一致" });
-      return;
-    }
-
-    if (pwdMode === "bind") {
-      const cleanLogin = String(pwdLogin || "").trim();
-      if (!/^[A-Za-z0-9_.-]{4,32}$/.test(cleanLogin)) {
-        this.setData({ pwdError: "PC 登录账号需为 4-32 位字母、数字或 _.-" });
-        return;
-      }
-      this.setData({ pwdError: "" });
-      await ui.run(this, async () => {
-        const updated = await api.request("/api/auth/bind-credentials", "POST", {
-          login: cleanLogin,
-          password: cleanNew,
-        });
-        this.setData({
-          hasPcLogin: true,
-          rawLogin: (updated && updated.login) || cleanLogin,
-          accountText: ui.accountLabel(updated || { login: cleanLogin }),
-          pwdMode: "change",
-          pwdCurrent: "",
-          pwdNew: "",
-          pwdConfirm: "",
-          securitySheetOpen: false,
-        });
-        wx.showToast({ title: "PC 登录账号已设置", icon: "success" });
-      });
-      return;
-    }
-
-    const cleanCurrent = String(pwdCurrent || "");
-    if (!cleanCurrent) {
-      this.setData({ pwdError: "请输入当前登录密码" });
-      return;
-    }
-    this.setData({ pwdError: "" });
-    await ui.run(this, async () => {
-      const res = await api.request("/api/auth/change-password", "POST", {
-        currentPassword: cleanCurrent,
-        newPassword: cleanNew,
-      });
-      if (res && res.token && res.userId) {
-        api.setSession({ token: res.token, userId: res.userId });
-      }
-      this.setData({
-        pwdCurrent: "",
-        pwdNew: "",
-        pwdConfirm: "",
-        securitySheetOpen: false,
-      });
-      wx.showToast({ title: "密码修改成功", icon: "success" });
-    });
+  onSubmitPassword() {
+    return this.data.pwdMode === "bind" ? this.submitBindCredentials() : this.submitChangePassword();
   },
 
   async onSubmitDeleteAccount() {
-    if (String(this.data.deleteConfirmText || "").trim() !== "DELETE") {
-      this.setData({ deleteError: "请准确输入大写 DELETE 以确认注销" });
-      return;
-    }
     this.setData({ deleteError: "" });
     const confirmed = await new Promise((resolve) => {
       wx.showModal({
         title: "确认注销采购账号",
-        content: "注销后无法恢复登录，未完结订单或售后会阻止注销。是否继续？",
+        content: "注销后无法恢复登录；如存在未完结订单、售后或待处理发票，系统将阻止注销。确定继续注销吗？",
         confirmText: "确认注销",
+        cancelText: "暂不注销",
         confirmColor: "#DC2626",
         success: (res) => resolve(Boolean(res && res.confirm)),
         fail: () => resolve(false),
@@ -1033,7 +995,7 @@ Page({
       await api.command("identity.deleteAccount", { confirmation: "DELETE" });
       api.clearSession();
       ui.syncCartBadge(0);
-      this.setData({ securitySheetOpen: false });
+      this.setData({ securitySheetOpen: false, securityModalOpen: false });
       this.syncSessionSnapshot();
       wx.showToast({ title: "账号已注销", icon: "none" });
     });
@@ -1056,6 +1018,4 @@ Page({
       },
     });
   },
-
-  onStopProp() {},
 });

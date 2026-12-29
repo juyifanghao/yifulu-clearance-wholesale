@@ -860,7 +860,7 @@ describe("Track P1-D: Web tech debt cleanup & PARTIAL_ASSET_RETURN buyer initiat
     );
     expect(wxml).not.toMatch(/\bstyle\s*=/);
     expect(wxml).toContain("PARTIAL_ASSET_RETURN");
-    expect(wxml).toContain("勾选受损子资产");
+    expect(wxml).toContain("勾选受损明细");
 
     const order = buildTakeAllClearanceOrder();
     const formState = afterSalesView.buildOrderAfterSalesFormState(

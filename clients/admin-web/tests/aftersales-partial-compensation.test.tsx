@@ -854,7 +854,7 @@ describe("Slice-2A partial compensation and counter-offer frontend contracts", (
     });
     expect(decorated.isCompensationMode).toBe(true);
     expect(decorated.resolutionModeText).toBe("协商折价赔偿（不退货）");
-    expect(decorated.stateText).toBe("商家已还价 · 待确认");
+    expect(decorated.stateText).toBe("待确认赔付");
     expect(decorated.counterAmountText).toBe("600.00");
     expect(decorated.canWithdraw).toBe(true);
     expect(decorated.timelineView[0].actionText).toBe("商家提出协商还价");

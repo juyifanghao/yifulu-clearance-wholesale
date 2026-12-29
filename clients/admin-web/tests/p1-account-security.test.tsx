@@ -907,7 +907,7 @@ describe("P1-B: Mini-Program pages/account credential binding & password change"
     );
     const wxml = fs.readFileSync(wxmlPath, "utf8");
     expect(wxml).not.toMatch(/\sstyle\s*=/);
-    expect(wxml).toContain("采购账号与密码设置");
+    expect(wxml).toContain("电脑登录");
   });
 
   it("wx_* buyer binds permanent PC login + strong password from account page", async () => {

@@ -6,7 +6,7 @@
       class="af-tab {{activeTab === 'apply' ? 'af-tab-active' : ''}}"
       data-tab="apply"
       bindtap="onSwitchTab"
-    >发起售后/退差</view>
+    >申请售后</view>
     <view
       class="af-tab {{activeTab === 'list' ? 'af-tab-active' : ''}}"
       data-tab="list"
@@ -16,16 +16,16 @@
 
   <view wx:if="{{error}}" class="jf-error-banner">{{error}}</view>
 
-  <!-- 发起售后 / 子资产退差表单 -->
+  <!-- 发起售后表单 -->
   <view wx:if="{{activeTab === 'apply' && orderId}}" class="af-body">
     <view wx:if="{{order}}" class="jf-card af-order-card">
       <view class="flex-between">
-        <view class="flex-row">
+        <view class="flex-row af-head-left">
           <text class="tag-indigo" wx:if="{{order.scene === 'CLEARANCE'}}">企业清仓</text>
           <text class="tag-orange" wx:elif="{{order.scene !== 'CLEARANCE'}}">批发采购</text>
-          <text class="font-bold tnum">订单 {{order.shortNo}}</text>
+          <text class="font-bold tnum af-case-no">订单 {{order.shortNo}}</text>
         </view>
-        <text class="text-2 tnum">实付 ¥{{taxCalc.paidText}}</text>
+        <text class="text-2 tnum af-nowrap">实付 ¥{{taxCalc.paidText}}</text>
       </view>
     </view>
 
@@ -46,7 +46,7 @@
           data-mode="PARTIAL_ASSET_RETURN"
           bindtap="onSelectResolutionMode"
         >
-          <view class="af-mode-name">子资产部分退货退款</view>
+          <view class="af-mode-name">部分破损退赔</view>
         </view>
         <view
           wx:if="{{canNegotiatedCompensation}}"
@@ -59,21 +59,21 @@
       </view>
     </view>
 
-    <!-- 模式一：清仓整批子资产部分退差 -->
+    <!-- 模式一：清仓整批部分破损退赔 -->
     <view wx:if="{{resolutionMode === 'PARTIAL_ASSET_RETURN'}}" class="jf-card af-card">
       <view class="flex-between af-card-head">
-        <view class="af-card-title">勾选受损子资产</view>
-        <text class="text-2 tnum">剩余可赔 ¥{{clearanceRemainingMoneyText}}</text>
+        <view class="af-card-title af-title-inline">勾选受损明细</view>
+        <text class="text-2 tnum af-nowrap">剩余可赔 ¥{{clearanceRemainingMoneyText}}</text>
       </view>
 
       <view wx:for="{{assetChecklist}}" wx:key="key" class="af-asset-item {{item.selected ? 'af-asset-selected' : ''}}">
         <view class="flex-row af-asset-head" data-index="{{item.index}}" bindtap="onToggleAsset">
           <view class="af-check {{item.selected ? 'af-check-on' : ''}}">{{item.selected ? '✓' : ''}}</view>
           <view class="flex-1">
-            <view class="font-bold text-1">{{item.assetRef}} · {{item.name}}</view>
+            <view class="font-bold text-1">{{item.name}}</view>
             <view class="text-3 tnum">
               共 {{item.quantity}}{{item.unit}}
-              <text wx:if="{{item.allocatedPriceText}}"> · 分摊净值 ¥{{item.allocatedPriceText}}</text>
+              <text wx:if="{{item.allocatedPriceText}}"> · 折算单价 ¥{{item.allocatedPriceText}}</text>
             </view>
           </view>
         </view>
@@ -89,7 +89,7 @@
             />
           </view>
           <view class="af-mini-field">
-            <text class="af-mini-label">拟退差(元)</text>
+            <text class="af-mini-label">申请退差(元)</text>
             <input
               class="af-mini-input tnum"
               type="digit"
@@ -102,14 +102,14 @@
         </view>
       </view>
       <view class="flex-between af-subtotal-row tnum">
-        <text class="text-2">子资产拟退差合计</text>
+        <text class="text-2">申请退差合计</text>
         <text class="font-bold text-price">¥{{partialClaimsTotalText}}</text>
       </view>
     </view>
 
     <!-- 模式二：按数量退货/退款 -->
     <view wx:elif="{{resolutionMode === 'QUANTITY_REFUND'}}" class="jf-card af-card">
-      <view class="af-card-title">退款类型与来源</view>
+      <view class="af-card-title">退款类型</view>
       <view class="af-type-pills">
         <view
           class="af-pill {{type === 'REFUND_ONLY' ? 'af-pill-active' : ''}}"
@@ -123,25 +123,16 @@
         >退货退款</view>
       </view>
 
-      <view wx:if="{{type === 'REFUND_ONLY' && refundTargets.length > 1}}" class="af-picker-row">
-        <text class="text-2">退款来源池</text>
-        <picker mode="selector" range="{{refundTargets}}" range-key="label" value="{{refundTargetIndex}}" bindchange="onTargetChange">
-          <view class="af-picker-val">{{refundTargets[refundTargetIndex].label}} ▾</view>
-        </picker>
-      </view>
-
-      <view class="af-rows">
-        <view wx:for="{{rows}}" wx:key="id" class="af-line-row">
-          <image wx:if="{{item.thumb}}" class="af-line-thumb shrink-0" src="{{item.thumb}}" mode="aspectFill" data-index="{{index}}" binderror="onRowThumbError" />
-          <view class="flex-1">
-            <view class="font-bold ellipsis-1">{{item.title}}</view>
-            <view class="text-3 tnum">{{item.capCaption || ('最多可退 ' + item.currentMax + ' 件')}}</view>
-          </view>
-          <view class="af-stepper shrink-0 tnum">
-            <view class="af-step-btn {{!item.canMinus ? 'af-step-off' : ''}}" data-id="{{item.id}}" data-delta="-1" bindtap="onQtyStep">-</view>
-            <text class="af-step-val">{{item.quantity}}</text>
-            <view class="af-step-btn {{!item.canPlus ? 'af-step-off' : ''}}" data-id="{{item.id}}" data-delta="1" bindtap="onQtyStep">+</view>
-          </view>
+      <view wx:for="{{rows}}" wx:key="id" class="af-line-row">
+        <image wx:if="{{item.thumb}}" class="af-line-thumb shrink-0" src="{{item.thumb}}" mode="aspectFill" data-index="{{index}}" binderror="onRowThumbError" />
+        <view class="flex-1">
+          <view class="font-bold ellipsis-1">{{item.title}}</view>
+          <view class="text-3 tnum">{{item.capCaption || item.capText || ('最多可退 ' + item.currentMax + ' 件')}}</view>
+        </view>
+        <view class="af-stepper shrink-0 tnum">
+          <view class="af-step-btn {{!item.canMinus ? 'af-step-off' : ''}}" data-id="{{item.id}}" data-delta="-1" bindtap="onQtyStep">-</view>
+          <text class="af-step-val">{{item.quantity}}</text>
+          <view class="af-step-btn {{!item.canPlus ? 'af-step-off' : ''}}" data-id="{{item.id}}" data-delta="1" bindtap="onQtyStep">+</view>
         </view>
       </view>
 
@@ -171,32 +162,8 @@
       </view>
     </view>
 
-    <!-- 账税守恒绿色锁定卡片 -->
-    <view class="af-tax-card tnum">
-      <view class="flex-between">
-        <text class="af-tax-title">账税守恒 · 13% 专票净额自动锁定</text>
-        <text class="tag-emerald">实时试算</text>
-      </view>
-      <view class="af-tax-grid">
-        <view class="flex-between af-tax-row">
-          <text>订单实付金额</text>
-          <text>¥{{taxCalc.paidText}}</text>
-        </view>
-        <view wx:if="{{taxCalc.refundedCents > 0}}" class="flex-between af-tax-row">
-          <text>历史已退/冻结</text>
-          <text class="text-price">-¥{{taxCalc.refundedText}}</text>
-        </view>
-        <view class="flex-between af-tax-row">
-          <text>本次拟退差/退款</text>
-          <text class="text-price font-bold">-¥{{taxCalc.requestedText}}</text>
-        </view>
-        <view class="af-tax-divider"></view>
-        <view class="flex-between af-tax-row af-tax-net">
-          <text>扣减后可开 13% 专票净额</text>
-          <text class="af-tax-net-val">¥{{taxCalc.netText}}</text>
-        </view>
-        <view class="af-tax-sub">不含税 ¥{{taxCalc.exTaxText}} · 13% 税额 ¥{{taxCalc.taxText}}（严格守恒）</view>
-      </view>
+    <view wx:if="{{taxCalc.refundedCents > 0 || taxCalc.requestedCents > 0}}" class="af-invoice-note">
+      按退款后实付金额开票
     </view>
 
     <!-- 原因说明与实拍凭证 -->
@@ -250,65 +217,107 @@
     />
 
     <view wx:for="{{cases}}" wx:key="id" class="jf-card af-case-card">
-      <view class="flex-between af-case-head">
-        <view class="flex-row">
-          <text class="font-bold tnum">售后 {{item.shortNo}}</text>
-          <text class="tag-outline">{{item.resolutionModeText || item.typeText}}</text>
+      <view class="af-case-main" data-id="{{item.id}}" bindtap="onToggleCaseTimeline">
+        <view class="flex-between af-case-head">
+          <view class="flex-row af-head-left">
+            <text class="font-bold tnum af-case-no">售后 {{item.shortNo}}</text>
+            <text class="tag-outline af-mode-tag">{{item.resolutionModeText || item.typeText}}</text>
+          </view>
+          <text class="af-state-tag af-state-{{item.stateTone}}">{{item.stateText}}</text>
         </view>
-        <text class="af-state-tag af-state-{{item.stateTone}}">{{item.stateText}}</text>
-      </view>
 
-      <view class="af-case-meta tnum">
-        <text data-order-id="{{item.orderId}}" bindtap="onOpenOrder">关联订单 {{item.orderShortNo}} ›</text>
-        <text wx:if="{{item.amountText && !(item.state === 'COUNTER_OFFERED' && item.counterAmountText)}}" class="font-bold text-price">拟退 ¥{{item.amountText}}</text>
-      </view>
+        <view class="af-case-meta tnum">
+          <text class="af-order-link" data-order-id="{{item.orderId}}" catchtap="onOpenOrder">关联订单 {{item.orderShortNo}} ›</text>
+          <text wx:if="{{item.amountText && !(item.state === 'COUNTER_OFFERED' && item.counterAmountText)}}" class="font-bold text-price af-nowrap">申请退差 ¥{{item.amountText}}</text>
+        </view>
 
-      <view wx:if="{{item.assetClaimsView.length}}" class="af-claims-box tnum">
-        <view wx:for="{{item.assetClaimsView}}" wx:for-item="claim" wx:key="index" class="flex-between af-claim-line">
-          <text>子资产 #{{claim.assetRef}} × {{claim.damagedQty}}</text>
-          <text class="font-bold">¥{{claim.amountText}}</text>
+        <view wx:if="{{item.assetClaimsView.length}}" class="af-claims-box tnum">
+          <view wx:for="{{item.assetClaimsView}}" wx:for-item="claim" wx:key="index" class="flex-between af-claim-line">
+            <text class="ellipsis-1 flex-1 af-claim-name">{{claim.displayName}} × {{claim.damagedQty}}</text>
+            <text class="font-bold af-nowrap shrink-0">¥{{claim.amountText}}</text>
+          </view>
+        </view>
+
+        <view wx:if="{{item.state === 'COUNTER_OFFERED' && item.counterAmountText}}" class="af-counter-banner tnum">
+          商家方案：直接退赔 <text class="font-bold">¥{{item.counterAmountText}}</text>，请确认是否同意
+        </view>
+
+        <view wx:if="{{item.reason}}" class="af-case-reason">{{item.reason}}</view>
+        <view class="flex-between af-case-foot-meta tnum">
+          <text class="text-3">申请时间 {{item.createdText}}</text>
+          <text wx:if="{{item.timelineView.length}}" class="af-expand-hint">{{expandedCaseId === item.id ? '收起进度 ▲' : '查看进度 ▼'}}</text>
         </view>
       </view>
 
-      <view wx:if="{{item.state === 'COUNTER_OFFERED' && item.counterAmountText}}" class="af-counter-banner tnum">
-        商家提出协商方案：赔付 <text class="font-bold">¥{{item.counterAmountText}}</text>，请确认是否接受
-      </view>
-
-      <view wx:if="{{item.reason}}" class="af-case-reason">{{item.reason}}</view>
-      <view class="text-3 tnum">申请时间 {{item.createdText}}</view>
-
-      <view class="af-case-actions">
-        <button class="btn-ghost btn-sm af-act-btn" hover-class="tap-scale" data-id="{{item.id}}" bindtap="onToggleCaseTimeline">
-          {{expandedCaseId === item.id ? '收起进度' : '进度详情'}}
-        </button>
+      <!-- 底部收敛为最多 2 个核心决策按钮 -->
+      <view
+        wx:if="{{item.state === 'COUNTER_OFFERED'}}"
+        class="af-case-actions-dual"
+      >
         <button
-          wx:if="{{item.state === 'RETURN_REQUIRED' || item.state === 'APPROVED'}}"
-          class="btn-primary-orange btn-sm af-act-btn"
+          class="btn-ghost af-dual-action-btn"
+          hover-class="tap-scale"
+          disabled="{{busy}}"
+          data-id="{{item.id}}"
+          bindtap="onOpenCounterModal"
+        >拒绝 / 申诉</button>
+        <button
+          class="btn-emerald af-dual-action-btn"
+          hover-class="tap-scale"
+          disabled="{{busy}}"
+          data-id="{{item.id}}"
+          bindtap="onQuickAcceptCounter"
+        >同意赔付{{item.counterShortText ? ' ¥' + item.counterShortText : ''}}</button>
+      </view>
+
+      <view
+        wx:elif="{{item.state === 'RETURN_REQUIRED' || item.state === 'APPROVED'}}"
+        class="{{item.canWithdraw ? 'af-case-actions-dual' : 'af-case-actions-single'}}"
+      >
+        <button
+          wx:if="{{item.canWithdraw}}"
+          class="btn-ghost af-dual-action-btn"
+          hover-class="tap-scale"
+          disabled="{{busy}}"
+          data-id="{{item.id}}"
+          bindtap="onWithdrawCase"
+        >撤回申请</button>
+        <button
+          class="btn-primary-orange af-dual-action-btn"
           hover-class="tap-scale"
           data-id="{{item.id}}"
           bindtap="onOpenReturnModal"
         >填写回寄单号</button>
+      </view>
+
+      <view
+        wx:elif="{{item.state === 'REJECTED'}}"
+        class="{{item.canWithdraw ? 'af-case-actions-dual' : 'af-case-actions-single'}}"
+      >
         <button
-          wx:if="{{item.state === 'COUNTER_OFFERED'}}"
-          class="btn-emerald btn-sm af-act-btn"
+          wx:if="{{item.canWithdraw}}"
+          class="btn-ghost af-dual-action-btn"
           hover-class="tap-scale"
+          disabled="{{busy}}"
           data-id="{{item.id}}"
-          bindtap="onOpenCounterModal"
-        >确认协商方案</button>
+          bindtap="onWithdrawCase"
+        >撤回申请</button>
         <button
-          wx:if="{{item.state === 'REJECTED' || item.state === 'COUNTER_OFFERED'}}"
-          class="btn-soft-orange btn-sm af-act-btn"
+          class="btn-soft-orange af-dual-action-btn"
           hover-class="tap-scale"
           data-id="{{item.id}}"
           bindtap="onOpenDisputeModal"
         >申请客服复核</button>
+      </view>
+
+      <view wx:elif="{{item.canWithdraw}}" class="af-case-actions-single">
         <button
-          wx:if="{{item.canWithdraw}}"
-          class="btn-ghost btn-sm af-act-btn"
+          class="btn-ghost af-dual-action-btn"
           hover-class="tap-scale"
+          disabled="{{busy}}"
           data-id="{{item.id}}"
           bindtap="onWithdrawCase"
-        >撤回</button>
+        >撤回申请</button>
       </view>
 
       <view wx:if="{{expandedCaseId === item.id && item.timelineView.length}}" class="af-timeline">
@@ -317,7 +326,7 @@
           <view class="flex-1">
             <view class="flex-between">
               <text class="font-bold">{{ev.actionText}} · {{ev.roleText}}</text>
-              <text class="text-3 tnum">{{ev.timeText}}</text>
+              <text class="text-3 tnum af-nowrap">{{ev.timeText}}</text>
             </view>
             <view wx:if="{{ev.noteText}}" class="text-2">{{ev.noteText}}</view>
           </view>
@@ -359,7 +368,7 @@
     </view>
   </t-popup>
 
-  <!-- 确认协商方案抽屉 -->
+  <!-- 协商处理抽屉（支持拒绝方案或转客服复核） -->
   <t-popup
     visible="{{counterModalOpen}}"
     placement="bottom"
@@ -368,23 +377,26 @@
   >
     <view class="sheet-panel" catchtap="onStopProp">
       <view class="flex-between af-sheet-head">
-        <text class="jf-section-title">确认商家协商方案</text>
+        <text class="jf-section-title">协商赔付方案处理</text>
         <button class="af-sheet-close" bindtap="onCloseCounterModal">×</button>
       </view>
-      <view class="af-tax-card tnum">
+      <view class="af-counter-summary tnum">
         <view class="flex-between">
-          <text>商家提出定额退差</text>
+          <text class="text-2">商家提出退赔金额</text>
           <text class="font-bold text-price">¥{{counterAmountText}}</text>
         </view>
-        <view class="text-2">接受后按协商金额原路退回并自动扣减可开票净额</view>
+        <view class="af-counter-summary-tip">确认接受后将按协商金额原路退回</view>
       </view>
       <view class="jf-form-row">
         <text class="jf-form-label">备注说明</text>
-        <input class="jf-form-input" placeholder="选填" data-field="counterNote" value="{{counterNote}}" bindinput="onFormInput" />
+        <input class="jf-form-input" placeholder="选填，说明拒绝原因或诉求" data-field="counterNote" value="{{counterNote}}" bindinput="onFormInput" />
       </view>
-      <view class="af-modal-dual">
-        <button class="btn-ghost flex-1 af-dual-btn" hover-class="tap-scale" disabled="{{busy}}" data-accept="0" bindtap="onConfirmCounter">拒绝方案</button>
-        <button class="btn-emerald flex-1 af-dual-btn" hover-class="tap-scale" disabled="{{busy}}" data-accept="1" bindtap="onConfirmCounter">接受并确认</button>
+      <view class="af-case-actions-dual">
+        <button class="btn-ghost af-dual-action-btn" hover-class="tap-scale" disabled="{{busy}}" data-accept="0" bindtap="onConfirmCounter">拒绝方案</button>
+        <button class="btn-emerald af-dual-action-btn" hover-class="tap-scale" disabled="{{busy}}" data-accept="1" bindtap="onConfirmCounter">同意赔付</button>
+      </view>
+      <view class="af-escalate-link" hover-class="tap-fade" bindtap="onOpenDisputeFromCounter">
+        对方案仍有异议？转人工客服复核 ›
       </view>
     </view>
   </t-popup>

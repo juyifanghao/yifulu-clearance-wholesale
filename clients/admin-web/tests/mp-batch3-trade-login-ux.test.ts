@@ -137,7 +137,7 @@ describe("Batch 3: Mini-Program login, cart, orders & checkout UX polish", () =>
       expect(loginWxml).not.toContain('open-type="contact"');
     });
 
-    it("defaults showPasswordForm to false and completes WeChat login in one step after modal confirmation", async () => {
+    it("defaults showPasswordForm to false and completes WeChat login in one step after bottom-sheet consent confirmation", async () => {
       const api = requireCjs(path.join(MP_ROOT, "utils/api.js"));
       const reqSpy = vi
         .spyOn(api, "request")
@@ -145,12 +145,7 @@ describe("Batch 3: Mini-Program login, cart, orders & checkout UX polish", () =>
       const setSessionSpy = vi.spyOn(api, "setSession").mockImplementation(() => undefined);
 
       let wxLoginCalls = 0;
-      let modalPayload: Record<string, any> | null = null;
       const h = loadPageWithWx("subpackages/service/pages/login/index.js", {
-        showModal: (opts: Record<string, any>) => {
-          modalPayload = opts;
-          opts.success({ confirm: true });
-        },
         login: ({ success }: { success: (res: { code: string }) => void }) => {
           wxLoginCalls += 1;
           success({ code: "wx_code_b3" });
@@ -161,12 +156,14 @@ describe("Batch 3: Mini-Program login, cart, orders & checkout UX polish", () =>
         expect(h.instance.data.agreedPrivacy).toBe(false);
 
         await h.instance.onWechatLogin();
+        expect(h.instance.data.consentSheetOpen).toBe(true);
+        expect(h.instance.data.pendingLoginAction).toBe("wechat");
+        expect(h.toasts).toHaveLength(0);
+        expect(wxLoginCalls).toBe(0);
 
-        expect(modalPayload).not.toBeNull();
-        expect(modalPayload!.title).toBe("隐私保护提示");
-        expect(modalPayload!.confirmText).toBe("同意并登录");
-        expect(modalPayload!.cancelText).toBe("暂不同意");
-        expect(modalPayload!.confirmColor).toBe("#F35B14");
+        await h.instance.onConfirmConsentLogin();
+
+        expect(h.instance.data.consentSheetOpen).toBe(false);
         expect(h.instance.data.agreedPrivacy).toBe(true);
         expect(h.instance.data.error).toBe("");
         expect(wxLoginCalls).toBe(1);
@@ -182,34 +179,23 @@ describe("Batch 3: Mini-Program login, cart, orders & checkout UX polish", () =>
       }
     });
 
-    it("cancels WeChat login cleanly when user rejects privacy modal, and falls back gracefully when wx.showModal is unavailable", async () => {
+    it("cancels WeChat login cleanly when user dismisses bottom-sheet consent without blocking toast", async () => {
       let wxLoginCalls = 0;
       const cancelled = loadPageWithWx("subpackages/service/pages/login/index.js", {
-        showModal: (opts: Record<string, any>) => {
-          opts.success({ confirm: false });
-        },
         login: () => {
           wxLoginCalls += 1;
         },
       });
       try {
         await cancelled.instance.onWechatLogin();
+        expect(cancelled.instance.data.consentSheetOpen).toBe(true);
+        expect(cancelled.toasts).toHaveLength(0);
+        cancelled.instance.onCancelConsent();
+        expect(cancelled.instance.data.consentSheetOpen).toBe(false);
         expect(cancelled.instance.data.agreedPrivacy).toBe(false);
         expect(wxLoginCalls).toBe(0);
       } finally {
         cancelled.restore();
-      }
-
-      const noModal = loadPageWithWx("subpackages/service/pages/login/index.js", {
-        showModal: undefined,
-      });
-      try {
-        await noModal.instance.onWechatLogin();
-        expect(noModal.instance.data.agreedPrivacy).toBe(false);
-        expect(noModal.instance.data.error).toContain("隐私保护指引");
-        expect(noModal.toasts).toHaveLength(1);
-      } finally {
-        noModal.restore();
       }
     });
 

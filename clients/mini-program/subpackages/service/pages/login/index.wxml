@@ -69,8 +69,34 @@
     </view>
   </view>
 
-  <view class="lg-safe-note">
-    <view>· 微信登录仅用于同步您的采购订单、常购清单与电子发票</view>
-    <view>· 手机号授权完全可选，不授权不影响正常浏览与下单</view>
-  </view>
+  <!-- 未勾选协议点击登录时自动滑出半屏协议确认卡（零阻断） -->
+  <t-popup
+    visible="{{consentSheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onConsentVisibleChange"
+  >
+    <view class="sheet-panel lg-consent-sheet" catchtap="onStopProp">
+      <view class="lg-consent-title">服务协议与隐私保护提示</view>
+      <view class="lg-consent-desc">
+        为了同步您的采购订单、常购清单与电子发票，请阅读并同意
+        <text class="lg-privacy-link" bindtap="onOpenPrivacy">《{{brandName}}隐私保护指引》</text>
+        与企业采购服务协议。
+      </view>
+      <view class="lg-consent-actions">
+        <button
+          class="btn-ghost lg-consent-btn"
+          hover-class="tap-scale"
+          bindtap="onCancelConsent"
+        >暂不同意</button>
+        <button
+          class="btn-primary-orange lg-consent-btn"
+          hover-class="tap-scale"
+          disabled="{{busy}}"
+          bindtap="onConfirmConsentLogin"
+        >同意并登录</button>
+      </view>
+    </view>
+  </t-popup>
 </view>
