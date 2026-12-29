@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.tx.AggregateCursorQueryMapper">
+
+    <sql id="statePredicate">
+        <if test="state != null">
+            <choose>
+                <when test="table.stateMode().name() == 'TEXT_COLUMN'">
+                    AND ${table.stateColumn()} = #{state}
+                </when>
+                <when test="table.stateMode().name() == 'ENABLED_FLAG'">
+                    <choose>
+                        <when test="state == 'ACTIVE'">
+                            AND ${table.stateColumn()} = 1
+                        </when>
+                        <otherwise>
+                            AND ${table.stateColumn()} = 0
+                        </otherwise>
+                    </choose>
+                </when>
+                <when test="table.stateMode().name() == 'LEASE_EXPR'">
+                    <choose>
+                        <when test="state == 'LEASED'">
+                            AND leased_until &gt; updated_at
+                        </when>
+                        <otherwise>
+                            AND leased_until &lt;= updated_at
+                        </otherwise>
+                    </choose>
+                </when>
+            </choose>
+        </if>
+    </sql>
+
+    <sql id="scopePredicates">
+        <if test="ownerId != null and table.ownerColumn() != null">
+            AND ${table.ownerColumn()} = #{ownerId}
+        </if>
+        <if test="merchantId != null and table.merchantColumn() != null">
+            AND ${table.merchantColumn()} = #{merchantId}
+        </if>
+        <include refid="statePredicate"/>
+    </sql>
+
+    <sql id="aggregateNewestCursorPredicate">
+        <if test="hasCursor">
+            AND ${table.sortTimeColumn()} &lt;= #{cursorTime}
+            AND (${table.sortTimeColumn()} &lt; #{cursorTime}
+                 OR (${table.sortTimeColumn()} = #{cursorTime} AND ${table.pkColumn()} &gt; #{cursorId}))
+        </if>
+    </sql>
+
+    <sql id="updatedAtNewestCursorPredicate">
+        <if test="hasCursor">
+            AND updated_at &lt;= #{cursorTime}
+            AND (updated_at &lt; #{cursorTime}
+                 OR (updated_at = #{cursorTime} AND id &gt; #{cursorId}))
+        </if>
+    </sql>
+
+    <sql id="supplierIdsPredicate">
+        <choose>
+            <when test="supplierIds.size() == 1">
+                supplier_id = #{supplierIds[0]}
+            </when>
+            <otherwise>
+                supplier_id IN
+                <foreach collection="supplierIds" item="supplierId" open="(" separator=", " close=")">
+                    #{supplierId}
+                </foreach>
+            </otherwise>
+        </choose>
+    </sql>
+
+    <select id="selectAggregateIdsByFilter" resultType="java.lang.String">
+        SELECT ${table.pkColumn()}
+        FROM ${table.tableName()}
+        WHERE ${table.pkColumn()} &gt; #{afterId}
+        <include refid="scopePredicates"/>
+        ORDER BY ${table.pkColumn()} ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectAggregateNewestKeysByFilter"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.KeyTimestampRow">
+        SELECT ${table.pkColumn()} AS id,
+               ${table.sortTimeColumn()} AS sort_time
+        FROM ${table.tableName()}
+        <where>
+            <choose>
+                <when test="(ownerId != null and table.ownerColumn() != null) or (merchantId != null and table.merchantColumn() != null) or (state != null and table.stateMode().name() != 'NONE')">
+                    <include refid="scopePredicates"/>
+                </when>
+                <otherwise>
+                    ${table.pkColumn()} &gt; ''
+                </otherwise>
+            </choose>
+            <include refid="aggregateNewestCursorPredicate"/>
+        </where>
+        ORDER BY ${table.sortTimeColumn()} DESC, ${table.pkColumn()} ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectAggregateSortTimeById" resultType="java.time.LocalDateTime">
+        SELECT ${table.sortTimeColumn()}
+        FROM ${table.tableName()}
+        WHERE ${table.pkColumn()} = #{id}
+        <include refid="scopePredicates"/>
+    </select>
+
+    <select id="selectAggregateNewestKeysByOrderId"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.KeyTimestampRow">
+        SELECT ${table.pkColumn()} AS id,
+               ${table.sortTimeColumn()} AS sort_time
+        FROM ${table.tableName()}
+        WHERE order_id = #{orderId}
+        <include refid="scopePredicates"/>
+        <include refid="aggregateNewestCursorPredicate"/>
+        ORDER BY ${table.sortTimeColumn()} DESC, ${table.pkColumn()} ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectAggregateSortTimeByIdAndOrderId" resultType="java.time.LocalDateTime">
+        SELECT ${table.sortTimeColumn()}
+        FROM ${table.tableName()}
+        WHERE ${table.pkColumn()} = #{id}
+          AND order_id = #{orderId}
+        <include refid="scopePredicates"/>
+    </select>
+
+    <select id="selectSupplierShipmentNewestKeys"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.KeyTimestampRow">
+        SELECT id AS id,
+               updated_at AS sort_time
+        FROM shipment
+        WHERE <include refid="supplierIdsPredicate"/>
+          AND fulfillment_mode = 'SUPPLIER_DROPSHIP'
+        <if test="orderId != null">
+          AND order_id = #{orderId}
+        </if>
+        <if test="state != null">
+          AND state = #{state}
+        </if>
+        <include refid="updatedAtNewestCursorPredicate"/>
+        ORDER BY updated_at DESC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectSupplierShipmentSortTimeById" resultType="java.time.LocalDateTime">
+        SELECT updated_at
+        FROM shipment
+        WHERE id = #{id}
+          AND <include refid="supplierIdsPredicate"/>
+          AND fulfillment_mode = 'SUPPLIER_DROPSHIP'
+        <if test="orderId != null">
+          AND order_id = #{orderId}
+        </if>
+        <if test="state != null">
+          AND state = #{state}
+        </if>
+    </select>
+
+    <select id="selectSupplierDispatchNewestKeys"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.KeyTimestampRow">
+        SELECT id AS id,
+               updated_at AS sort_time
+        FROM fulfillment_dispatch
+        WHERE <include refid="supplierIdsPredicate"/>
+        <if test="orderId != null">
+          AND order_id = #{orderId}
+        </if>
+        <if test="state != null">
+          AND state = #{state}
+        </if>
+        <include refid="updatedAtNewestCursorPredicate"/>
+        ORDER BY updated_at DESC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectSupplierDispatchSortTimeById" resultType="java.time.LocalDateTime">
+        SELECT updated_at
+        FROM fulfillment_dispatch
+        WHERE id = #{id}
+          AND <include refid="supplierIdsPredicate"/>
+        <if test="orderId != null">
+          AND order_id = #{orderId}
+        </if>
+        <if test="state != null">
+          AND state = #{state}
+        </if>
+    </select>
+
+    <select id="lockRowById" resultType="java.lang.String">
+        SELECT ${table.pkColumn()}
+        FROM ${table.tableName()}
+        WHERE ${table.pkColumn()} = #{id}
+        FOR UPDATE
+    </select>
+
+</mapper>

@@ -4,6 +4,85 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryMapper">
 
+    <sql id="statePredicate">
+        <if test="state != null">
+            <choose>
+                <when test="table.stateMode().name() == 'TEXT_COLUMN'">
+                    AND ${table.stateColumn()} = #{state}
+                </when>
+                <when test="table.stateMode().name() == 'ENABLED_FLAG'">
+                    <choose>
+                        <when test="state == 'ACTIVE'">
+                            AND ${table.stateColumn()} = 1
+                        </when>
+                        <otherwise>
+                            AND ${table.stateColumn()} = 0
+                        </otherwise>
+                    </choose>
+                </when>
+                <when test="table.stateMode().name() == 'LEASE_EXPR'">
+                    <choose>
+                        <when test="state == 'LEASED'">
+                            AND leased_until &gt; updated_at
+                        </when>
+                        <otherwise>
+                            AND leased_until &lt;= updated_at
+                        </otherwise>
+                    </choose>
+                </when>
+            </choose>
+        </if>
+    </sql>
+
+    <sql id="stateSelectExpr">
+        <choose>
+            <when test="table.stateMode().name() == 'TEXT_COLUMN'">
+                ${table.stateColumn()}
+            </when>
+            <when test="table.stateMode().name() == 'ENABLED_FLAG'">
+                CASE WHEN ${table.stateColumn()} = 1 THEN 'ACTIVE' ELSE 'DISABLED' END
+            </when>
+            <when test="table.stateMode().name() == 'LEASE_EXPR'">
+                CASE WHEN leased_until &gt; updated_at THEN 'LEASED' ELSE 'IDLE' END
+            </when>
+            <otherwise>
+                ''
+            </otherwise>
+        </choose>
+    </sql>
+
+    <select id="countByMerchantFiltered"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.MerchantCountRow">
+        SELECT ${table.merchantColumn()} AS merchant_id,
+               COUNT(*) AS row_count
+        FROM ${table.tableName()}
+        WHERE ${table.merchantColumn()} IN
+        <foreach collection="merchantIds" item="merchantId" open="(" separator=", " close=")">
+            #{merchantId}
+        </foreach>
+        <include refid="statePredicate"/>
+        GROUP BY ${table.merchantColumn()}
+    </select>
+
+    <select id="countByStateFiltered"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.StateCountRow">
+        SELECT <include refid="stateSelectExpr"/> AS state_key,
+               COUNT(*) AS row_count
+        FROM ${table.tableName()}
+        <choose>
+            <when test="merchantId != null and table.merchantColumn() != null">
+                WHERE ${table.merchantColumn()} = #{merchantId}
+            </when>
+            <when test="table.hasLeadingStateIndex() and table.stateMode().name() == 'TEXT_COLUMN'">
+                WHERE ${table.stateColumn()} &gt; ''
+            </when>
+            <otherwise>
+                WHERE ${table.pkColumn()} &gt; ''
+            </otherwise>
+        </choose>
+        GROUP BY <include refid="stateSelectExpr"/>
+    </select>
+
     <select id="countOrdersCreatedPlatform" resultType="long">
         SELECT COUNT(*)
         FROM trade_order FORCE INDEX (ix_trade_order_state_created)
