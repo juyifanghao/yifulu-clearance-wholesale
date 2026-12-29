@@ -158,6 +158,99 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
   const roleBindings = new Map();
   const favoritesByOwner = new Map();
   const addressesByOwner = new Map();
+  const cartsByOwner = new Map();
+
+  const buildCartView = (ownerId) => {
+    const cartState = cartsByOwner.get(ownerId) ?? { version: 1, entries: [] };
+    const items = [];
+    const groupsMap = new Map();
+    for (const entry of cartState.entries) {
+      if (!entry || entry.quantity <= 0) continue;
+      const lst = listings.get(entry.listingId);
+      if (!lst) continue;
+      const mer = merchants.get(lst.merchantId);
+      const off = lst.scene === "WHOLESALE" ? offers.get(lst.targetId) : null;
+      const lot = lst.scene === "CLEARANCE" ? lots.get(lst.targetId) : null;
+      const inv = inventories.get(lst.stockId);
+      const available = Math.max(
+        0,
+        (inv?.onHand ?? (lst.scene === "WHOLESALE" ? (off?.stock ?? 0) : 1)) - (inv?.reserved ?? 0),
+      );
+      const unitPriceCents = off
+        ? computeTierUnitPrice(off, entry.quantity)
+        : Number(lot?.priceCents ?? 0);
+      const selected = entry.selected !== false;
+      const statusCode =
+        mer?.state !== "ACTIVE"
+          ? "MERCHANT_INACTIVE"
+          : lst.state !== "PUBLISHED"
+            ? "UNPUBLISHED"
+            : available <= 0
+              ? "OUT_OF_STOCK"
+              : "OK";
+      const purchasable = statusCode === "OK";
+      const lineSubtotalCents = unitPriceCents * entry.quantity;
+      items.push({
+        listingId: lst.id,
+        merchantId: lst.merchantId,
+        quantity: entry.quantity,
+        seenVersion: lst.version ?? 1,
+        selected,
+      });
+      if (!groupsMap.has(lst.merchantId)) {
+        const shop = shops.get(lst.merchantId);
+        groupsMap.set(lst.merchantId, {
+          merchantId: lst.merchantId,
+          merchantName: shop?.shopName || mer?.legalName || lst.merchantId,
+          merchantActive: mer?.state === "ACTIVE",
+          sellerType: mer?.sellerType ?? "SELF_OPERATED",
+          selectedCount: 0,
+          selectedGoodsCents: 0,
+          canCheckout: false,
+          mixedProgress: [],
+          lines: [],
+        });
+      }
+      const group = groupsMap.get(lst.merchantId);
+      if (selected && purchasable) {
+        group.selectedCount += 1;
+        group.selectedGoodsCents += lineSubtotalCents;
+        group.canCheckout = true;
+      }
+      group.lines.push({
+        listingId: lst.id,
+        merchantId: lst.merchantId,
+        quantity: entry.quantity,
+        seenVersion: lst.version ?? 1,
+        selected,
+        versionChanged: false,
+        title: off?.title ?? lot?.title ?? lst.title ?? "商品",
+        unit: off?.unit ?? "件",
+        firstImage: (off?.images ?? lot?.disclosure?.images ?? [])[0] ?? "",
+        skuCode: off?.skuCode ?? "",
+        spuId: off?.spuId ?? "",
+        specs: off?.specs ?? null,
+        minOrderQty: off?.minOrderQty ?? 1,
+        purchaseStep: off?.purchaseStep ?? 1,
+        mixedGroupId: off?.mixedGroupId ?? "",
+        deliveryMethods: off?.deliveryMethods ?? lot?.deliveryMethods ?? ["SHIP"],
+        available,
+        unitPriceCents,
+        matchedTierThreshold: 1,
+        lineSubtotalCents,
+        purchasable,
+        statusCode,
+        waiveSkuMinimum: false,
+      });
+    }
+    return {
+      id: "cart_01",
+      version: cartState.version,
+      ownerId: ownerId ?? "",
+      items,
+      merchantGroups: [...groupsMap.values()],
+    };
+  };
 
   const adminUser = {
     id: "usr_admin_01",
@@ -537,8 +630,77 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
       return;
     }
 
+    if (method === "GET" && pathname === "/api/portal/home") {
+      const nowMs = Date.now();
+      const flashWindowMs = 8 * 3600 * 1000;
+      const publishedItems = [...listings.values()]
+        .filter((l) => {
+          if (l.state !== "PUBLISHED") return false;
+          const mer = merchants.get(l.merchantId);
+          return !mer || mer.state === "ACTIVE";
+        })
+        .map(buildCatalogItem)
+        .filter((item) => isCategoryEnabled(item.category));
+      const wholesaleItems = publishedItems.filter((it) => it.scene === "WHOLESALE");
+      const clearanceItems = publishedItems.filter((it) => it.scene === "CLEARANCE");
+      const wholesalePrices = wholesaleItems
+        .map((it) => Number(it.lowestUnitPriceCents ?? it.priceCents ?? 0))
+        .filter((c) => c > 0);
+      const countsByCategory = new Map();
+      for (const it of publishedItems) {
+        countsByCategory.set(it.category, (countsByCategory.get(it.category) ?? 0) + 1);
+      }
+      const enabledCategories = [...categories.values()]
+        .filter((c) => isCategoryEnabled(c.code))
+        .sort(
+          (a, b) =>
+            Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0) ||
+            String(a.code ?? "").localeCompare(String(b.code ?? "")),
+        )
+        .slice(0, 10)
+        .map((c) => ({
+          code: c.code,
+          name: c.name,
+          iconKey: c.code,
+          listingCount: countsByCategory.get(c.code) ?? 0,
+        }));
+      sendJson(res, 200, {
+        serverNowEpochMs: nowMs,
+        brandName: "聚方好货",
+        legalEntityName: "江西聚方好智能科技有限公司",
+        supportPhone: "400-800-1688",
+        siteNotice: "",
+        enabledScenes: ["WHOLESALE", "CLEARANCE"],
+        allowedSellerTypes: ["SELF_OPERATED", "FACTORY", "MERCHANT"],
+        banners: [],
+        kingkongCategories: enabledCategories,
+        dualChannels: {
+          wholesaleCount: wholesaleItems.length,
+          clearanceCount: clearanceItems.length,
+          clearanceNegotiableCount: clearanceItems.filter((it) => Boolean(it.negotiable)).length,
+          lowestWholesalePriceCents: wholesalePrices.length > 0 ? Math.min(...wholesalePrices) : 0,
+        },
+        flashEndsAtEpochMs: (Math.floor(nowMs / flashWindowMs) + 1) * flashWindowMs,
+        flashDeals: [],
+        hotRankings: wholesaleItems.slice(0, 8).map((it, idx) => ({
+          image: (Array.isArray(it.images) && it.images[0]) || "",
+          listingId: it.id,
+          merchantName: it.merchantName || "",
+          minOrderQty: Math.max(1, Number(it.minOrderQty ?? 1)),
+          rank: idx + 1,
+          scene: it.scene,
+          soldCount: 0,
+          title: it.title,
+          unit: it.unit || "件",
+          unitPriceCents: Number(it.moqUnitPriceCents ?? it.priceCents ?? 0),
+        })),
+        quickRebuy: [],
+      });
+      return;
+    }
+
     if (method === "GET" && pathname === "/api/cart") {
-      sendJson(res, 200, { id: "cart_01", version: 1, ownerId: actor?.id ?? "", items: [], merchantGroups: [] });
+      sendJson(res, 200, buildCartView(actor?.id ?? ""));
       return;
     }
 
@@ -1281,6 +1443,38 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
 
     if (method === "POST" && pathname.startsWith("/api/commands/")) {
       const cmd = pathname.slice("/api/commands/".length);
+      if (cmd === "cart.change" || cmd === "cart.batchChange") {
+        if (!actor) {
+          sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+          return;
+        }
+        const cur = cartsByOwner.get(actor.id) ?? { version: 1, entries: [] };
+        const byId = new Map(cur.entries.map((e) => [e.listingId, { ...e }]));
+        const muts = cmd === "cart.batchChange" ? (Array.isArray(body.items) ? body.items : []) : [body];
+        for (const m of muts) {
+          const listingId = String(m?.listingId ?? "").trim();
+          if (!listingId) continue;
+          const prev = byId.get(listingId);
+          const nextQty =
+            typeof m.delta === "number"
+              ? Math.max(0, (prev?.quantity ?? 0) + Math.floor(m.delta))
+              : Math.max(0, Math.floor(Number(m.quantity ?? 0)));
+          if (nextQty <= 0) {
+            byId.delete(listingId);
+          } else {
+            byId.set(listingId, {
+              listingId,
+              quantity: nextQty,
+              selected: m.selected !== undefined && m.selected !== null ? Boolean(m.selected) : (prev?.selected ?? true),
+            });
+          }
+        }
+        const nextState = { version: cur.version + 1, entries: [...byId.values()] };
+        cartsByOwner.set(actor.id, nextState);
+        const view = buildCartView(actor.id);
+        sendJson(res, 200, { id: view.id, ownerId: actor.id, version: view.version, items: view.items }, true);
+        return;
+      }
       if (cmd === "buyer.addressSave") {
         if (!actor) {
           sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
@@ -1658,6 +1852,16 @@ export async function startSimulatedContractServer({ requireSpa = true } = {}) {
           refunded: {},
         };
         orders.set(ord.id, ord);
+        if (body.fromCart) {
+          const orderedIds = new Set((body.selections ?? []).map((s) => s.listingId));
+          const curCart = cartsByOwner.get(actor.id);
+          if (curCart) {
+            cartsByOwner.set(actor.id, {
+              version: curCart.version + 1,
+              entries: curCart.entries.filter((e) => !orderedIds.has(e.listingId)),
+            });
+          }
+        }
         sendJson(res, 200, ord, true);
         return;
       }
