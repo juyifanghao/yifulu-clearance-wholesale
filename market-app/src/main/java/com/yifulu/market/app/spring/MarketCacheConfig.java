@@ -11,17 +11,25 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.redisson.Redisson;
 import org.redisson.api.EvictionMode;
 import org.redisson.api.NameMapper;
+import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.Codec;
+import org.redisson.client.codec.StringCodec;
 import org.redisson.codec.JsonJacksonCodec;
 import org.redisson.config.Config;
 import org.redisson.config.SingleServerConfig;
@@ -63,6 +71,7 @@ public class MarketCacheConfig implements CachingConfigurer {
     public static final int SHOP_MAX_SIZE = 1_000;
     public static final int CATALOG_DETAIL_MAX_SIZE = 5_000;
     public static final int CATALOG_LIST_MAX_SIZE = 2_000;
+    public static final String WECHAT_TOKEN_CACHE_NAME = "wechatAccessToken";
 
     private static final int REDISSON_THREADS = 4;
     private static final int REDISSON_NETTY_THREADS = 4;
@@ -230,9 +239,146 @@ public class MarketCacheConfig implements CachingConfigurer {
         return manager;
     }
 
+    @Bean
+    @ConditionalOnBean(RedissonClient.class)
+    @ConditionalOnMissingBean(WechatAccessTokenManager.TokenStore.class)
+    WechatAccessTokenManager.TokenStore redissonWechatTokenStore(
+            RedissonClient redissonClient, ObjectProvider<Clock> clockProvider) {
+        return createRedissonWechatTokenStore(
+                redissonClient, clockProvider.getIfAvailable(Clock::systemUTC), this::recordDegraded);
+    }
+
+    public static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
+            RedissonClient redissonClient, Clock clock) {
+        return createRedissonWechatTokenStore(redissonClient, clock, (op, cache, ex) -> {
+        });
+    }
+
+    public static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
+            RedissonClient redissonClient, Clock clock, DegradedObserver degradedObserver) {
+        return new RedissonWechatTokenStore(redissonClient, clock, degradedObserver);
+    }
+
     @FunctionalInterface
-    interface DegradedObserver {
+    public interface DegradedObserver {
         void onDegraded(String operation, String cacheName, RuntimeException ex);
+    }
+
+    /**
+     * 基于 Redisson {@link RBucket}（{@link StringCodec}）的微信 {@code access_token} 分布式共享缓存。
+     * 任何 Redis 异常均触发 Fail-Open 降级至进程内快照，并仅上报操作名与逻辑缓存名，绝不记录明文 token 或键名。
+     */
+    static final class RedissonWechatTokenStore implements WechatAccessTokenManager.TokenStore {
+        private final RedissonClient redissonClient;
+        private final Clock clock;
+        private final DegradedObserver degradedObserver;
+        private final ConcurrentHashMap<String, WechatAccessTokenManager.CachedToken> localFallback = new ConcurrentHashMap<>();
+
+        RedissonWechatTokenStore(
+                RedissonClient redissonClient, Clock clock, DegradedObserver degradedObserver) {
+            this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
+            this.clock = Objects.requireNonNull(clock, "clock");
+            this.degradedObserver = Objects.requireNonNull(degradedObserver, "degradedObserver");
+        }
+
+        @Override
+        public Optional<WechatAccessTokenManager.CachedToken> get(String cacheKey) {
+            if (cacheKey == null || cacheKey.isBlank()) {
+                return Optional.empty();
+            }
+            try {
+                RBucket<String> bucket = redissonClient.getBucket(cacheKey, StringCodec.INSTANCE);
+                String raw = bucket.get();
+                if (raw == null) {
+                    localFallback.remove(cacheKey);
+                    return Optional.empty();
+                }
+                Optional<WechatAccessTokenManager.CachedToken> decoded = decodeToken(raw);
+                if (decoded.isEmpty() || !clock.instant().isBefore(decoded.get().expiresAt())) {
+                    localFallback.remove(cacheKey);
+                    evictQuietly(bucket);
+                    return Optional.empty();
+                }
+                WechatAccessTokenManager.CachedToken token = decoded.get();
+                localFallback.put(cacheKey, token);
+                return Optional.of(token);
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("get", WECHAT_TOKEN_CACHE_NAME, ex);
+                return readLocalFallback(cacheKey);
+            }
+        }
+
+        @Override
+        public void put(String cacheKey, WechatAccessTokenManager.CachedToken token) {
+            if (cacheKey == null || cacheKey.isBlank() || token == null) {
+                return;
+            }
+            Duration ttl = Duration.between(clock.instant(), token.expiresAt());
+            if (ttl.isZero() || ttl.isNegative()) {
+                localFallback.remove(cacheKey);
+                evict(cacheKey);
+                return;
+            }
+            localFallback.put(cacheKey, token);
+            String payload = token.expiresAt().toEpochMilli() + "\n" + token.accessToken();
+            try {
+                redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).set(payload, ttl);
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("put", WECHAT_TOKEN_CACHE_NAME, ex);
+            }
+        }
+
+        @Override
+        public void evict(String cacheKey) {
+            if (cacheKey == null || cacheKey.isBlank()) {
+                return;
+            }
+            localFallback.remove(cacheKey);
+            try {
+                redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).delete();
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("evict", WECHAT_TOKEN_CACHE_NAME, ex);
+            }
+        }
+
+        private Optional<WechatAccessTokenManager.CachedToken> readLocalFallback(String cacheKey) {
+            WechatAccessTokenManager.CachedToken fallback = localFallback.get(cacheKey);
+            if (fallback == null) {
+                return Optional.empty();
+            }
+            if (!clock.instant().isBefore(fallback.expiresAt())) {
+                localFallback.remove(cacheKey, fallback);
+                return Optional.empty();
+            }
+            return Optional.of(fallback);
+        }
+
+        private void evictQuietly(RBucket<String> bucket) {
+            try {
+                bucket.delete();
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("evict", WECHAT_TOKEN_CACHE_NAME, ex);
+            }
+        }
+
+        private static Optional<WechatAccessTokenManager.CachedToken> decodeToken(String raw) {
+            int sep = raw.indexOf('\n');
+            if (sep <= 0 || sep + 1 >= raw.length()) {
+                return Optional.empty();
+            }
+            final long expiresAtEpochMilli;
+            try {
+                expiresAtEpochMilli = Long.parseLong(raw.substring(0, sep));
+            } catch (NumberFormatException ex) {
+                return Optional.empty();
+            }
+            String accessToken = raw.substring(sep + 1);
+            if (accessToken.isBlank() || accessToken.indexOf('\n') >= 0 || accessToken.indexOf('\r') >= 0) {
+                return Optional.empty();
+            }
+            return Optional.of(new WechatAccessTokenManager.CachedToken(
+                    accessToken, Instant.ofEpochMilli(expiresAtEpochMilli)));
+        }
     }
 
     private void recordDegraded(String operation, String cacheName, RuntimeException ex) {

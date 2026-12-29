@@ -86,6 +86,7 @@ public final class WechatV3Gateway implements WechatPayPort {
                     PaymentErrorCode.WECHAT_API_KEY_NOT_CONFIGURED);
             try {
                 var trusted = new HashMap<String, PublicKey>();
+                // shortcut: static PEM public-key file loading without background /v3/certificates rotation; adopt wechatpay-java RSAAutoCertificateConfig/NotificationParser when WeChat platform certificate rotation or multi-merchant onboarding is enabled (Wave 2 W2-C).
                 for (var e : accountConfig.trustedPublicKeyFiles().entrySet())
                     trusted.put(e.getKey(), WechatV3Crypto.publicKey(Files.readString(Path.of(e.getValue()))));
                 require(!trusted.isEmpty(), PaymentErrorCode.WECHAT_PUBLIC_KEY_NOT_CONFIGURED);

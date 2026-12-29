@@ -21,6 +21,7 @@ public final class LruRateLimiter {
 
     private final Clock clock;
     private final int maxEntries;
+    // shortcut: single-JVM synchronized LinkedHashMap caps at 10,000 keys (N*x quota under N replicas); switch ApiRateLimiters to Redisson distributed rate limiter before scaling market-app beyond 1 replica.
     private final LinkedHashMap<String, Window> entries = new LinkedHashMap<>(128, 0.75f, true);
 
     private record Window(long minute, int count) {}

@@ -20,6 +20,7 @@ import java.util.function.Supplier;
  * 基于数据库行级锁 + 版本 CAS + 围栏令牌（fencing holderToken）的多实例后台任务协调器。
  * 不依赖 Redis 或外部调度中间件；长分页扫描通过 {@link JobProgress} 自动续租，结束时仅归属一致才早释放。
  */
+// shortcut: MySQL row-lock + CAS fencing coordinator handles the current 4 low-frequency @Scheduled jobs (30s interval); move to a dedicated scheduler worker pool or ShedLock/Redisson if job count exceeds ~20 or sub-second cadence is required.
 public final class JobLeaseCoordinator {
     public static final Duration DEFAULT_TTL = Duration.ofSeconds(60);
     public static final String LEASE_NAMESPACE = "schedulerLease";

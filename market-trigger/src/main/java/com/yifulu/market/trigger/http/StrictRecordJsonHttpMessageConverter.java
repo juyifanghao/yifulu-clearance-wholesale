@@ -55,6 +55,7 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
             CatalogItemResponseDTO.SiblingSkuDTO.class,
             CartViewResponseDTO.CartLineDTO.class
     };
+    // shortcut: double-deserialization compatibility shim for 9 legacy Commands.* constructor error-order contracts; remove DUAL_CONTRACT_PUBLISHED_TYPES once nested field error ordering is unified in market-api request DTO validation (Wave 2 W2-B).
     private static final Map<Class<?>, Class<?>> DUAL_CONTRACT_PUBLISHED_TYPES = Map.of(
             MerchantReviewRequestDTO.class, Commands.MerchantReview.class,
             MerchantSellerTypeChangeRequestDTO.class, Commands.MerchantSellerTypeChange.class,
