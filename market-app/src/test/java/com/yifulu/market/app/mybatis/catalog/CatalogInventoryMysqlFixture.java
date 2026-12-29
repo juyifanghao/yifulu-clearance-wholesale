@@ -462,6 +462,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         params.put(prefix + "selectByIdAndMerchantId",
                 Map.of("id", anchor.lotId(), "merchantId", anchor.merchantId()));
         params.put(prefix + "selectAssetsByLotId", Map.of("lotId", anchor.lotId()));
+        params.put(prefix + "selectExistingNormalizedAssetRefs",
+                Map.of("merchantId", anchor.merchantId(), "assetRefNorms", List.of("AST-1", "AST-26")));
         var updateParams = new LinkedHashMap<String, Object>();
         updateParams.put("id", anchor.lotId());
         updateParams.put("stockId", anchor.inventoryLotId());
@@ -521,6 +523,8 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
         params.put(prefix + "selectById", Map.of("id", anchor.offerId()));
         params.put(prefix + "selectByIdAndMerchantId",
                 Map.of("id", anchor.offerId(), "merchantId", anchor.merchantId()));
+        params.put(prefix + "selectExistingNormalizedSkus",
+                Map.of("merchantId", anchor.merchantId(), "skuCodeNorms", List.of("SKU-1", "SKU-26")));
         var updateParams = new LinkedHashMap<String, Object>();
         updateParams.put("id", anchor.offerId());
         updateParams.put("stockId", anchor.inventoryWholesaleId());

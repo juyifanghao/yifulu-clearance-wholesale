@@ -65,7 +65,6 @@ import static com.yifulu.market.types.BusinessException.require;
 @Service
 public class BulkCatalogImportCases {
     public static final int MAX_BATCH_ROWS = 50;
-    private static final int EXISTING_SCAN_PAGE_SIZE = 500;
 
     @AggregateCode("BulkListingImport")
     public record BulkListingImportResult(
@@ -175,7 +174,7 @@ public class BulkCatalogImportCases {
 
     private BulkListingImportResult dryRunWholesale(
             ReadRepository tx, Actor actor, Merchant merchant, List<WholesaleImportRowDTO> rows) {
-        Set<String> existingSkus = loadExistingNormalizedSkus(tx, merchant.id());
+        Set<String> existingSkus = tx.findExistingNormalizedWholesaleSkus(merchant.id(), collectCandidateSkus(rows));
         Set<String> seenInBatch = new HashSet<>();
         var results = new ArrayList<BulkListingImportRowResultDTO>(rows.size());
         int validCount = 0;
@@ -211,7 +210,8 @@ public class BulkCatalogImportCases {
 
     private BulkListingImportResult dryRunClearance(
             ReadRepository tx, Actor actor, Merchant merchant, List<ClearanceImportRowDTO> rows) {
-        Set<String> existingAssets = loadExistingNormalizedAssetRefs(tx, merchant.id());
+        Set<String> existingAssets = tx.findExistingNormalizedClearanceAssetRefs(
+                merchant.id(), collectCandidateAssetRefs(rows));
         Set<String> seenInBatch = new HashSet<>();
         var results = new ArrayList<BulkListingImportRowResultDTO>(rows.size());
         int validCount = 0;
@@ -271,7 +271,7 @@ public class BulkCatalogImportCases {
             Merchant merchant,
             String batchId,
             List<WholesaleImportRowDTO> rows) {
-        Set<String> existingSkus = loadExistingNormalizedSkus(tx, merchant.id());
+        Set<String> existingSkus = tx.findExistingNormalizedWholesaleSkus(merchant.id(), collectCandidateSkus(rows));
         Set<String> seenInBatch = new HashSet<>();
         var prepared = new ArrayList<PreparedWholesale>(rows.size());
 
@@ -313,7 +313,8 @@ public class BulkCatalogImportCases {
             Merchant merchant,
             String batchId,
             List<ClearanceImportRowDTO> rows) {
-        Set<String> existingAssets = loadExistingNormalizedAssetRefs(tx, merchant.id());
+        Set<String> existingAssets = tx.findExistingNormalizedClearanceAssetRefs(
+                merchant.id(), collectCandidateAssetRefs(rows));
         Set<String> seenInBatch = new HashSet<>();
         var prepared = new ArrayList<PreparedClearance>(rows.size());
 
@@ -555,50 +556,37 @@ public class BulkCatalogImportCases {
         return Collections.unmodifiableMap(normalized);
     }
 
-    private static Set<String> loadExistingNormalizedSkus(ReadRepository tx, String merchantId) {
-        var existing = new HashSet<String>();
-        String cursor = null;
-        while (true) {
-            List<WholesaleOffer> page = tx.query(
-                    WholesaleOffer.class,
-                    new Repository.Query(null, merchantId, null, cursor, EXISTING_SCAN_PAGE_SIZE));
-            for (WholesaleOffer offer : page) {
-                existing.add(normalizeCode(offer.skuCode()));
+    private static Set<String> collectCandidateSkus(List<WholesaleImportRowDTO> rows) {
+        var candidates = new LinkedHashSet<String>(rows.size());
+        for (WholesaleImportRowDTO row : rows) {
+            if (row == null) {
+                continue;
             }
-            if (page.size() < EXISTING_SCAN_PAGE_SIZE) {
-                break;
+            String normalized = normalizeCode(row.skuCode());
+            if (!normalized.isEmpty()) {
+                candidates.add(normalized);
             }
-            String nextCursor = page.get(page.size() - 1).id();
-            if (nextCursor.equals(cursor)) {
-                break;
-            }
-            cursor = nextCursor;
         }
-        return existing;
+        return candidates;
     }
 
-    private static Set<String> loadExistingNormalizedAssetRefs(ReadRepository tx, String merchantId) {
-        var existing = new HashSet<String>();
-        String cursor = null;
-        while (true) {
-            List<ClearanceLot> page = tx.query(
-                    ClearanceLot.class,
-                    new Repository.Query(null, merchantId, null, cursor, EXISTING_SCAN_PAGE_SIZE));
-            for (ClearanceLot lot : page) {
-                for (ClearanceLot.AssetLine asset : lot.assets()) {
-                    existing.add(normalizeCode(asset.assetRef()));
+    private static Set<String> collectCandidateAssetRefs(List<ClearanceImportRowDTO> rows) {
+        var candidates = new LinkedHashSet<String>();
+        for (ClearanceImportRowDTO row : rows) {
+            if (row == null || row.assets() == null) {
+                continue;
+            }
+            for (AssetLineRequestDTO asset : row.assets()) {
+                if (asset == null) {
+                    continue;
+                }
+                String normalized = normalizeCode(asset.assetRef());
+                if (!normalized.isEmpty()) {
+                    candidates.add(normalized);
                 }
             }
-            if (page.size() < EXISTING_SCAN_PAGE_SIZE) {
-                break;
-            }
-            String nextCursor = page.get(page.size() - 1).id();
-            if (nextCursor.equals(cursor)) {
-                break;
-            }
-            cursor = nextCursor;
         }
-        return existing;
+        return candidates;
     }
 
     private static String firstAssetRef(ClearanceImportRowDTO row) {

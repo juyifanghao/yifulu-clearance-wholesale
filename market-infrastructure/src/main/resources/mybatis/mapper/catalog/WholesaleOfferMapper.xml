@@ -30,6 +30,16 @@
           AND merchant_id = #{merchantId}
     </select>
 
+    <select id="selectExistingNormalizedSkus" resultType="java.lang.String">
+        SELECT sku_code_norm
+        FROM wholesale_offer
+        WHERE merchant_id = #{merchantId}
+          AND sku_code_norm IN
+        <foreach collection="skuCodeNorms" item="sku" open="(" separator="," close=")">
+            #{sku}
+        </foreach>
+    </select>
+
     <insert id="insertOffer">
         INSERT INTO wholesale_offer (
             id, version, merchant_id, stock_id, spu_id, sku_code, sku_code_norm, title, category_code, unit,

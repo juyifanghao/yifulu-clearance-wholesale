@@ -7,6 +7,8 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.infrastructure.mybatis.catalog.mapper.ClearanceLotMapper;
+import com.yifulu.market.infrastructure.mybatis.catalog.mapper.WholesaleOfferMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryAdapter;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesCaseMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
@@ -22,11 +24,14 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import org.apache.ibatis.session.SqlSession;
 
 /**
@@ -37,6 +42,8 @@ import org.apache.ibatis.session.SqlSession;
  * 分别委派给对应子域 {@code query/} 读模型适配器。
  */
 final class MyBatisRelationalRepository implements Repository, CatalogReadRepository {
+    private static final int LOOKUP_BATCH_SIZE = 500;
+
     private final SqlSession session;
     private final AggregateAdapterRegistry registry;
     private final IdentityMerchantAggregateAdapter identityMerchant;
@@ -377,12 +384,77 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
+    public Set<String> findExistingNormalizedWholesaleSkus(String merchantId, Collection<String> normalizedSkus) {
+        if (merchantId == null || merchantId.isBlank()) {
+            return Set.of();
+        }
+        List<String> cleaned = normalizeLookupCodes(normalizedSkus);
+        if (cleaned.isEmpty()) {
+            return Set.of();
+        }
+        String normalizedMerchantId = merchantId.strip();
+        WholesaleOfferMapper mapper = session.getMapper(WholesaleOfferMapper.class);
+        return queryExistingCodesInBatches(
+                cleaned, batch -> mapper.selectExistingNormalizedSkus(normalizedMerchantId, batch));
+    }
+
+    @Override
+    public Set<String> findExistingNormalizedClearanceAssetRefs(
+            String merchantId, Collection<String> normalizedAssetRefs) {
+        if (merchantId == null || merchantId.isBlank()) {
+            return Set.of();
+        }
+        List<String> cleaned = normalizeLookupCodes(normalizedAssetRefs);
+        if (cleaned.isEmpty()) {
+            return Set.of();
+        }
+        String normalizedMerchantId = merchantId.strip();
+        ClearanceLotMapper mapper = session.getMapper(ClearanceLotMapper.class);
+        return queryExistingCodesInBatches(
+                cleaned, batch -> mapper.selectExistingNormalizedAssetRefs(normalizedMerchantId, batch));
+    }
+
+    @Override
     public int deleteCommandReceiptsCreatedBefore(Instant cutoff, int limit) {
         requireWritable();
         Objects.requireNonNull(cutoff, "cutoff");
         int bound = requirePositiveLimit(limit);
         return session.getMapper(CommandReceiptMapper.class)
                 .deleteCreatedBefore(toUtcDateTime(cutoff), bound);
+    }
+
+    private static List<String> normalizeLookupCodes(Collection<String> rawCodes) {
+        if (rawCodes == null || rawCodes.isEmpty()) {
+            return List.of();
+        }
+        var cleaned = new LinkedHashSet<String>(rawCodes.size());
+        for (String code : rawCodes) {
+            if (code != null && !code.isBlank()) {
+                cleaned.add(code.strip().toUpperCase(Locale.ROOT));
+            }
+        }
+        return cleaned.isEmpty() ? List.of() : List.copyOf(cleaned);
+    }
+
+    private static Set<String> queryExistingCodesInBatches(
+            List<String> cleanedCodes,
+            Function<List<String>, List<String>> fetcher) {
+        var existing = new LinkedHashSet<String>();
+        for (int start = 0; start < cleanedCodes.size(); start += LOOKUP_BATCH_SIZE) {
+            int end = Math.min(start + LOOKUP_BATCH_SIZE, cleanedCodes.size());
+            List<String> batch = (start == 0 && end == cleanedCodes.size())
+                    ? cleanedCodes
+                    : cleanedCodes.subList(start, end);
+            List<String> found = fetcher.apply(batch);
+            if (found != null) {
+                for (String code : found) {
+                    if (code != null && !code.isBlank()) {
+                        existing.add(code.strip().toUpperCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        return existing.isEmpty() ? Set.of() : Set.copyOf(existing);
     }
 
     private static int requirePositiveLimit(int limit) {

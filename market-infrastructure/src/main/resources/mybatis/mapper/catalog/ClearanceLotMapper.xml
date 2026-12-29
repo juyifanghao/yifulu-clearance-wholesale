@@ -44,6 +44,16 @@
         ORDER BY seq_no ASC
     </select>
 
+    <select id="selectExistingNormalizedAssetRefs" resultType="java.lang.String">
+        SELECT asset_ref_norm
+        FROM clearance_lot_asset
+        WHERE merchant_id = #{merchantId}
+          AND asset_ref_norm IN
+        <foreach collection="assetRefNorms" item="assetRef" open="(" separator="," close=")">
+            #{assetRef}
+        </foreach>
+    </select>
+
     <insert id="insertLot">
         INSERT INTO clearance_lot (
             <include refid="ClearanceLotColumns"/>,
