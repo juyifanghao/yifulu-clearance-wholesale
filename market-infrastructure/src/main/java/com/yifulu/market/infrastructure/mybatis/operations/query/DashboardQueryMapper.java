@@ -4,7 +4,6 @@ import com.yifulu.market.infrastructure.mybatis.tx.RelationalAggregateTable;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.SelectProvider;
 
 /**
  * 经营看板与聚合状态统计读侧受控 MyBatis Mapper。
@@ -14,14 +13,12 @@ import org.apache.ibatis.annotations.SelectProvider;
 public interface DashboardQueryMapper {
 
     /** 按商家 ID 集合与状态分组统计聚合行数（命中商家维度索引）。 */
-    @SelectProvider(type = DashboardQuerySqlProvider.class, method = "countByMerchantFiltered")
     List<MerchantCountRow> countByMerchantFiltered(
             @Param("table") RelationalAggregateTable table,
             @Param("merchantIds") List<String> merchantIds,
             @Param("state") String state);
 
     /** 按聚合状态分组统计行数（可选商家范围，命中主键或商家二级索引）。 */
-    @SelectProvider(type = DashboardQuerySqlProvider.class, method = "countByStateFiltered")
     List<StateCountRow> countByStateFiltered(
             @Param("table") RelationalAggregateTable table,
             @Param("merchantId") String merchantId);

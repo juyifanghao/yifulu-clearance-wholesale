@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yifulu.market.infrastructure.mybatis.pii.PiiRotationMapper">
+
+    <select id="countPiiColumnStatus"
+            resultType="com.yifulu.market.infrastructure.mybatis.pii.PiiStatusCountRow">
+        SELECT COALESCE(SUM(CASE WHEN ${column.encColumn()} COLLATE utf8mb4_bin NOT LIKE 'v1:%:%'
+                   THEN 1 ELSE 0 END), 0) AS unencrypted_count,
+               COALESCE(SUM(CASE WHEN ${column.encColumn()} COLLATE utf8mb4_bin LIKE 'v1:%:%'
+                   AND ${column.encColumn()} COLLATE utf8mb4_bin NOT LIKE #{activePrefixPattern} ESCAPE '!'
+                   THEN 1 ELSE 0 END), 0) AS stale_key_count
+        FROM ${column.tableName()}
+        WHERE ${column.pkColumn()} &gt; ''
+          AND ${column.encColumn()} IS NOT NULL
+    </select>
+
+    <select id="selectStalePiiColumnBatch"
+            resultType="com.yifulu.market.infrastructure.mybatis.pii.PiiColumnRow">
+        SELECT ${column.pkColumn()} AS primary_key,
+               ${column.encColumn()} AS encrypted_value
+        FROM ${column.tableName()}
+        WHERE ${column.pkColumn()} &gt; #{afterPk}
+          AND ${column.encColumn()} IS NOT NULL
+          AND (${column.encColumn()} COLLATE utf8mb4_bin NOT LIKE 'v1:%:%'
+               OR ${column.encColumn()} COLLATE utf8mb4_bin NOT LIKE #{activePrefixPattern} ESCAPE '!')
+        ORDER BY ${column.pkColumn()} ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updatePiiColumnValue">
+        UPDATE ${column.tableName()}
+        SET ${column.encColumn()} = #{newValue}<if test="column.preserveUpdatedAt()">, updated_at = updated_at</if>
+        WHERE ${column.pkColumn()} = #{primaryKey}
+          AND ${column.encColumn()} COLLATE utf8mb4_bin = #{previousValue}
+    </update>
+
+</mapper>

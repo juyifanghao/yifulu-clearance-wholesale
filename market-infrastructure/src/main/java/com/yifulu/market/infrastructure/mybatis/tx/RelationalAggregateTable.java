@@ -35,7 +35,7 @@ import java.util.Map;
 /**
  * 现役 27 个领域聚合与 V1 透明基线关系型主表列映射白名单。
  *
- * <p>所有表名与列名均为编译期受控常量，供 {@link AggregateCursorSqlProvider} 与读侧查询生成器生成安全参数化 SQL，
+ * <p>所有表名与列名均为编译期受控常量，供 {@link AggregateCursorQueryMapper} 与读侧查询 XML 映射安全生成参数化 SQL，
  * 杜绝任意动态标识符拼接风险。
  */
 public enum RelationalAggregateTable {
