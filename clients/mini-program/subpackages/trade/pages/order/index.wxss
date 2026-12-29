@@ -226,6 +226,14 @@
   border-top: 1rpx solid var(--line);
 }
 
+.od-sum-total-label {
+  gap: 8rpx;
+}
+
+.od-sum-refund-tag {
+  font-size: 22rpx;
+}
+
 .od-meta-rows {
   margin-top: 14rpx;
   display: flex;

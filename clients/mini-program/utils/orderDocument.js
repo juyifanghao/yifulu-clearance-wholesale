@@ -442,19 +442,6 @@ function buildOrderDocumentCopyText(docOrRaw, orderFallback) {
   out.push(
     "下单时间：" + doc.orderCreatedText + " | 单据生成：" + doc.generatedAtText,
   );
-  if (doc.disclosureAckDigest || doc.disclosureAckAtText) {
-    const ackParts = [];
-    if (doc.disclosureAckAtText) {
-      ackParts.push("已确认（" + doc.disclosureAckAtText + "）");
-    }
-    if (doc.disclosureAckDigest) {
-      ackParts.push("留痕摘要：" + doc.disclosureAckDigest);
-    }
-    out.push("瑕疵知情确认留痕：" + ackParts.join(" · "));
-  }
-  out.push(
-    "防伪核验摘要（SHA-256）：" + (doc.antiCounterfeitSha256 || "—"),
-  );
   return out.join("\n");
 }
 

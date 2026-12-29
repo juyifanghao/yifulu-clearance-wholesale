@@ -1,5 +1,17 @@
 .co-page {
-  padding-bottom: calc(188rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(200rpx + env(safe-area-inset-bottom));
+}
+
+.co-err-bar {
+  gap: 16rpx;
+}
+
+.co-err-retry {
+  color: var(--orange-deep);
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 6rpx 12rpx;
 }
 
 .co-state-wrap {
@@ -89,6 +101,8 @@
 }
 
 .co-addr-ops {
+  display: flex;
+  justify-content: flex-end;
   margin-top: 14rpx;
 }
 
@@ -157,12 +171,31 @@
   font-size: 26rpx;
   font-weight: 600;
   color: var(--text-1);
+  line-height: 1.4;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .co-item-sub {
   margin-top: 6rpx;
   font-size: 22rpx;
   color: var(--text-3);
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.co-nowrap {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.co-item-price-row {
+  margin-top: 8rpx;
+  gap: 12rpx;
+}
+
+.co-qty-txt {
+  font-size: 24rpx;
 }
 
 .co-item-est {
@@ -232,37 +265,48 @@
   font-weight: 600;
 }
 
-.co-row-title {
-  font-size: 24rpx;
-  font-weight: 700;
-  color: var(--text-2);
-  margin-bottom: 10rpx;
+.co-cell-card {
+  padding: 4rpx 22rpx 14rpx;
 }
 
-.co-purpose-list {
-  flex-wrap: wrap;
-  gap: 12rpx;
+.co-cell-row {
+  min-height: 88rpx;
+  gap: 20rpx;
+  border-bottom: 1rpx solid var(--line);
 }
 
-.co-chip {
-  padding: 12rpx 22rpx;
-  border-radius: var(--radius-pill);
-  background-color: var(--bg-input);
-  color: var(--text-2);
-  font-size: 24rpx;
+.co-cell-row-last {
+  border-bottom: none;
+}
+
+.co-cell-label {
+  font-size: 26rpx;
   font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.co-chip-active {
-  background-color: var(--orange-light);
-  color: var(--orange-deep);
-  border: 1rpx solid var(--orange-main);
+.co-cell-val {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-end;
+  gap: 6rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-1);
 }
 
-.co-inv-block {
-  margin-top: 20rpx;
-  padding-top: 16rpx;
-  border-top: 1rpx solid var(--line);
+.co-cell-input {
+  min-width: 0;
+  text-align: right;
+  font-size: 26rpx;
+  color: var(--text-1);
+}
+
+.co-cell-hint {
+  margin-top: 4rpx;
+  padding-bottom: 6rpx;
 }
 
 .co-sum-row {

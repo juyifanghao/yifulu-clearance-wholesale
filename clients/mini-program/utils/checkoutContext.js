@@ -1223,7 +1223,6 @@ function applyCloudCheckoutContext(ctx, currentData, uiHelper) {
       pickedAddr.selected
         ? pickedAddr.selected.address
         : (currentData && currentData.address) || "",
-    quoteRequiresAckHint: Boolean(safeCtx.requiresDisclosureAck),
   };
   return patch;
 }

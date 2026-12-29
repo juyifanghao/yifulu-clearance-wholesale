@@ -104,6 +104,8 @@
 
 .ws-banner-tags {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 10rpx;
   margin-top: 14rpx;
@@ -116,11 +118,13 @@
   color: var(--white);
   font-size: 22rpx;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.banner-pill-gold {
-  background-color: var(--amber-bg);
-  color: var(--amber-dark);
+.ws-banner-ref {
+  font-size: 22rpx;
+  color: var(--white-alpha-90);
+  white-space: nowrap;
 }
 
 .fav-btn {
@@ -538,36 +542,14 @@ button.qty-btn.qty-btn-disabled {
   color: var(--text-1);
 }
 
-.cl-action-pills {
-  display: flex;
-  gap: 16rpx;
-  margin-top: 18rpx;
-}
-
-.cl-action-pill {
-  flex: 1;
-  height: 74rpx;
-  border-radius: var(--radius-pill);
-  font-size: 26rpx;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cl-pill-bid {
-  background-color: var(--indigo-light);
-  color: var(--indigo-cl);
-  border: 1rpx solid var(--indigo-border);
-}
-
-.cl-pill-visit {
-  background-color: var(--emerald-light);
+/* Batch item breakdown */
+.asset-head-hint {
+  font-size: 22rpx;
+  font-weight: 600;
   color: var(--emerald);
-  border: 1rpx solid var(--emerald-border);
+  white-space: nowrap;
 }
 
-/* Sub-asset manifest */
 .asset-list {
   display: flex;
   flex-direction: column;
@@ -725,10 +707,19 @@ button.qty-btn.qty-btn-disabled {
   flex-shrink: 0;
 }
 
-/* Self-operated guarantee card */
-.guarantee-card {
-  background: linear-gradient(180deg, var(--orange-tint-3) 0%, var(--bg-card) 120rpx);
-  border: 1rpx solid var(--orange-tint-border);
+/* Self-operated guarantee strip & sheet */
+.guarantee-strip {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 22rpx 24rpx;
+}
+
+.guarantee-strip-txt {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--text-1);
+  min-width: 0;
 }
 
 .guarantee-head {
@@ -737,6 +728,13 @@ button.qty-btn.qty-btn-disabled {
   gap: 12rpx;
   padding-bottom: 16rpx;
   border-bottom: 1rpx solid var(--line);
+}
+
+.guarantee-head-sheet {
+  padding-bottom: 0;
+  border-bottom: none;
+  flex: 1;
+  min-width: 0;
 }
 
 .guarantee-badge {
@@ -797,6 +795,10 @@ button.qty-btn.qty-btn-disabled {
   font-size: 22rpx;
   color: var(--text-2);
   line-height: 1.5;
+}
+
+button.guarantee-ack-btn {
+  margin-top: 24rpx;
 }
 
 .bottom-spacer {
@@ -873,6 +875,26 @@ button.bar-btn {
   min-width: 0;
 }
 
+button.btn-soft-indigo {
+  border-radius: var(--radius-pill);
+  background-color: var(--indigo-light);
+  color: var(--indigo-cl);
+  border: 1rpx solid var(--indigo-border);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+}
+
+button.btn-soft-indigo::after {
+  border: none;
+}
+
+button.btn-soft-indigo[disabled] {
+  opacity: 0.48;
+}
+
 /* Clearance drawer */
 .cl-sheet-panel {
   max-height: 82vh;
@@ -882,6 +904,10 @@ button.bar-btn {
   border-radius: 32rpx 32rpx 0 0;
   display: flex;
   flex-direction: column;
+}
+
+.cl-sheet-head {
+  margin-bottom: 18rpx;
 }
 
 .sheet-title {
@@ -962,19 +988,19 @@ button.sheet-close-btn {
 }
 
 .bargain-metrics {
-  margin-top: 8rpx;
+  margin-top: 10rpx;
   font-size: 22rpx;
-  flex-wrap: wrap;
-  gap: 8rpx;
 }
 
-.prob-pill {
-  font-weight: 700;
+.bargain-discount-pill {
+  display: inline-block;
+  padding: 6rpx 14rpx;
+  border-radius: var(--radius-tag);
+  background-color: var(--orange-light);
+  color: var(--orange-deep);
+  font-size: 22rpx;
+  font-weight: 600;
 }
-
-.prob-high { color: var(--emerald); }
-.prob-mid { color: var(--amber-main); }
-.prob-low { color: var(--danger-main); }
 
 .pill-row {
   display: flex;

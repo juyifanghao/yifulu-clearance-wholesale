@@ -22,8 +22,9 @@
     </view>
 
     <view wx:if="{{!listingUnavailable && !contextLoadFailed}}" class="co-body">
-      <view wx:if="{{error}}" class="jf-error-banner">
-        <text>{{error}}</text>
+      <view wx:if="{{error}}" class="jf-error-banner flex-between co-err-bar">
+        <text class="flex-1">{{error}}</text>
+        <text wx:if="{{!quote}}" class="co-err-retry" bindtap="refreshPreview">重试</text>
       </view>
       <view wx:if="{{blockedReason}}" class="jf-error-banner">
         <text>{{blockedReason}}</text>
@@ -71,8 +72,7 @@
             </view>
             <t-icon name="chevron-right" size="32rpx" color="#8F959E" style="margin-left: 12rpx;" />
           </view>
-          <view wx:if="{{canChooseAddress}}" class="flex-between co-addr-ops">
-            <view></view>
+          <view wx:if="{{canChooseAddress && !selectedAddress && (!receiver || !address)}}" class="co-addr-ops">
             <button class="btn-soft-orange btn-sm" bindtap="chooseWechatAddress">导入微信地址</button>
           </view>
         </view>
@@ -150,13 +150,13 @@
           />
           <view class="flex-1" style="min-width: 0;">
             <view class="co-item-title ellipsis-2">{{item.title}}</view>
-            <view class="co-item-sub tnum">
-              <text wx:if="{{item.unitPriceText}}">单价 ¥{{item.unitPriceText}}/{{item.unit}}</text>
-              <text wx:if="{{item.negotiated}}" class="tag-indigo" style="margin-left: 8rpx;">议价锁价</text>
+            <view class="co-item-sub tnum flex-row">
+              <text wx:if="{{item.unitPriceText}}" class="co-nowrap">单价 ¥{{item.unitPriceText}}/{{item.unit}}</text>
+              <text wx:if="{{item.negotiated}}" class="tag-indigo">议价锁价</text>
             </view>
-            <view class="flex-between" style="margin-top: 8rpx;">
-              <text class="co-item-est tnum" wx:if="{{item.lineEstText}}">¥{{item.lineEstText}}</text>
-              <text class="text-2 tnum" style="font-size: 24rpx;">×{{item.quantity}}{{item.unit}}</text>
+            <view class="flex-between co-item-price-row">
+              <text class="co-item-est tnum co-nowrap" wx:if="{{item.lineEstText}}">¥{{item.lineEstText}}</text>
+              <text class="text-2 tnum co-nowrap co-qty-txt">×{{item.quantity}}{{item.unit}}</text>
             </view>
             <view wx:if="{{item.explain}}" class="co-item-explain">{{item.explain}}</view>
           </view>
@@ -181,51 +181,57 @@
         </view>
       </view>
 
-      <!-- 采购用途、备注与 13% 专票抬头预选 -->
-      <view class="jf-card co-card">
-        <view class="co-row-title">采购用途</view>
-        <view class="co-purpose-list flex-row">
-          <view
-            wx:for="{{purchasePurposeOptions}}"
-            wx:key="value"
-            class="co-chip {{purchasePurpose === item.value ? 'co-chip-active' : ''}}"
-            data-value="{{item.value}}"
-            bindtap="pickPurchasePurpose"
-          >{{item.label}}</view>
-        </view>
-
-        <view wx:if="{{invoiceProfiles.length > 0}}" class="co-inv-block">
-          <view class="flex-between">
-            <text class="co-row-title">13% 专票抬头</text>
+      <!-- 采购用途、开票抬头与订单备注（紧凑单行 Cell） -->
+      <view class="jf-card co-cell-card">
+        <picker
+          mode="selector"
+          range="{{purchasePurposeOptions}}"
+          range-key="label"
+          value="{{purchasePurposeIndex}}"
+          bindchange="onPurchasePurposePickerChange"
+        >
+          <view class="co-cell-row flex-between">
+            <text class="co-cell-label">采购用途</text>
+            <view class="co-cell-val flex-row">
+              <text class="ellipsis-1">{{purchasePurposeLabel}}</text>
+              <t-icon name="chevron-right" size="28rpx" color="#8F959E" />
+            </view>
           </view>
-          <view class="co-purpose-list flex-row" style="margin-top: 10rpx;">
-            <view
-              wx:for="{{invoiceProfiles}}"
-              wx:key="id"
-              class="co-chip {{selectedInvoiceProfileId === item.id ? 'co-chip-active' : ''}}"
-              data-id="{{item.id}}"
-              bindtap="pickInvoiceProfile"
-            >{{item.title}}</view>
-          </view>
-        </view>
+        </picker>
 
-        <view class="jf-form-row" style="margin-top: 12rpx;">
-          <text class="jf-form-label">采购备注</text>
+        <picker
+          wx:if="{{invoiceProfiles.length > 0}}"
+          mode="selector"
+          range="{{invoiceProfiles}}"
+          range-key="title"
+          value="{{invoiceProfileIndex}}"
+          bindchange="onInvoiceProfilePickerChange"
+        >
+          <view class="co-cell-row flex-between">
+            <text class="co-cell-label">开票抬头</text>
+            <view class="co-cell-val flex-row">
+              <text class="ellipsis-1">{{selectedInvoiceTitle || '请选择抬头'}}</text>
+              <t-icon name="chevron-right" size="28rpx" color="#8F959E" />
+            </view>
+          </view>
+        </picker>
+
+        <view class="co-cell-row co-cell-row-last flex-between">
+          <text class="co-cell-label">订单备注</text>
           <input
-            class="jf-form-input"
+            class="co-cell-input flex-1"
             placeholder="选填，送货或仓管说明"
             value="{{buyerRemark}}"
             bindinput="onRemarkInput"
           />
         </view>
-        <view wx:if="{{taxPolicySummary}}" class="co-sub-hint">{{taxPolicySummary}}</view>
+        <view wx:if="{{taxPolicySummary}}" class="co-sub-hint co-cell-hint">{{taxPolicySummary}}</view>
       </view>
 
       <!-- 费用明细面板 -->
       <view class="jf-card co-card tnum">
         <view class="flex-between" style="margin-bottom: 14rpx;">
           <text class="font-bold" style="font-size: 28rpx;">费用明细（含税）</text>
-          <button class="btn-ghost btn-sm" hover-class="tap-fade" disabled="{{busy}}" bindtap="refreshPreview">刷新试算</button>
         </view>
         <view wx:if="{{!quote}}" class="text-3" style="font-size: 24rpx; padding: 12rpx 0;">
           填写收货信息后自动试算
@@ -269,7 +275,7 @@
         hover-class="tap-scale"
         disabled="{{busy || pickupBlocked || deliveryConflict}}"
         bindtap="submitOrder"
-      >{{quote ? '提交订单' : '刷新试算'}}</button>
+      >提交订单</button>
     </view>
   </view>
 </view>

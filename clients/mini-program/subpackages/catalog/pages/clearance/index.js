@@ -42,15 +42,19 @@ function applyClientFilterAndSort(rawItems, filterKey, sortKey) {
   } else if (filterKey === "INSPECTION") {
     list = list.filter((it) => it.canInspect);
   }
-  if (sortKey === "PRICE_ASC") {
-    list.sort((a, b) => Number(a.priceCents || 0) - Number(b.priceCents || 0));
-  } else if (sortKey === "NEWEST") {
-    list.sort((a, b) => {
+  list.sort((a, b) => {
+    const soldDiff = (a.soldOut ? 1 : 0) - (b.soldOut ? 1 : 0);
+    if (soldDiff !== 0) return soldDiff;
+    if (sortKey === "PRICE_ASC") {
+      return Number(a.priceCents || 0) - Number(b.priceCents || 0);
+    }
+    if (sortKey === "NEWEST") {
       const ta = a.expiresAt ? Date.parse(String(a.expiresAt)) : 0;
       const tb = b.expiresAt ? Date.parse(String(b.expiresAt)) : 0;
       return tb - ta;
-    });
-  }
+    }
+    return 0;
+  });
   return list;
 }
 
@@ -216,10 +220,6 @@ Page({
     patch["items[" + idx + "].cover"] = fb;
     patch["items[" + idx + "]._coverFallback"] = true;
     this.setData(patch);
-  },
-
-  retryLoad() {
-    this.load("");
   },
 
   resetFilter() {

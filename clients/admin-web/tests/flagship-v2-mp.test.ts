@@ -117,25 +117,25 @@ describe("Flagship v2 Mini-Program core modules", () => {
     expect(top.savedText).toBe("168.00");
   });
 
-  it("wxs/bargain.wxs computes discount text, savings cents and clamps probability to [22, 97]", () => {
+  it("wxs/bargain.wxs computes discount text and savings cents without fabricated probability metrics", () => {
     const bargain = loadWxsModule("wxs/bargain.wxs");
 
     const ultraLow = bargain.calcBidMetrics(100000, 10000);
-    expect(ultraLow.probPct).toBe(22);
-    expect(ultraLow.probLevel).toBe("low");
+    expect(ultraLow.probPct).toBeUndefined();
+    expect(ultraLow.probLevel).toBeUndefined();
     expect(ultraLow.savedCents).toBe(90000);
     expect(ultraLow.discountText).toBe("1.0折");
 
     const high = bargain.calcBidMetrics(100000, 96000);
-    expect(high.probPct).toBe(97);
-    expect(high.probLevel).toBe("high");
+    expect(high.probPct).toBeUndefined();
+    expect(high.probLevel).toBeUndefined();
     expect(high.savedCents).toBe(4000);
     expect(high.discountText).toBe("9.6折");
 
     const overList = bargain.calcBidMetrics(100000, 120000);
     expect(overList.savedCents).toBe(0);
     expect(overList.discountText).toBe("原价");
-    expect(overList.probPct).toBe(97);
+    expect(overList.probPct).toBeUndefined();
   });
 
   it("utils/detailModel.js validates flaw hotspot bounds without fabrication, asset allocation conservation and mobile phone", () => {

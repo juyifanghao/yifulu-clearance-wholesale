@@ -791,7 +791,8 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       expect(copyText).toContain("二手CNC加工中心整批");
       expect(copyText).toContain("主轴有轻微磨损");
       expect(copyText).toContain("净实付 ¥19000.00");
-      expect(copyText).toContain("a1b2c3d4e5f6sha256hash");
+      expect(copyText).not.toContain("a1b2c3d4e5f6sha256hash");
+      expect(doc.antiCounterfeitSha256).toBe("a1b2c3d4e5f6sha256hash");
     });
 
     it("handles missing optional fields, freight collect, negotiated freight, and disclosure digest cleanly", () => {
@@ -924,7 +925,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
         expect(h.clipboardCopies).toHaveLength(1);
         expect(h.clipboardCopies[0]).toContain("DOC-ORD_DOC_UI_1");
         expect(h.clipboardCopies[0]).toContain("工业紧固件");
-        expect(h.clipboardCopies[0]).toContain("sha256_ui_test_hash");
+        expect(h.clipboardCopies[0]).not.toContain("sha256_ui_test_hash");
         expect(h.toasts.some((t) => t.title === "采购确认单摘要已复制")).toBe(
           true,
         );
@@ -960,9 +961,9 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       );
       expect(orderWxml).toContain("采购确认单");
       expect(orderWxml).toContain("复制确认单摘要");
-      expect(orderWxml).toContain("orderDoc.antiCounterfeitSha256");
-      expect(orderWxml).toContain("瑕疵知情确认留痕");
-      expect(orderWxml).toContain("防伪核验摘要（SHA-256）");
+      expect(orderWxml).not.toContain("orderDoc.antiCounterfeitSha256");
+      expect(orderWxml).not.toContain("瑕疵知情确认留痕");
+      expect(orderWxml).not.toContain("防伪核验摘要（SHA-256）");
       expect(orderWxml).not.toContain(
         "orderDoc.disclosureAckDigest || orderDoc.antiCounterfeitSha256",
       );
@@ -1070,12 +1071,8 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       expect(copyText).toContain("[按件清仓价]");
       expect(copyText).toContain("[议价锁价]");
       expect(copyText).not.toContain("RAW_INTERNAL_DEBUG_TOKEN");
-      expect(copyText).toContain(
-        "瑕疵知情确认留痕：已确认（2026-12-15 09:59:30） · 留痕摘要：disc_ack_digest_shadow_candidate",
-      );
-      expect(copyText).toContain(
-        "防伪核验摘要（SHA-256）：real_doc_sha256_hash_001",
-      );
+      expect(copyText).not.toContain("瑕疵知情确认留痕");
+      expect(copyText).not.toContain("防伪核验摘要（SHA-256）");
 
       // Without disclosureAckDigest, disclosureAckDigest remains "" rather than copying antiCounterfeitSha256
       const wholesaleDoc = orderDocument.normalizeOrderDocument({
@@ -1098,9 +1095,7 @@ describe("P0 MP V7: Heavy-clearance pickup points, procurement document, <¥2,00
       expect(wholesaleDoc.disclosureAckDigest).toBe("");
       const wholesaleCopy = orderDocument.buildOrderDocumentCopyText(wholesaleDoc);
       expect(wholesaleCopy).not.toContain("瑕疵知情确认留痕");
-      expect(wholesaleCopy).toContain(
-        "防伪核验摘要（SHA-256）：real_doc_sha256_hash_002",
-      );
+      expect(wholesaleCopy).not.toContain("防伪核验摘要（SHA-256）");
     });
   });
 

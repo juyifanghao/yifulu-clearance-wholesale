@@ -43,6 +43,10 @@ function decorateSheet(raw) {
 }
 
 Page({
+  _unloaded: false,
+  _orgDebounceTimer: null,
+  _sheetSeq: 0,
+
   data: {
     loggedIn: false,
     loading: false,
@@ -55,6 +59,9 @@ Page({
   },
 
   onLoad(options) {
+    this._unloaded = false;
+    this._orgDebounceTimer = null;
+    this._sheetSeq = 0;
     if (!api.session()) {
       this.setData({ loggedIn: false });
       return;
@@ -74,6 +81,21 @@ Page({
       this.loadSheet();
     } else {
       this.loadFromCart();
+    }
+  },
+
+  onHide() {
+    if (this._orgDebounceTimer) {
+      clearTimeout(this._orgDebounceTimer);
+      this._orgDebounceTimer = null;
+    }
+  },
+
+  onUnload() {
+    this._unloaded = true;
+    if (this._orgDebounceTimer) {
+      clearTimeout(this._orgDebounceTimer);
+      this._orgDebounceTimer = null;
     }
   },
 
@@ -109,10 +131,17 @@ Page({
     }
   },
 
-  async loadSheet() {
+  async loadSheet(options) {
     const selections = this.data.selections || [];
     if (!selections.length) return;
-    this.setData({ loading: true, error: "" });
+    const silent = Boolean(options && options.silent);
+    const seq = (this._sheetSeq || 0) + 1;
+    this._sheetSeq = seq;
+    if (!silent) {
+      this.setData({ loading: true, error: "" });
+    } else {
+      this.setData({ error: "" });
+    }
     try {
       const raw = await api.approvalSheet({
         selections: selections.map((s) => {
@@ -123,14 +152,16 @@ Page({
         deliveryMethod: this.data.deliveryMethod,
         buyerOrgName: String(this.data.buyerOrgName || "").trim(),
       });
+      if (this._unloaded || seq !== this._sheetSeq) return;
       this.setData({
         loading: false,
         sheet: decorateSheet(raw),
       });
     } catch (e) {
+      if (this._unloaded || seq !== this._sheetSeq) return;
       this.setData({
         loading: false,
-        error: (e && e.message) || "报批单试算失败，请返回购物车核对",
+        error: (e && e.message) || "报批单生成失败，请返回购物车核对",
       });
     }
   },
@@ -138,16 +169,32 @@ Page({
   pickDeliveryMethod(e) {
     const method = e.currentTarget.dataset.method || "SHIP";
     if (method === this.data.deliveryMethod) return;
+    if (this._orgDebounceTimer) {
+      clearTimeout(this._orgDebounceTimer);
+      this._orgDebounceTimer = null;
+    }
     this.setData({ deliveryMethod: method });
-    this.loadSheet();
+    this.loadSheet({ silent: Boolean(this.data.sheet) });
   },
 
   onOrgNameInput(e) {
-    this.setData({ buyerOrgName: e.detail.value });
-  },
-
-  refreshSheet() {
-    this.loadSheet();
+    const value = (e && e.detail && e.detail.value) || "";
+    const patch = { buyerOrgName: value };
+    if (this.data.sheet) {
+      patch.sheet = Object.assign({}, this.data.sheet, {
+        buyerOrgName: String(value).trim(),
+      });
+    }
+    this.setData(patch);
+    if (this._orgDebounceTimer) {
+      clearTimeout(this._orgDebounceTimer);
+    }
+    this._orgDebounceTimer = setTimeout(() => {
+      this._orgDebounceTimer = null;
+      if (!this._unloaded && this.data.selections && this.data.selections.length) {
+        this.loadSheet({ silent: true });
+      }
+    }, 350);
   },
 
   copySummary() {
