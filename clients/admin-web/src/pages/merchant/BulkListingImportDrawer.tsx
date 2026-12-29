@@ -24,6 +24,7 @@ import type {
 } from "../../generated/contracts";
 import { api } from "../../services/api";
 import { httpClient } from "../../services/httpClient";
+import { downloadRawCsvTemplate, readCsvFileText } from "../../utils/csv";
 import {
   CLEARANCE_CSV_TEMPLATE,
   MAX_BULK_IMPORT_ROWS,
@@ -46,20 +47,6 @@ export interface BulkListingImportDrawerProps {
   canImport: boolean;
   onClose: () => void;
   onImported: (result: BulkListingImportResponseDTO) => void | Promise<void>;
-}
-
-function downloadTextAsCsv(filename: string, csvContent: string) {
-  const blob = new Blob(["\uFEFF" + csvContent], {
-    type: "text/csv;charset=utf-8;",
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 export function BulkListingImportDrawer({
@@ -174,9 +161,15 @@ export function BulkListingImportDrawer({
 
   function handleDownloadTemplate() {
     if (scene === "WHOLESALE") {
-      downloadTextAsCsv("yifulu-wholesale-import-template.csv", WHOLESALE_CSV_TEMPLATE);
+      downloadRawCsvTemplate(
+        "yifulu-wholesale-import-template.csv",
+        WHOLESALE_CSV_TEMPLATE,
+      );
     } else {
-      downloadTextAsCsv("yifulu-clearance-import-template.csv", CLEARANCE_CSV_TEMPLATE);
+      downloadRawCsvTemplate(
+        "yifulu-clearance-import-template.csv",
+        CLEARANCE_CSV_TEMPLATE,
+      );
     }
   }
 
@@ -206,7 +199,7 @@ export function BulkListingImportDrawer({
 
   async function handleCsvFileSelected(file: File) {
     try {
-      const text = await file.text();
+      const text = await readCsvFileText(file);
       setRawText(text);
       resetPreview();
     } catch {

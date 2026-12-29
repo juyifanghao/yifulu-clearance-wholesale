@@ -1,4 +1,7 @@
+import { parseDelimitedTable } from "../../utils/csv";
 import { parseYuanToCents as parseAuthoritativeYuanToCents } from "../../domain/money";
+
+export { parseDelimitedTable };
 import type {
   ClearanceImportRowDTO,
   DeliveryMethod,
@@ -44,77 +47,6 @@ export const CLEARANCE_CSV_TEMPLATE = [
   "某食品厂搬迁清仓商用立式冷柜,GENERAL,PIECE,ASSET-FRIDGE-01,双门商用不锈钢冷柜,5,台,2800.00,true,USED_EQUIPMENT,江苏苏州工业园区仓库,机身侧面轻微使用划痕制冷正常,支持预约看货现场通电验收自提,二手清仓设备验货交接后无商业质保,PICKUP|SHIP,0,2027-06-30T16:00:00Z,",
   "办公园区退租整批人体工学办公椅,GENERAL,TAKE_ALL,ASSET-CHAIR-LOT01,网布人体工学办公椅,60,把,9600.00,true,DISPLAY_SAMPLE,浙江杭州滨江园区B栋,九成新少量扶手磨损已集中码放,需整批提走可协助联系货车装车,整批明示现状处置交接签收为准,PICKUP,0,2027-06-30T16:00:00Z,",
 ].join("\n");
-
-/**
- * 解析 CSV 或从 Excel 直接复制粘贴的制表符（TSV）表格文本。
- * 支持 UTF-8 BOM、CRLF/LF 换行以及 RFC-4180 双引号包裹字段。
- */
-export function parseDelimitedTable(rawText: string): string[][] {
-  const cleaned = String(rawText || "").replace(/^\uFEFF/, "");
-  if (!cleaned.trim()) return [];
-
-  const firstNonEmptyLine =
-    cleaned
-      .split(/\r?\n/)
-      .find((line) => line.trim().length > 0) ?? "";
-  const tabCount = (firstNonEmptyLine.match(/\t/g) || []).length;
-  const commaCount = (firstNonEmptyLine.match(/,/g) || []).length;
-  const delimiter = tabCount > 0 && tabCount >= commaCount ? "\t" : ",";
-
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-
-  for (let i = 0; i < cleaned.length; i += 1) {
-    const ch = cleaned[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (cleaned[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === delimiter) {
-      row.push(field.trim());
-      field = "";
-    } else if (ch === "\r") {
-      if (cleaned[i + 1] === "\n") {
-        i += 1;
-      }
-      row.push(field.trim());
-      field = "";
-      if (row.some((cell) => cell.length > 0)) {
-        rows.push(row);
-      }
-      row = [];
-    } else if (ch === "\n") {
-      row.push(field.trim());
-      field = "";
-      if (row.some((cell) => cell.length > 0)) {
-        rows.push(row);
-      }
-      row = [];
-    } else {
-      field += ch;
-    }
-  }
-
-  row.push(field.trim());
-  if (row.some((cell) => cell.length > 0)) {
-    rows.push(row);
-  }
-  return rows;
-}
 
 function parseNonNegativeYuanField(raw: string): number | null {
   const normalized = String(raw || "").trim().replace(/^[¥￥]/, "");

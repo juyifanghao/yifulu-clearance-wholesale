@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { UploadOutlined, DownloadOutlined } from "@ant-design/icons";
 import { Button, Input, Modal, Space, Table, Tag } from "antd";
+import { readCsvFileText } from "../../utils/csv";
 import {
   downloadBatchWaybillTemplate,
   parseBatchWaybillCsv,
@@ -52,12 +53,15 @@ export function BatchWaybillImportModal({
 
   const handleFileChange = (file?: File | null) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setRawText(typeof reader.result === "string" ? reader.result : "");
-      setResults({});
-    };
-    reader.readAsText(file, "utf-8");
+    void readCsvFileText(file)
+      .then((text) => {
+        setRawText(text);
+        setResults({});
+      })
+      .catch(() => {
+        setRawText("");
+        setResults({});
+      });
   };
 
   const handleRun = async () => {

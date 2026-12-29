@@ -99,13 +99,114 @@ export function buildSafeCsv(
   return lines.join("\r\n");
 }
 
-export function downloadCsvFile(
-  filename: string,
-  headers: string[],
-  rows: Array<Array<unknown>>,
-): void {
+/**
+ * 解析 CSV 或从 Excel 直接复制粘贴的制表符（TSV）表格文本。
+ * 支持 UTF-8 BOM、CRLF/LF 换行以及 RFC-4180 双引号包裹字段。
+ */
+export function parseDelimitedTable(rawText: string): string[][] {
+  const cleaned = String(rawText || "").replace(/^\uFEFF/, "");
+  if (!cleaned.trim()) return [];
+
+  const firstNonEmptyLine =
+    cleaned
+      .split(/\r?\n/)
+      .find((line) => line.trim().length > 0) ?? "";
+  const tabCount = (firstNonEmptyLine.match(/\t/g) || []).length;
+  const commaCount = (firstNonEmptyLine.match(/,/g) || []).length;
+  const delimiter = tabCount > 0 && tabCount >= commaCount ? "\t" : ",";
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleaned[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field.trim());
+      field = "";
+    } else if (ch === "\r") {
+      if (cleaned[i + 1] === "\n") {
+        i += 1;
+      }
+      row.push(field.trim());
+      field = "";
+      if (row.some((cell) => cell.length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+    } else if (ch === "\n") {
+      row.push(field.trim());
+      field = "";
+      if (row.some((cell) => cell.length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+
+  row.push(field.trim());
+  if (row.some((cell) => cell.length > 0)) {
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** 解码本地 CSV/TSV 字节流：优先严格 UTF-8，失败时回退 GB18030/GBK，并剥离前导 BOM。 */
+export function decodeCsvBytes(bytes: ArrayBuffer | Uint8Array): string {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(u8);
+  } catch {
+    decoded = new TextDecoder("gb18030").decode(u8);
+  }
+  return decoded.replace(/^\uFEFF/, "");
+}
+
+/** 读取本地 CSV/TSV 文件文本（自动兼容 UTF-8 与 Windows Excel GBK/GB18030 编码）。 */
+export async function readCsvFileText(file: Blob): Promise<string> {
+  if (typeof file.arrayBuffer === "function") {
+    return decodeCsvBytes(await file.arrayBuffer());
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(decodeCsvBytes(reader.result));
+      } else if (typeof reader.result === "string") {
+        resolve(reader.result.replace(/^\uFEFF/, ""));
+      } else {
+        reject(new Error("无法读取文件内容"));
+      }
+    };
+    reader.onerror = () => {
+      reject(reader.error ?? new Error("无法读取文件内容"));
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function triggerCsvBlobDownload(filename: string, csvBody: string): void {
   if (typeof document === "undefined" || typeof URL === "undefined") return;
-  const csvBody = buildSafeCsv(headers, rows);
   const blob = new Blob([`\uFEFF${csvBody}`], {
     type: "text/csv;charset=utf-8",
   });
@@ -136,4 +237,19 @@ export function downloadCsvFile(
       revoke();
     }
   }
+}
+
+export function downloadRawCsvTemplate(
+  filename: string,
+  csvContent: string,
+): void {
+  triggerCsvBlobDownload(filename, csvContent.replace(/^\uFEFF/, ""));
+}
+
+export function downloadCsvFile(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<unknown>>,
+): void {
+  triggerCsvBlobDownload(filename, buildSafeCsv(headers, rows));
 }
