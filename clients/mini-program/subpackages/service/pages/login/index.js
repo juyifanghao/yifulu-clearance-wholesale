@@ -11,17 +11,57 @@ function resolveLoginSubtitle(wholesaleEnabled, clearanceEnabled) {
   return "企业自营批采商城 · 含 13% 数电专票";
 }
 
+function navigatePostLogin(redirectUrl, allowNavigateBack) {
+  if (redirectUrl) {
+    const target = ui.normalizeRoute(redirectUrl);
+    if (api.isTabPage(target)) {
+      const clean = target.split("?")[0];
+      if (target.includes("?")) {
+        ui.setTabIntent(clean, ui.routes.parseQueryString(target.split("?")[1]));
+      }
+      wx.switchTab({ url: clean });
+      return;
+    }
+    wx.redirectTo({
+      url: target,
+      fail: () => wx.switchTab({ url: ROUTES.MINE }),
+    });
+    return;
+  }
+  if (allowNavigateBack && typeof wx.navigateBack === "function") {
+    wx.navigateBack();
+    return;
+  }
+  wx.switchTab({ url: ROUTES.MINE });
+}
+
+async function submitPasswordAuth(page, syncBack) {
+  if (!(await page.ensurePrivacyAgreed(syncBack ? "passwordRaw" : "password"))) return;
+  const login = String(page.data.login || "").trim();
+  const password = String(page.data.password || "");
+  if (!login || !password) {
+    page.setData({ error: "请输入采购账号与登录密码" });
+    return;
+  }
+  await ui.run(page, async () => {
+    const res = await ui.api.request("/api/auth/login", "POST", { login, password });
+    page.finishLogin(res, syncBack);
+    page.setData({ password: "" });
+  });
+}
+
 Page({
   data: {
     brandName: brand.brandName,
     legalEntityName: brand.legalEntityName,
-    supportPhone: brand.supportPhone,
     redirectUrl: "",
     wholesaleEnabled: true,
     clearanceEnabled: true,
     loginSubtitle: "源头批发 · 企业清仓",
 
     agreedPrivacy: false,
+    consentSheetOpen: false,
+    pendingLoginAction: "",
     showPasswordForm: false,
     login: "",
     password: "",
@@ -85,67 +125,68 @@ Page({
     this.setData(ui.form(e));
   },
 
-  finishLogin(res) {
+  finishLogin(res, syncBack) {
     if (!res || !res.token || !res.userId) {
       throw new Error("登录响应缺少有效会话凭证");
     }
-    api.setSession({ token: res.token, userId: res.userId });
+    ui.api.setSession({ token: res.token, userId: res.userId });
     ui.refreshCartBadge();
+    if (syncBack) {
+      navigatePostLogin(this.data.redirectUrl, true);
+      return;
+    }
     wx.showToast({ title: "登录成功", icon: "success" });
-
-    const target = this.data.redirectUrl
-      ? ui.normalizeRoute(this.data.redirectUrl)
-      : ROUTES.MINE;
     setTimeout(() => {
-      if (api.isTabPage(target)) {
-        const clean = target.split("?")[0];
-        if (target.includes("?")) {
-          ui.setTabIntent(clean, ui.routes.parseQueryString(target.split("?")[1]));
-        }
-        wx.switchTab({ url: clean });
-        return;
-      }
-      wx.redirectTo({
-        url: target,
-        fail: () => wx.switchTab({ url: ROUTES.MINE }),
-      });
+      navigatePostLogin(this.data.redirectUrl, false);
     }, 220);
   },
 
-  ensurePrivacyAgreed() {
+  openConsentSheet(action) {
+    this.setData({
+      consentSheetOpen: true,
+      pendingLoginAction: action || "wechat",
+      error: "",
+    });
+  },
+
+  onCancelConsent() {
+    this.setData({
+      consentSheetOpen: false,
+      pendingLoginAction: "",
+    });
+  },
+
+  onConsentVisibleChange(e) {
+    if ((!e || !e.detail || !e.detail.visible) && this.data.consentSheetOpen) {
+      this.onCancelConsent();
+    }
+  },
+
+  onConfirmConsentLogin() {
+    const action = this.data.pendingLoginAction || "wechat";
+    this.setData({
+      agreedPrivacy: true,
+      consentSheetOpen: false,
+      pendingLoginAction: "",
+      error: "",
+    });
+    if (action === "passwordRaw") {
+      return this.passwordLogin();
+    }
+    if (action === "password") {
+      return this.onPasswordLogin();
+    }
+    return this.onWechatLogin();
+  },
+
+  ensurePrivacyAgreed(action) {
     if (this.data.agreedPrivacy) return Promise.resolve(true);
-    if (typeof wx !== "undefined" && typeof wx.showModal === "function") {
-      return new Promise((resolve) => {
-        wx.showModal({
-          title: "隐私保护提示",
-          content:
-            "登录前请先阅读并同意《" +
-            this.data.brandName +
-            "隐私保护指引》与企业采购服务协议",
-          confirmText: "同意并登录",
-          cancelText: "暂不同意",
-          confirmColor: "#F35B14",
-          success: (res) => {
-            if (res && res.confirm) {
-              this.setData({ agreedPrivacy: true, error: "" });
-              resolve(true);
-              return;
-            }
-            resolve(false);
-          },
-          fail: () => resolve(false),
-        });
-      });
-    }
-    if (typeof wx !== "undefined" && typeof wx.showToast === "function") {
-      wx.showToast({ title: "请先阅读并勾选隐私保护指引", icon: "none" });
-    }
-    this.setData({ error: "请先阅读并勾选《隐私保护指引》后再登录" });
+    this.openConsentSheet(action || "wechat");
     return Promise.resolve(false);
   },
 
   async onWechatLogin() {
-    if (!(await this.ensurePrivacyAgreed())) return;
+    if (!(await this.ensurePrivacyAgreed("wechat"))) return;
     await ui.run(this, async () => {
       const code = await new Promise((resolve, reject) => {
         wx.login({
@@ -161,60 +202,17 @@ Page({
     });
   },
 
-  async passwordLogin() {
-    if (!(await this.ensurePrivacyAgreed())) return;
-    const login = String(this.data.login || "").trim();
-    const password = String(this.data.password || "");
-    if (!login || !password) {
-      this.setData({ error: "请输入采购账号与登录密码" });
-      return;
-    }
-    await ui.run(this, async () => {
-      const res = await ui.api.request("/api/auth/login", "POST", { login, password });
-      if (!res || !res.token || !res.userId) {
-        throw new Error("登录响应缺少有效会话凭证");
-      }
-      ui.api.setSession({ token: res.token, userId: res.userId });
-      this.setData({ password: "" });
-      ui.refreshCartBadge();
-      if (this.data.redirectUrl) {
-        const target = ui.normalizeRoute(this.data.redirectUrl);
-        if (api.isTabPage(target)) {
-          const clean = target.split("?")[0];
-          if (target.includes("?")) {
-            ui.setTabIntent(clean, ui.routes.parseQueryString(target.split("?")[1]));
-          }
-          wx.switchTab({ url: clean });
-        } else {
-          wx.redirectTo({
-            url: target,
-            fail: () => wx.switchTab({ url: ROUTES.MINE }),
-          });
-        }
-      } else if (typeof wx.navigateBack === "function") {
-        wx.navigateBack();
-      } else {
-        wx.switchTab({ url: ROUTES.MINE });
-      }
-    });
+  passwordLogin() {
+    return submitPasswordAuth(this, true);
   },
 
-  async onPasswordLogin() {
-    if (!(await this.ensurePrivacyAgreed())) return;
-    const login = String(this.data.login || "").trim();
-    const password = String(this.data.password || "");
-    if (!login || !password) {
-      this.setData({ error: "请输入采购账号与登录密码" });
-      return;
-    }
-    await ui.run(this, async () => {
-      const res = await ui.api.request("/api/auth/login", "POST", { login, password });
-      this.setData({ password: "" });
-      this.finishLogin(res);
-    });
+  onPasswordLogin() {
+    return submitPasswordAuth(this, false);
   },
 
   onGoHome() {
     wx.switchTab({ url: ROUTES.HOME });
   },
+
+  onStopProp() {},
 });

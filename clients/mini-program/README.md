@@ -11,7 +11,7 @@
   - `pages/category/index`（分类：双栏联动、场景/排序筛选、上拉分页）
   - `pages/cart/index`（购物车：按店分组、跨款混批进度条、失效商品清理、报批单导出、`CART_TAB_INDEX === 2`）
   - `pages/orders/index`（订单中心：5 Tab、3 态待付款合并、防竞态分页保护、`#597` 退款冻结屏蔽提货码、`#641` 切号重置）
-  - `pages/mine/index`（我的：VIP 工作台、4 列看板、常购清单步长对齐复购 `frequentCart.js`、云端收藏、微信手机号可选绑定、PC 账密绑定/改密与注销）
+  - `pages/mine/index`（我的：企业会员工作台、核心数字看板、常购快补步长对齐复购 `frequentCart.js`、我的收藏半屏抽屉、2×4 服务宫格、电脑登录绑定/改密与注销）
 - **3 个按需加载分包**（`subpackages/`）：
   - `catalog` 分包：`pages/detail/index`（批发阶梯价节流滑块 + 清仓瑕疵锚点/子资产分摊/议价抽屉 + 店铺税票政策披露）、`pages/clearance/index`（企业清仓专场）、`pages/shop/index`（源头店铺主页与税票摘要）
   - `trade` 分包：`pages/checkout/index`（`POST /api/buyer/checkout-context` 云端结算上下文、重型清仓自提点白名单、防重锁单 `txRecovery.js`）、`pages/order/index`（支付倒计时、`< ¥2,000` 对公转账拦截、8 位提货码、物流轨迹、《采购确认单》）、`pages/approval/index`（`POST /api/buyer/approval-sheet` 采购预算报批单）
@@ -19,7 +19,7 @@
 - **公共组件与 WXS 引擎**：
   - `components/`：`custom-navbar`、`fly-cart-orb`、`jf-icon`（离线 SVG 图标）、`jf-price`、`jf-product-card`、`page-skeleton`、`seller-badge`、`state-panel`
   - `wxs/pricing.wxs`：视图层阶梯批价匹配、整数分汇总与下一阶梯立省计算
-  - `wxs/bargain.wxs`：整数折扣、省钱额与 `[22, 97]` 区间成交率计算
+  - `wxs/bargain.wxs`：整数折扣与比挂牌省钱额计算
   - `utils/routes.js`：统一路由常量、12 条旧平铺路径无损 `normalizeRoute` 映射、Tab 意图总线、10 宫格配置与商品兜底图解析
 
 ---

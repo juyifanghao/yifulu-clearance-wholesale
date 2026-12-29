@@ -1,5 +1,36 @@
+<template name="mineFreqRow">
+  <view class="mine-freq-item">
+    <image
+      class="mine-item-thumb shrink-0"
+      src="{{item.imageSrc || item.fallbackImg}}"
+      mode="aspectFill"
+      data-id="{{item.listingId}}"
+      binderror="onFrequentImgError"
+      bindtap="onOpenDetail"
+    />
+    <view class="flex-1 mine-item-body" data-id="{{item.listingId}}" bindtap="onOpenDetail">
+      <view class="flex-row mine-title-line">
+        <text class="{{item.sceneClass}}">{{item.sceneText}}</text>
+        <text class="mine-item-title ellipsis-1 flex-1">{{item.title}}</text>
+      </view>
+      <view wx:if="{{showMeta}}" class="mine-item-meta ellipsis-1">{{item.specSummaryText}}</view>
+      <view class="flex-row mine-price-row">
+        <jf-price intText="{{item.priceParts.int}}" decText="{{item.priceParts.dec}}" unit="{{item.unitText}}" size="sm" />
+        <text class="mine-last-qty tnum">上次 {{item.lastQty}}{{item.unitText}}</text>
+      </view>
+    </view>
+    <button
+      class="btn-soft-orange btn-sm shrink-0 mine-rebuy-btn"
+      hover-class="tap-scale"
+      disabled="{{busy || !item.purchasable}}"
+      data-id="{{item.listingId}}"
+      catchtap="onQuickRebuy"
+    >{{item.purchasable ? (showMeta ? '复购' : '再来' + item.lastQty + item.unitText) : (showMeta ? '不可售' : '暂不可售')}}</button>
+  </view>
+</template>
+
 <view class="page-shell mine-page">
-  <!-- 暖橙渐变企业 VIP 头部卡 -->
+  <!-- 暖橙渐变企业会员头部卡 -->
   <view class="mine-hero">
     <view class="mine-hero-glow"></view>
     <view class="mine-hero-row">
@@ -11,11 +42,16 @@
 
       <view wx:elif="{{loggedIn}}" class="flex-1 mine-hero-info">
         <view class="flex-row mine-name-row">
-          <text class="mine-hero-name ellipsis-1">{{accountText || "企业采购账号"}}</text>
-          <text class="mine-vip-pill">企业专享</text>
+          <text class="mine-hero-name ellipsis-1">{{accountDisplayName || "企业采购会员"}}</text>
+          <text class="mine-vip-pill">企业会员</text>
         </view>
-        <view wx:if="{{maskedPhone}}" class="mine-hero-sub tnum">已绑定手机 {{maskedPhone}} · 享13%专票直开</view>
-        <view wx:elif="{{!maskedPhone}}" class="mine-phone-row">
+        <view wx:if="{{maskedPhone || accountSubHandle}}" class="mine-hero-sub tnum ellipsis-1">
+          <text wx:if="{{accountSubHandle}}">账号 {{accountSubHandle}}</text>
+          <text wx:if="{{accountSubHandle && maskedPhone}}"> · </text>
+          <text wx:if="{{maskedPhone}}">{{maskedPhone}}</text>
+          <text wx:if="{{!accountSubHandle && maskedPhone}}"> · 支持13%专票直开</text>
+        </view>
+        <view wx:if="{{!maskedPhone}}" class="mine-phone-row">
           <view
             class="mine-phone-btn"
             hover-class="tap-fade"
@@ -37,7 +73,7 @@
 
   <view wx:if="{{error}}" class="jf-error-banner">{{error}}</view>
 
-  <!-- 4 列实时采购看板 -->
+  <!-- 核心采购数字看板（收藏收进看板，点击弹窗查看） -->
   <view class="jf-card mine-dash-card">
     <view class="mine-dash-grid tnum">
       <view class="mine-dash-cell" hover-class="tap-fade" data-target="PENDING_PAY" bindtap="onDashTap">
@@ -46,39 +82,30 @@
       </view>
       <view class="mine-dash-cell" hover-class="tap-fade" data-target="PENDING_RECEIVE" bindtap="onDashTap">
         <view class="mine-dash-num">{{dashboard.pendingReceivePickup}}</view>
-        <view class="mine-dash-label">待自提·收货</view>
+        <view class="mine-dash-label">待自提</view>
       </view>
-      <view class="mine-dash-cell" hover-class="tap-fade" data-target="QUOTES" bindtap="onDashTap">
+      <view wx:if="{{clearanceEnabled}}" class="mine-dash-cell" hover-class="tap-fade" data-target="QUOTES" bindtap="onDashTap">
         <view class="mine-dash-num mine-num-indigo">{{dashboard.pendingQuotesAppts}}</view>
-        <view class="mine-dash-label">议价·看货</view>
+        <view class="mine-dash-label">我的议价</view>
       </view>
       <view class="mine-dash-cell" hover-class="tap-fade" data-target="INVOICES" bindtap="onDashTap">
         <view class="mine-dash-num mine-num-emerald">{{dashboard.invoiceCount}}</view>
-        <view class="mine-dash-label">已开专票</view>
+        <view class="mine-dash-label">已开发票</view>
+      </view>
+      <view class="mine-dash-cell" hover-class="tap-fade" bindtap="onOpenFavoritesSheet">
+        <view class="mine-dash-num">{{favoriteItems.length}}</view>
+        <view class="mine-dash-label">我的收藏</view>
       </view>
     </view>
   </view>
 
-  <!-- 常购清单一键复购模块 -->
+  <!-- 常购快补（默认精简展示前 2 款，右上角展开全部） -->
   <view wx:if="{{loggedIn}}" class="jf-card mine-section-card">
-    <view class="jf-section-head">
-      <text class="jf-section-title">常购清单</text>
-      <view wx:if="{{clearanceEnabled}}" class="mine-filter-pills">
-        <text
-          class="mine-pill {{frequentScene === '' ? 'mine-pill-active' : ''}}"
-          data-scene=""
-          bindtap="onFrequentSceneTap"
-        >全部</text>
-        <text
-          class="mine-pill {{frequentScene === 'WHOLESALE' ? 'mine-pill-active' : ''}}"
-          data-scene="WHOLESALE"
-          bindtap="onFrequentSceneTap"
-        >批发</text>
-        <text
-          wx:if="{{clearanceEnabled}}" class="frequent-tab mine-pill {{frequentScene === 'CLEARANCE' ? 'mine-pill-active' : ''}}"
-          data-scene="CLEARANCE"
-          bindtap="onFrequentSceneTap"
-        >清仓</text>
+    <view class="jf-section-head mine-compact-head">
+      <text class="jf-section-title">常购快补</text>
+      <view class="mine-more-link" hover-class="tap-fade" bindtap="onOpenFrequentSheet">
+        <text>全部常购</text>
+        <t-icon name="chevron-right" size="26rpx" color="#8F959E" />
       </view>
     </view>
 
@@ -89,178 +116,72 @@
       <view class="mine-empty-link" data-url="{{emptyBrowseUrl}}" data-auth="0" bindtap="onNavService">{{emptyBrowseText}}</view>
     </view>
 
-    <view wx:elif="{{frequentItems.length}}" class="mine-freq-list">
-      <view wx:for="{{frequentItems}}" wx:key="listingId" class="mine-freq-item">
-        <image
-          class="mine-item-thumb shrink-0"
-          src="{{item.imageSrc || item.fallbackImg}}"
-          mode="aspectFill"
-          data-id="{{item.listingId}}"
-          binderror="onFrequentImgError"
-          bindtap="onOpenDetail"
-        />
-        <view class="flex-1 mine-item-body" data-id="{{item.listingId}}" bindtap="onOpenDetail">
-          <view class="flex-row mine-title-line">
-            <text class="{{item.sceneClass}}">{{item.sceneText}}</text>
-            <text class="mine-item-title ellipsis-1 flex-1">{{item.title}}</text>
-          </view>
-          <view class="mine-item-meta ellipsis-1">{{item.specSummaryText}}</view>
-          <view class="flex-between mine-item-foot">
-            <view class="flex-row mine-price-row">
-              <jf-price intText="{{item.priceParts.int}}" decText="{{item.priceParts.dec}}" unit="{{item.unitText}}" size="sm" />
-              <text class="mine-last-qty tnum">上次 {{item.lastQty}}{{item.unitText}}</text>
-            </view>
-          </view>
-        </view>
-        <button
-          class="btn-soft-orange btn-sm shrink-0 mine-rebuy-btn"
-          hover-class="tap-scale"
-          disabled="{{busy || !item.purchasable}}"
-          data-id="{{item.listingId}}"
-          catchtap="onQuickRebuy"
-        >{{item.purchasable ? '复购(' + item.lastQty + item.unitText + ')' : '暂不可售'}}</button>
-      </view>
+    <view wx:elif="{{frequentPreviewItems.length}}" class="mine-freq-list">
+      <block wx:for="{{frequentPreviewItems}}" wx:key="listingId">
+        <template is="mineFreqRow" data="{{item: item, busy: busy, showMeta: false}}" />
+      </block>
     </view>
   </view>
 
-  <!-- 我的云端收藏模块 -->
-  <view wx:if="{{loggedIn}}" class="jf-card mine-section-card">
-    <view class="jf-section-head">
-      <view class="flex-row mine-fav-head-row">
-        <text class="jf-section-title">云端收藏</text>
-        <text class="tag-outline tnum">{{favoriteItems.length}}</text>
-      </view>
-      <button
-        wx:if="{{favoriteStaleCount > 0}}"
-        class="btn-ghost btn-sm mine-clear-stale-btn"
-        disabled="{{busy}}"
-        bindtap="onClearStaleFavorites"
-      >清理失效({{favoriteStaleCount}})</button>
-    </view>
-
-    <view wx:if="{{favoriteError}}" class="text-3 mine-inline-msg">{{favoriteError}}</view>
-    <view wx:elif="{{favoriteLoading && !favoriteItems.length}}" class="text-3 mine-inline-loading">收藏列表加载中…</view>
-    <view wx:elif="{{!favoriteItems.length}}" class="mine-empty-inline">
-      <text class="text-3">暂无收藏商品</text>
-    </view>
-
-    <view wx:elif="{{favoriteItems.length}}" class="mine-fav-list">
-      <view wx:for="{{favoriteItems}}" wx:key="listingId" class="mine-fav-item {{!item.available ? 'mine-fav-stale' : ''}}">
-        <image
-          class="mine-fav-thumb shrink-0"
-          src="{{item.imageSrc || item.fallbackImg}}"
-          mode="aspectFill"
-          data-id="{{item.listingId}}"
-          binderror="onFavoriteImgError"
-          bindtap="onOpenDetail"
-        />
-        <view class="flex-1 mine-item-body" data-id="{{item.listingId}}" bindtap="onOpenDetail">
-          <view class="flex-row mine-title-line">
-            <text class="{{item.sceneClass}}">{{item.sceneText}}</text>
-            <text class="mine-item-title ellipsis-1 flex-1">{{item.title}}</text>
-          </view>
-          <view class="flex-row mine-fav-meta-row">
-            <text wx:if="{{item.available && item.priceText}}" class="mine-fav-price tnum">¥{{item.priceText}}/{{item.unitText}}</text>
-            <text wx:elif="{{!item.available}}" class="tag-outline">已失效/下架</text>
-            <text wx:if="{{item.shopName}}" class="text-3 ellipsis-1 mine-fav-shop">{{item.shopName}}</text>
-          </view>
+  <!-- 2×4 四字清爽采购服务宫格 -->
+  <view class="jf-card mine-service-card">
+    <view class="mine-menu-title">采购服务</view>
+    <view class="mine-grid-4">
+      <view class="mine-grid-cell" hover-class="tap-fade" data-url="/subpackages/service/pages/invoices/index" data-auth="1" bindtap="onNavService">
+        <view class="mine-grid-icon icon-box-emerald">
+          <t-icon name="bill" size="42rpx" color="#059669" />
         </view>
-        <button
-          class="btn-ghost btn-sm shrink-0 mine-unfav-btn"
-          disabled="{{busy}}"
-          data-id="{{item.listingId}}"
-          catchtap="onToggleFavorite"
-        >取消收藏</button>
+        <text class="mine-grid-label">发票管理</text>
       </view>
-    </view>
-  </view>
 
-  <!-- 企业采购服务功能矩阵 -->
-  <view class="jf-card mine-menu-card">
-    <view class="mine-menu-title">企业采购服务</view>
-
-    <view class="mine-menu-row" hover-class="tap-fade" data-url="/subpackages/trade/pages/approval/index" data-auth="1" bindtap="onNavService">
-      <view class="mine-menu-icon-box icon-box-orange">
-        <t-icon name="assignment" size="38rpx" color="#F35B14" />
-      </view>
-      <view class="flex-1">
-        <view class="mine-menu-label">导出《企业采购预算报批单》</view>
-      </view>
-      <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
-    </view>
-
-    <view class="mine-menu-row" hover-class="tap-fade" data-url="/subpackages/service/pages/invoices/index" data-auth="1" bindtap="onNavService">
-      <view class="mine-menu-icon-box icon-box-emerald">
-        <t-icon name="bill" size="38rpx" color="#059669" />
-      </view>
-      <view class="flex-1">
-        <view class="mine-menu-label">13% 增值税专票与抬头管理</view>
-      </view>
-      <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
-    </view>
-
-    <view class="mine-menu-row" hover-class="tap-fade" data-url="/subpackages/service/pages/addresses/index" data-auth="1" bindtap="onNavService">
-      <view class="mine-menu-icon-box icon-box-orange">
-        <t-icon name="location" size="38rpx" color="#F35B14" />
-      </view>
-      <view class="flex-1">
-        <view class="mine-menu-label">企业云端收货地址簿</view>
-      </view>
-      <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
-    </view>
-
-    <navigator wx:if="{{clearanceEnabled}}" class="quick-tool-item" url="/subpackages/service/pages/quotes/index">
-      <view class="mine-menu-row" hover-class="tap-fade">
-        <view class="mine-menu-icon-box icon-box-indigo">
-          <t-icon name="chat-bubble" size="38rpx" color="#4B44E0" />
+      <view class="mine-grid-cell" hover-class="tap-fade" data-url="/subpackages/service/pages/addresses/index" data-auth="1" bindtap="onNavService">
+        <view class="mine-grid-icon icon-box-orange">
+          <t-icon name="location" size="42rpx" color="#F35B14" />
         </view>
-        <view class="flex-1">
-          <view class="mine-menu-label">我的清仓议价与到仓看货</view>
+        <text class="mine-grid-label">收货地址</text>
+      </view>
+
+      <navigator wx:if="{{clearanceEnabled}}" class="quick-tool-item mine-grid-cell" url="/subpackages/service/pages/quotes/index" hover-class="tap-fade">
+        <view class="mine-grid-icon icon-box-indigo">
+          <t-icon name="chat-bubble" size="42rpx" color="#4B44E0" />
         </view>
-        <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
-      </view>
-    </navigator>
+        <text class="mine-grid-label">我的议价</text>
+      </navigator>
 
-    <view class="mine-menu-row" hover-class="tap-fade" data-url="/subpackages/service/pages/aftersales/index" data-auth="1" bindtap="onNavService">
-      <view class="mine-menu-icon-box icon-box-orange">
-        <t-icon name="service" size="38rpx" color="#F35B14" />
+      <view class="mine-grid-cell" hover-class="tap-fade" data-url="/subpackages/service/pages/aftersales/index" data-auth="1" bindtap="onNavService">
+        <view class="mine-grid-icon icon-box-amber">
+          <t-icon name="service" size="42rpx" color="#D97706" />
+        </view>
+        <text class="mine-grid-label">售后服务</text>
       </view>
-      <view class="flex-1">
-        <view class="mine-menu-label">售后与子资产部分退差</view>
-      </view>
-      <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
-    </view>
 
-    <view class="mine-menu-row" hover-class="tap-fade" bindtap="openSecurityModal">
-      <view class="mine-menu-icon-box icon-box-slate">
-        <t-icon name="lock-on" size="38rpx" color="#374151" />
+      <view class="mine-grid-cell" hover-class="tap-fade" data-url="/subpackages/trade/pages/approval/index" data-auth="1" bindtap="onNavService">
+        <view class="mine-grid-icon icon-box-orange">
+          <t-icon name="assignment" size="42rpx" color="#F35B14" />
+        </view>
+        <text class="mine-grid-label">采购报批</text>
       </view>
-      <view class="flex-1">
-        <view class="mine-menu-label">采购账号与密码设置</view>
-        <view class="mine-menu-desc">{{hasPcLogin ? '已绑定' : '未绑定'}}</view>
-      </view>
-      <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
-    </view>
 
-    <view class="mine-menu-row" hover-class="tap-fade" data-url="/subpackages/service/pages/privacy/index" data-auth="0" bindtap="onNavService">
-      <view class="mine-menu-icon-box icon-box-emerald">
-        <t-icon name="secured" size="38rpx" color="#059669" />
+      <view class="mine-grid-cell" hover-class="tap-fade" bindtap="openSecurityModal">
+        <view class="mine-grid-icon icon-box-slate">
+          <t-icon name="lock-on" size="42rpx" color="#334155" />
+        </view>
+        <text class="mine-grid-label">电脑登录</text>
       </view>
-      <view class="flex-1">
-        <view class="mine-menu-label">隐私协议与自营阳光保障</view>
-      </view>
-      <t-icon name="chevron-right" size="32rpx" color="#8F959E" />
-    </view>
 
-    <view class="mine-menu-row mine-menu-row-last" hover-class="tap-fade" bindtap="onCallSupport">
-      <view class="mine-menu-icon-box icon-box-orange">
-        <t-icon name="call" size="38rpx" color="#F35B14" />
+      <view class="mine-grid-cell" hover-class="tap-fade" data-url="/subpackages/service/pages/privacy/index" data-auth="0" bindtap="onNavService">
+        <view class="mine-grid-icon icon-box-emerald">
+          <t-icon name="secured" size="42rpx" color="#059669" />
+        </view>
+        <text class="mine-grid-label">隐私设置</text>
       </view>
-      <view class="flex-1">
-        <view class="mine-menu-label">自营企业采购热线</view>
-        <view class="mine-menu-desc">{{legalEntityName}}</view>
+
+      <view class="mine-grid-cell" hover-class="tap-fade" bindtap="onCallSupport">
+        <view class="mine-grid-icon icon-box-emerald">
+          <t-icon name="call" size="42rpx" color="#059669" />
+        </view>
+        <text class="mine-grid-label">联系客服</text>
       </view>
-      <text class="mine-hotline tnum">{{supportPhoneDisplay}}</text>
     </view>
   </view>
 
@@ -273,7 +194,132 @@
     <view class="tnum">自营客服热线 {{supportPhoneDisplay}}</view>
   </view>
 
-  <!-- 账号安全浮层抽屉（TDesign t-popup） -->
+  <!-- 全部常购半屏抽屉 -->
+  <t-popup
+    visible="{{frequentSheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onFrequentSheetVisibleChange"
+  >
+    <view class="mine-popup-sheet">
+      <view class="flex-between mine-sheet-head">
+        <view class="flex-row mine-fav-head-row">
+          <text class="jf-section-title">全部常购</text>
+          <text class="tag-outline tnum">{{frequentItems.length}}</text>
+        </view>
+        <view class="mine-sheet-close flex-center" hover-class="tap-fade" bindtap="onCloseFrequentSheet">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
+      </view>
+
+      <view wx:if="{{clearanceEnabled}}" class="mine-sheet-toolbar">
+        <view class="mine-filter-pills">
+          <text
+            class="mine-pill {{frequentScene === '' ? 'mine-pill-active' : ''}}"
+            data-scene=""
+            bindtap="onFrequentSceneTap"
+          >全部</text>
+          <text
+            class="mine-pill {{frequentScene === 'WHOLESALE' ? 'mine-pill-active' : ''}}"
+            data-scene="WHOLESALE"
+            bindtap="onFrequentSceneTap"
+          >批发</text>
+          <text
+            wx:if="{{clearanceEnabled}}"
+            class="frequent-tab mine-pill {{frequentScene === 'CLEARANCE' ? 'mine-pill-active' : ''}}"
+            data-scene="CLEARANCE"
+            bindtap="onFrequentSceneTap"
+          >清仓</text>
+        </view>
+        <button
+          wx:if="{{frequentItems.length > 0}}"
+          class="btn-soft-orange btn-sm mine-clear-stale-btn"
+          disabled="{{busy}}"
+          bindtap="quickAddAllFrequent"
+        >全部加车</button>
+      </view>
+
+      <scroll-view scroll-y="true" class="mine-sheet-scroll">
+        <view wx:if="{{frequentError}}" class="text-3 mine-inline-msg">{{frequentError}}</view>
+        <view wx:elif="{{frequentLoading && !frequentItems.length}}" class="text-3 mine-inline-loading">常购清单加载中…</view>
+        <view wx:elif="{{!frequentItems.length}}" class="mine-empty-inline">
+          <text class="text-3">暂无常购商品</text>
+        </view>
+        <view wx:else="" class="mine-freq-list">
+          <block wx:for="{{frequentItems}}" wx:key="listingId">
+            <template is="mineFreqRow" data="{{item: item, busy: busy, showMeta: true}}" />
+          </block>
+        </view>
+      </scroll-view>
+    </view>
+  </t-popup>
+
+  <!-- 我的收藏半屏抽屉 -->
+  <t-popup
+    visible="{{favoriteSheetOpen}}"
+    placement="bottom"
+    prevent-scroll-through="{{true}}"
+    close-on-overlay-click="{{true}}"
+    bindvisible-change="onFavoriteSheetVisibleChange"
+  >
+    <view class="mine-popup-sheet">
+      <view class="flex-between mine-sheet-head">
+        <view class="flex-row mine-fav-head-row">
+          <text class="jf-section-title">我的收藏</text>
+          <text class="tag-outline tnum">{{favoriteItems.length}}</text>
+          <button
+            wx:if="{{favoriteStaleCount > 0}}"
+            class="btn-ghost btn-sm mine-clear-stale-btn"
+            disabled="{{busy}}"
+            bindtap="onClearStaleFavorites"
+          >清理失效({{favoriteStaleCount}})</button>
+        </view>
+        <view class="mine-sheet-close flex-center" hover-class="tap-fade" bindtap="onCloseFavoritesSheet">
+          <t-icon name="close" size="34rpx" color="#59606C" />
+        </view>
+      </view>
+
+      <scroll-view scroll-y="true" class="mine-sheet-scroll">
+        <view wx:if="{{favoriteError}}" class="text-3 mine-inline-msg">{{favoriteError}}</view>
+        <view wx:elif="{{favoriteLoading && !favoriteItems.length}}" class="text-3 mine-inline-loading">收藏列表加载中…</view>
+        <view wx:elif="{{!favoriteItems.length}}" class="mine-empty-inline">
+          <text class="text-3">暂无收藏商品</text>
+        </view>
+        <view wx:else="" class="mine-fav-list">
+          <view wx:for="{{favoriteItems}}" wx:key="listingId" class="mine-fav-item {{!item.available ? 'mine-fav-stale' : ''}}">
+            <image
+              class="mine-fav-thumb shrink-0"
+              src="{{item.imageSrc || item.fallbackImg}}"
+              mode="aspectFill"
+              data-id="{{item.listingId}}"
+              binderror="onFavoriteImgError"
+              bindtap="onOpenDetail"
+            />
+            <view class="flex-1 mine-item-body" data-id="{{item.listingId}}" bindtap="onOpenDetail">
+              <view class="flex-row mine-title-line">
+                <text class="{{item.sceneClass}}">{{item.sceneText}}</text>
+                <text class="mine-item-title ellipsis-1 flex-1">{{item.title}}</text>
+              </view>
+              <view class="mine-fav-meta-col">
+                <text wx:if="{{item.available && item.priceText}}" class="mine-fav-price tnum">¥{{item.priceText}}/{{item.unitText}}</text>
+                <text wx:elif="{{!item.available}}" class="tag-outline">已失效/下架</text>
+                <text wx:if="{{item.shopName}}" class="text-3 ellipsis-1 mine-fav-shop">{{item.shopName}}</text>
+              </view>
+            </view>
+            <button
+              class="btn-ghost btn-sm shrink-0 mine-unfav-btn"
+              disabled="{{busy}}"
+              data-id="{{item.listingId}}"
+              catchtap="onToggleFavorite"
+            >取消收藏</button>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+  </t-popup>
+
+  <!-- 账号安全浮层抽屉（电脑登录绑定/改密 + 简化注销确认） -->
   <t-popup
     visible="{{securitySheetOpen}}"
     placement="bottom"
@@ -294,7 +340,7 @@
           class="mine-sec-tab {{securityTab === 'password' ? 'mine-sec-tab-active' : ''}}"
           data-tab="password"
           bindtap="onSwitchSecurityTab"
-        >{{pwdMode === 'change' ? '修改 PC 密码' : '设置 PC 登录密码'}}</view>
+        >{{pwdMode === 'change' ? '修改 PC 密码' : '设置电脑登录'}}</view>
         <view
           class="mine-sec-tab {{securityTab === 'delete' ? 'mine-sec-tab-active mine-sec-tab-danger' : ''}}"
           data-tab="delete"
@@ -309,55 +355,55 @@
           <button class="btn-soft-orange btn-sm" bindtap="openSecurityModal">重新加载</button>
         </view>
         <block wx:else="">
-        <view wx:if="{{pwdMode === 'bind'}}" class="jf-form-row">
-          <text class="jf-form-label">采购登录账号</text>
-          <input
-            class="jf-form-input"
-            placeholder="4-32位字母/数字/_.-"
-            data-field="pwdLogin"
-            value="{{pwdLogin}}"
-            bindinput="onFormInput"
-          />
-        </view>
-        <view wx:elif="{{pwdMode === 'change'}}" class="jf-form-row">
-          <text class="jf-form-label">当前密码</text>
-          <input
-            class="jf-form-input"
-            password="true"
-            placeholder="请输入当前密码"
-            data-field="pwdCurrent"
-            value="{{pwdCurrent}}"
-            bindinput="onFormInput"
-          />
-        </view>
-        <view class="jf-form-row">
-          <text class="jf-form-label">新密码</text>
-          <input
-            class="jf-form-input"
-            password="true"
-            placeholder="至少 8 位字符"
-            data-field="pwdNew"
-            value="{{pwdNew}}"
-            bindinput="onFormInput"
-          />
-        </view>
-        <view class="jf-form-row">
-          <text class="jf-form-label">确认新密码</text>
-          <input
-            class="jf-form-input"
-            password="true"
-            placeholder="再次输入新密码"
-            data-field="pwdConfirm"
-            value="{{pwdConfirm}}"
-            bindinput="onFormInput"
-          />
-        </view>
-        <view wx:if="{{pwdError || securityError}}" class="mine-inline-err">{{pwdError || securityError}}</view>
-        <button
-          class="btn-primary-orange btn-block mine-sheet-submit"
-          disabled="{{busy}}"
-          bindtap="onSubmitPassword"
-        >{{pwdMode === 'change' ? '保存新密码' : '绑定 PC 登录凭证'}}</button>
+          <view wx:if="{{pwdMode === 'bind'}}" class="jf-form-row">
+            <text class="jf-form-label">采购登录账号</text>
+            <input
+              class="jf-form-input"
+              placeholder="4-32位字母/数字/_.-"
+              data-field="pwdLogin"
+              value="{{pwdLogin}}"
+              bindinput="onFormInput"
+            />
+          </view>
+          <view wx:elif="{{pwdMode === 'change'}}" class="jf-form-row">
+            <text class="jf-form-label">当前密码</text>
+            <input
+              class="jf-form-input"
+              password="true"
+              placeholder="请输入当前密码"
+              data-field="pwdCurrent"
+              value="{{pwdCurrent}}"
+              bindinput="onFormInput"
+            />
+          </view>
+          <view class="jf-form-row">
+            <text class="jf-form-label">新密码</text>
+            <input
+              class="jf-form-input"
+              password="true"
+              placeholder="至少 8 位字符"
+              data-field="pwdNew"
+              value="{{pwdNew}}"
+              bindinput="onFormInput"
+            />
+          </view>
+          <view class="jf-form-row">
+            <text class="jf-form-label">确认新密码</text>
+            <input
+              class="jf-form-input"
+              password="true"
+              placeholder="再次输入新密码"
+              data-field="pwdConfirm"
+              value="{{pwdConfirm}}"
+              bindinput="onFormInput"
+            />
+          </view>
+          <view wx:if="{{pwdError || securityError}}" class="mine-inline-err">{{pwdError || securityError}}</view>
+          <button
+            class="btn-primary-orange btn-block mine-sheet-submit"
+            disabled="{{busy}}"
+            bindtap="onSubmitPassword"
+          >{{pwdMode === 'change' ? '保存新密码' : '保存登录设置'}}</button>
         </block>
       </view>
 
@@ -365,18 +411,8 @@
         <view class="mine-danger-box">
           <view class="font-bold mine-danger-title">注销不可逆，请谨慎操作</view>
           <view class="mine-danger-desc">
-            注销后账号与登录凭证将永久失效。如仍有未完结订单、进行中售后或待红冲发票，系统将阻止注销以保障账税安全。
+            注销后账号与登录凭证将永久失效。如仍有未完结订单、进行中售后或待处理发票，系统将阻止注销以保障资金与开票安全。
           </view>
-        </view>
-        <view class="jf-form-row">
-          <text class="jf-form-label">输入确认词</text>
-          <input
-            class="jf-form-input"
-            placeholder="请输入大写 DELETE"
-            data-field="deleteConfirmText"
-            value="{{deleteConfirmText}}"
-            bindinput="onFormInput"
-          />
         </view>
         <view wx:if="{{deleteError}}" class="mine-inline-err">{{deleteError}}</view>
         <button
@@ -384,7 +420,7 @@
           hover-class="tap-scale"
           disabled="{{busy}}"
           bindtap="onSubmitDeleteAccount"
-        >永久注销此采购账号</button>
+        >注销此采购账号</button>
       </view>
     </view>
   </t-popup>

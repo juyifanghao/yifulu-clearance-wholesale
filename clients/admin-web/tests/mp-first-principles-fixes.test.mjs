@@ -739,13 +739,13 @@ test("#586: deployment capability pruning for pure-wholesale and self-operated-o
     "utf8",
   );
   assert.ok(
-    accountWxml.includes(
-      'wx:if="{{clearanceEnabled}}" class="quick-tool-item" url="/subpackages/service/pages/quotes/index"',
+    /wx:if="\{\{clearanceEnabled\}\}"[^>]*url="\/subpackages\/service\/pages\/quotes\/index"/.test(
+      accountWxml,
     ),
   );
   assert.ok(
-    accountWxml.includes(
-      'wx:if="{{clearanceEnabled}}" class="frequent-tab',
+    /wx:if="\{\{clearanceEnabled\}\}"[\s\S]*?class="frequent-tab/.test(
+      accountWxml,
     ),
   );
   assert.ok(accountWxml.includes("欢迎来到{{brandName}}"));

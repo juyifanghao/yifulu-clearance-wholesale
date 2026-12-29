@@ -2,7 +2,7 @@
  * 售后单详情与时间线视图、订单退款池来源目标与商品可退行视图纯函数模块。
  */
 const {
-  label, money, shortId, snapshotImageId, snapshotThumb, state, timeText,
+  isInternalIdentifier, label, money, shortId, snapshotImageId, snapshotThumb, state, timeText,
 } = require("./format");
 const errors = require("./errors");
 const poolCap = require("./afterSalesPoolCap");
@@ -102,7 +102,11 @@ function extractClearanceTakeAllContext(o) {
         const quantity = Math.floor(Number(entry.quantity || 0));
         if (!assetRef || !Number.isFinite(quantity) || quantity <= 0) continue;
         const name =
-          typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : assetRef;
+          typeof entry.name === "string" && entry.name.trim()
+            ? entry.name.trim()
+            : isInternalIdentifier(assetRef)
+              ? "批内明细"
+              : assetRef;
         const unit =
           typeof entry.unit === "string" && entry.unit.trim() ? entry.unit.trim() : "件";
         assets.push({
@@ -112,7 +116,7 @@ function extractClearanceTakeAllContext(o) {
           name,
           quantity,
           unit,
-          label: assetRef + " · " + name + "（共 " + quantity + unit + "）",
+          label: name + "（共 " + quantity + unit + "）",
         });
       }
     }
@@ -245,8 +249,55 @@ function cleanTimelineNote(entry) {
   return raw;
 }
 
-/** 装饰售后单详情与倒序进度时间线。 @param {any} x */
-function decorateCase(x) {
+/**
+ * 从订单明细列表提取 `assetRef -> 中文名称` 映射，避免向买家裸露内部编码。
+ * @param {any[]} orders
+ * @returns {Record<string, string>}
+ */
+function buildAssetNameMapFromOrders(orders) {
+  /** @type {Record<string, string>} */
+  const map = Object.create(null);
+  for (const order of orders || []) {
+    if (!order || !Array.isArray(order.lines)) continue;
+    for (const line of order.lines) {
+      const snap = parseDisclosureSnapshotObject(line && line.disclosureSnapshot);
+      if (!snap || !Array.isArray(snap.assets)) continue;
+      for (const entry of snap.assets) {
+        if (!entry || typeof entry !== "object") continue;
+        const ref = typeof entry.assetRef === "string" ? entry.assetRef.trim() : "";
+        const name = typeof entry.name === "string" ? entry.name.trim() : "";
+        if (ref && name && !isInternalIdentifier(name)) {
+          map[ref] = name;
+        }
+      }
+    }
+  }
+  return map;
+}
+
+/**
+ * 解析单条索赔明细对买家友好的中文展示名。
+ * @param {any} claim
+ * @param {Record<string, string>} [assetNameMap]
+ * @returns {string}
+ */
+function resolveAssetClaimDisplayName(claim, assetNameMap) {
+  const c = claim || {};
+  const explicit = [c.assetName, c.name, c.title]
+    .map((v) => String(v || "").trim())
+    .find((v) => v && !isInternalIdentifier(v));
+  if (explicit) return explicit;
+  const ref = String(c.assetRef || "").trim();
+  const cleanRef = ref.replace(/^#/, "");
+  if (assetNameMap && (assetNameMap[ref] || assetNameMap[cleanRef])) {
+    return assetNameMap[ref] || assetNameMap[cleanRef];
+  }
+  if (ref && !isInternalIdentifier(ref)) return cleanRef;
+  return "受损商品明细";
+}
+
+/** 装饰售后单详情与倒序进度时间线。 @param {any} x @param {Record<string, string>} [assetNameMap] */
+function decorateCase(x, assetNameMap) {
   const totalCents = calcRefundCents(x);
   const freightCents =
     x && x.allocation && x.allocation.freightCents ? Number(x.allocation.freightCents) : 0;
@@ -263,6 +314,7 @@ function decorateCase(x) {
   const assetClaimsView = Array.isArray(x && x.assetClaims)
     ? x.assetClaims.map((claim) => ({
         assetRef: claim.assetRef || "",
+        displayName: resolveAssetClaimDisplayName(claim, assetNameMap),
         damagedQty: Number(claim.damagedQty || 0),
         amountText: money(Number(claim.agreedAmountCents || 0)),
       }))
@@ -586,25 +638,25 @@ function validateAndBuildOpenPayload(data) {
     let clearanceCtx = null;
     if (order) {
       if (order.scene !== "CLEARANCE") {
-        return { ok: false, error: "仅整批清仓订单支持部分子资产退赔" };
+        return { ok: false, error: "仅整批清仓订单支持部分破损退赔" };
       }
       clearanceCtx = extractClearanceTakeAllContext(order);
       if (!clearanceCtx.isTakeAllClearance) {
-        return { ok: false, error: "仅整批（TAKE_ALL）清仓订单支持部分子资产退赔" };
+        return { ok: false, error: "仅整批（TAKE_ALL）清仓订单支持部分破损退赔" };
       }
       if (!clearanceCtx.canPartialAssetReturn) {
         return {
           ok: false,
-          error: "整批清仓商品签收后且存在剩余可赔额度时方可发起部分子资产退赔",
+          error: "整批清仓商品签收后且存在剩余可赔额度时方可发起部分破损退赔",
         };
       }
     }
     const claims = Array.isArray(data.assetClaims) ? data.assetClaims : [];
     if (!claims.length) {
-      return { ok: false, error: "请至少添加 1 条受损子资产退赔明细" };
+      return { ok: false, error: "请至少选择 1 条受损明细" };
     }
     if (claims.length > 50) {
-      return { ok: false, error: "单次最多提交 50 条受损子资产退赔明细" };
+      return { ok: false, error: "单次最多提交 50 条受损明细" };
     }
 
     const knownAssets =
@@ -650,7 +702,7 @@ function validateAndBuildOpenPayload(data) {
     if (!eligibleLineIds.length) {
       return {
         ok: false,
-        error: "整批清仓商品签收后且存在剩余可赔额度时方可发起部分子资产退赔",
+        error: "整批清仓商品签收后且存在剩余可赔额度时方可发起部分破损退赔",
       };
     }
 
@@ -663,18 +715,18 @@ function validateAndBuildOpenPayload(data) {
 
     for (let idx = 0; idx < claims.length; idx += 1) {
       const item = claims[idx] || {};
-      const rowLabel = "第 " + (idx + 1) + " 条子资产明细";
+      const rowLabel = "第 " + (idx + 1) + " 条受损明细";
       const assetRef = String(item.assetRef || "").trim();
       if (!assetRef) {
-        return { ok: false, error: rowLabel + "请填写或选择受损子资产编号" };
+        return { ok: false, error: rowLabel + "请选择受损明细" };
       }
       if (assetRef.length > 80) {
-        return { ok: false, error: rowLabel + "子资产编号最多 80 个字符" };
+        return { ok: false, error: rowLabel + "明细编号最多 80 个字符" };
       }
       if (hasKnownAssets && !Object.prototype.hasOwnProperty.call(allowedQtyByRef, assetRef)) {
         return {
           ok: false,
-          error: rowLabel + "子资产编号「" + assetRef + "」不在当前清仓批次资产清单中",
+          error: rowLabel + "不在当前清仓批次明细清单中",
         };
       }
       const qtyRaw = String(item.damagedQty == null ? "" : item.damagedQty).trim();
@@ -690,9 +742,8 @@ function validateAndBuildOpenPayload(data) {
         return {
           ok: false,
           error:
-            "子资产「" +
-            assetRef +
-            "」累计受损数量（" +
+            rowLabel +
+            "累计受损数量（" +
             nextRefQty +
             "）超出批次清单上限（最多 " +
             allowedQtyByRef[assetRef] +
@@ -737,7 +788,7 @@ function validateAndBuildOpenPayload(data) {
       if (capCents !== undefined && requestedLineAmountsCents[lineId] > capCents) {
         return {
           ok: false,
-          error: "部分子资产退赔合计不能超过剩余可赔额度 ¥" + money(capCents),
+          error: "部分破损退赔合计不能超过剩余可赔额度 ¥" + money(capCents),
         };
       }
     }
@@ -745,7 +796,7 @@ function validateAndBuildOpenPayload(data) {
     if (!trimmedReason) return { ok: false, error: "请填写申请原因" };
     const effectiveReason = buildPartialAssetReturnReason(trimmedReason, claims);
     if (effectiveReason.length > 1000) {
-      return { ok: false, error: "申请原因与受损子资产说明合并后最多 1000 个字符" };
+      return { ok: false, error: "申请原因与受损明细说明合并后最多 1000 个字符" };
     }
     if (!data.evidenceIds || !data.evidenceIds.length) {
       return { ok: false, error: "请上传至少 1 张问题照片" };
@@ -857,6 +908,10 @@ module.exports = {
   createDefaultPartialAssetClaim,
   computePartialClaimsTotalText,
   buildPartialAssetReturnReason,
+  isInternalIdentifier,
+  isInternalAssetCode: isInternalIdentifier,
+  buildAssetNameMapFromOrders,
+  resolveAssetClaimDisplayName,
   calcRefundCents,
   cleanTimelineNote,
   decorateCase,

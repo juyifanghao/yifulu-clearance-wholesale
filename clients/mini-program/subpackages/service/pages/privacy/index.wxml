@@ -17,7 +17,7 @@
     <view class="pv-bullet">· 相册/拍照：仅用于售后破损实拍凭证、对公付款凭证上传；</view>
     <view class="pv-bullet">· 发票抬头：用于企业开票抬头保存与 13% 数电专票/普票核发。</view>
 
-    <view class="pv-sec-title">2. 账税与数据安全保护</view>
+    <view class="pv-sec-title">2. 开票与数据安全保护</view>
     <view class="pv-sec-text">
       所有交易订单、手机号、开票信息与银行账号均经过服务端传输加密与脱敏展示保护。我们承诺不会将您的企业采购数据出售或提供给无关第三方。
     </view>

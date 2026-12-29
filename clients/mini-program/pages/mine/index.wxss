@@ -182,11 +182,37 @@ button.mine-login-btn {
   margin-top: 8rpx;
   font-size: 22rpx;
   color: var(--text-2);
+  white-space: nowrap;
 }
 
-/* 常购与收藏卡片 */
+/* 常购快补与抽屉 */
 .mine-section-card {
   margin: 20rpx 24rpx 0;
+}
+
+.mine-compact-head {
+  margin-bottom: 10rpx;
+}
+
+.mine-more-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2rpx;
+  font-size: 23rpx;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.mine-sheet-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 14rpx;
+}
+
+.mine-sheet-scroll {
+  max-height: 58vh;
 }
 
 .mine-filter-pills {
@@ -275,13 +301,10 @@ button.mine-login-btn {
   color: var(--text-3);
 }
 
-.mine-item-foot {
-  margin-top: 8rpx;
-}
-
 .mine-price-row {
   gap: 8rpx;
   flex-wrap: wrap;
+  margin-top: 8rpx;
 }
 
 .mine-last-qty {
@@ -292,12 +315,6 @@ button.mine-login-btn {
   border-radius: 6rpx;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.mine-fav-price {
-  font-size: 26rpx;
-  font-weight: 700;
-  color: var(--red-price);
 }
 
 button.mine-rebuy-btn,
@@ -318,43 +335,59 @@ button.mine-clear-stale-btn {
   font-size: 22rpx;
 }
 
-/* 企业采购服务矩阵 */
-.mine-menu-card {
+/* 2×4 四字采购服务宫格 */
+.mine-service-card {
   margin: 20rpx 24rpx 0;
-  padding: 20rpx 24rpx 8rpx;
+  padding: 24rpx 16rpx 28rpx;
 }
 
 .mine-menu-title {
   font-size: 28rpx;
   font-weight: 700;
   color: var(--text-1);
-  margin-bottom: 8rpx;
+  padding: 0 8rpx;
+  margin-bottom: 20rpx;
 }
 
-.mine-menu-row {
+.mine-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 28rpx;
+  column-gap: 8rpx;
+}
+
+.mine-grid-cell {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 18rpx;
-  padding: 22rpx 0;
-  border-bottom: 1rpx solid var(--line);
+  justify-content: flex-start;
+  gap: 12rpx;
+  min-width: 0;
 }
 
-.mine-menu-row-last {
-  border-bottom: none;
-}
-
-.mine-menu-icon-box {
-  width: 64rpx;
-  height: 64rpx;
-  border-radius: 16rpx;
+.mine-grid-icon {
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 24rpx;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
+.mine-grid-label {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
 .icon-box-orange {
   background-color: var(--orange-light);
+}
+
+.icon-box-amber {
+  background-color: var(--amber-light);
 }
 
 .icon-box-emerald {
@@ -367,24 +400,6 @@ button.mine-clear-stale-btn {
 
 .icon-box-slate {
   background-color: var(--bg-input);
-}
-
-.mine-menu-label {
-  font-size: 28rpx;
-  font-weight: 600;
-  color: var(--text-1);
-}
-
-.mine-menu-desc {
-  margin-top: 4rpx;
-  font-size: 22rpx;
-  color: var(--text-3);
-}
-
-.mine-hotline {
-  font-size: 26rpx;
-  font-weight: 700;
-  color: var(--orange-main);
 }
 
 .mine-logout-wrap {
@@ -513,13 +528,26 @@ button.mine-danger-btn {
   gap: 10rpx;
 }
 
-.mine-fav-meta-row {
-  gap: 12rpx;
+.mine-fav-meta-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4rpx;
   margin-top: 8rpx;
+  min-width: 0;
+}
+
+.mine-fav-price {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--red-price);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mine-fav-shop {
   font-size: 22rpx;
+  max-width: 100%;
 }
 
 .mine-danger-title {

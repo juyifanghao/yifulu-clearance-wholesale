@@ -97,23 +97,42 @@
 .ord-card-head {
   padding-bottom: 14rpx;
   border-bottom: 1rpx solid var(--line);
+  gap: 12rpx;
+}
+
+.ord-head-left {
+  gap: 10rpx;
+  min-width: 0;
+  flex: 1;
 }
 
 .ord-no {
   font-size: 24rpx;
   color: var(--text-3);
+  white-space: nowrap;
 }
 
 .ord-state {
   font-size: 24rpx;
   font-weight: 700;
   color: var(--orange-main);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ord-state-ok {
   font-size: 24rpx;
   font-weight: 700;
   color: var(--emerald);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ord-quote-pending {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--indigo-btn);
+  white-space: nowrap;
 }
 
 .ord-card-body {
@@ -220,6 +239,7 @@ button.ord-copy-btn {
   font-size: 22rpx;
   color: var(--text-2);
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .ord-actions-row {
@@ -234,6 +254,8 @@ button.ord-copy-btn {
   min-height: 62rpx;
   height: 62rpx;
   padding: 0 26rpx;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 button.ord-btn-outline {
@@ -253,6 +275,8 @@ button.ord-btn-outline {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 button.ord-btn-outline::after {

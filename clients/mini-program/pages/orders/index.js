@@ -131,7 +131,7 @@ function decorateOrderRow(raw, invoiceByOrderId, pickupByOrderId) {
     state: o.state || "",
     stateText:
       hasIssuedInvoice && o.state === "COMPLETED"
-        ? "已签收 · 已开专票"
+        ? "已完成 · 已开票"
         : displayState,
     subStatusText: refinedActive,
     primaryAction,
@@ -424,10 +424,6 @@ Page({
     this.load(true);
   },
 
-  loadSummary() {
-    return this.loadHubBadges();
-  },
-
   loadHubBadges() {
     const api = ui.api;
     const s = api && typeof api.session === "function" ? api.session() : null;
@@ -493,10 +489,6 @@ Page({
 
   more() {
     return this.load(true);
-  },
-
-  loadOrders(more) {
-    return this.load(more);
   },
 
   async load(more) {

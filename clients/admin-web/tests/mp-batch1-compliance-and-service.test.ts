@@ -112,7 +112,7 @@ describe("Mini-Program Batch-1 compliance & service fixes", () => {
     expect(mineWxml).toContain('data-url="{{emptyBrowseUrl}}"');
     expect(mineWxml).toContain('bindtap="onNavService"');
     expect(mineWxml).toContain("管理收货地址与联系电话");
-    expect(mineWxml).toContain("采购账号与密码设置");
+    expect(mineWxml).toContain("电脑登录");
     expect(mineWxml).toContain("采购登录账号");
 
     expect(mineWxss).toContain("padding: 24rpx 28rpx 46rpx;");

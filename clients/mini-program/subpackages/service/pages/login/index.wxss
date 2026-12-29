@@ -159,9 +159,35 @@ button.lg-guest-btn {
   padding-right: 28rpx;
 }
 
-.lg-safe-note {
-  margin: 28rpx 32rpx 0;
-  font-size: 22rpx;
-  color: var(--text-3);
-  line-height: 1.7;
+.lg-consent-sheet {
+  padding: 36rpx 32rpx 48rpx;
+}
+
+.lg-consent-title {
+  font-size: 32rpx;
+  font-weight: 800;
+  color: var(--text-1);
+}
+
+.lg-consent-desc {
+  margin-top: 16rpx;
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.lg-consent-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20rpx;
+  margin-top: 32rpx;
+}
+
+button.lg-consent-btn {
+  width: 100%;
+  margin: 0;
+  height: 84rpx;
+  min-height: 84rpx;
+  font-size: 28rpx;
+  font-weight: 700;
 }

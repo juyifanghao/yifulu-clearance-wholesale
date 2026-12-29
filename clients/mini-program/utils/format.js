@@ -53,6 +53,64 @@ function accountLabel(raw) {
   if (s.length > 16) return s.slice(0, 8).toUpperCase();
   return s;
 }
+/**
+ * 判断标识是否形如内部系统编码或原始系统账号（如 DEMO-COMP-RACK-20、CHAIR-A、wx_001、usr_xxx）。
+ * @param {unknown} raw
+ * @returns {boolean}
+ */
+function isInternalIdentifier(raw) {
+  const s = String(raw || "").trim().replace(/^#/, "");
+  if (!s) return true;
+  if (/^买家\s+[0-9A-F]{4,}$/i.test(s)) return true;
+  if (/[\u4e00-\u9fff]/.test(s)) return false;
+  if (
+    /^(?:demo|test|sku|lot|ast|asset|comp|tmp|internal|user|usr|wx|deleted|buyer|ord|quo|afs|as|shp|pay|inv|mer|off|u)[-_]/i.test(
+      s,
+    )
+  ) {
+    return true;
+  }
+  if (/^[0-9a-f-]{12,}$/i.test(s) || /^\d{6,}$/.test(s)) return true;
+  if (/^[A-Z0-9][A-Z0-9_.-]{3,}$/.test(s)) return true;
+  return /^[A-Za-z0-9_.-]{16,}$/.test(s);
+}
+/**
+ * 解析会员中心头部友好展示名与副账号句柄，屏蔽内部系统编码。
+ * @param {any} profile
+ * @param {string} [rawLoginFallback]
+ * @param {string} [userIdShort]
+ * @returns {{ accountDisplayName: string, accountSubHandle: string }}
+ */
+function resolveMemberHeaderDisplay(profile, rawLoginFallback, userIdShort) {
+  const obj = profile && typeof profile === "object" ? profile : null;
+  const rawLogin = String((obj && obj.login) || rawLoginFallback || "").trim();
+  const friendly = (
+    obj
+      ? [obj.enterpriseName, obj.companyName, obj.shopName, obj.nickname, obj.displayName, obj.name]
+      : []
+  )
+    .map((v) => String(v || "").trim())
+    .find((v) => v && !isInternalIdentifier(v));
+  if (friendly) {
+    return {
+      accountDisplayName: friendly,
+      accountSubHandle:
+        rawLogin && rawLogin !== friendly && !rawLogin.startsWith("wx_") ? rawLogin : "",
+    };
+  }
+  if (rawLogin && !isInternalIdentifier(rawLogin)) {
+    return { accountDisplayName: rawLogin, accountSubHandle: "" };
+  }
+  return {
+    accountDisplayName: "企业采购会员",
+    accountSubHandle:
+      rawLogin && !rawLogin.startsWith("wx_")
+        ? rawLogin
+        : userIdShort
+          ? "ID " + userIdShort
+          : "",
+  };
+}
 function humanizeExplain(explain) {
   if (!explain) return "";
   return String(explain)
@@ -80,8 +138,8 @@ const labels = {
   PAID: "已支付",
   CAPTURED_EXCEPTION: "付款异常待退",
   REFUNDED_EXCEPTION: "异常付款已退回",
-  APPLIED: "待商家审核",
-  COUNTER_OFFERED: "商家已还价 · 待确认",
+  APPLIED: "待商家处理",
+  COUNTER_OFFERED: "待确认赔付",
   APPROVED: "退款处理中",
   REJECTED: "商家已驳回",
   DISPUTED: "客服复核中",
@@ -171,7 +229,7 @@ const enums = {
   aftersalesResolutionMode: {
     QUANTITY_REFUND: "按数量退货/退款",
     NEGOTIATED_COMPENSATION: "协商折价赔偿（不退货）",
-    PARTIAL_ASSET_RETURN: "部分子资产退回赔付",
+    PARTIAL_ASSET_RETURN: "部分破损退赔",
   },
   appointmentState: {
     REQUESTED: "待商家确认",
@@ -572,6 +630,8 @@ module.exports = {
   priceParts,
   shortId,
   accountLabel,
+  isInternalIdentifier,
+  resolveMemberHeaderDisplay,
   humanizeExplain,
   state,
   orderStateText,

@@ -139,11 +139,14 @@ function formatRemaining(iso, nowMs) {
 
 function decorateQuote(q, nowMs) {
   const v = resolveQuoteItemValidity(q, nowMs);
-  const totalCents = Number(q.goodsTotalCents || 0);
-  const qty = Math.max(1, Number(q.quantity || 1));
+  const rawTotal = Number(q.goodsTotalCents);
+  const totalCents = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 0;
+  const hasValidTotal = totalCents > 0;
   const listPriceCents = Number(
     (q._lot && q._lot.listPriceCents) || q.listPriceCents || 0,
   );
+  const savingsCents =
+    hasValidTotal && listPriceCents > totalCents ? listPriceCents - totalCents : 0;
   const targetPriceCents = Number(q.targetPriceCents || 0);
   const expiresText = q.expiresAt ? ui.timeText(q.expiresAt) : "";
   const countdownText =
@@ -160,8 +163,9 @@ function decorateQuote(q, nowMs) {
       q.lotTitle ||
       ("清仓批次 #" + ui.shortId(q.lotId)),
     saleModeText: ui.label("saleMode", q.saleMode) || "整批买断",
+    hasValidTotal,
+    savingsText: savingsCents > 0 ? ui.money(savingsCents) : "",
     totalText: ui.money(totalCents),
-    unitApproxText: totalCents > 0 ? ui.money(Math.round(totalCents / qty)) : "0.00",
     listPriceText: listPriceCents > 0 ? ui.money(listPriceCents) : "",
     targetPriceText: targetPriceCents > 0 ? ui.money(targetPriceCents) : "",
     createdText: ui.timeText(q.createdAt),
