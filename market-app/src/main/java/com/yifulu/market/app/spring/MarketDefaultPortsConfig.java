@@ -260,8 +260,10 @@ class MarketDefaultPortsConfig {
 
     @Bean
     @ConditionalOnMissingBean(WechatAccessTokenManager.class)
-    WechatAccessTokenManager defaultWechatAccessTokenManager(Clock clock) {
-        return new WechatAccessTokenManager(clock);
+    WechatAccessTokenManager defaultWechatAccessTokenManager(
+            Clock clock, ObjectProvider<WechatAccessTokenManager.TokenStore> tokenStoreProvider) {
+        WechatAccessTokenManager.TokenStore store = tokenStoreProvider.getIfAvailable();
+        return store != null ? new WechatAccessTokenManager(clock, store) : new WechatAccessTokenManager(clock);
     }
 
     @Bean
