@@ -242,6 +242,76 @@ class WechatAccessTokenManagerTest {
     }
 
     @Test
+    void forceRefreshFollowerNeverReceivesStaleTokenAcrossRepeatedWakeups() throws Exception {
+        var codec = new StrictJacksonJsonCodec();
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int iteration = 0; iteration < 50; iteration++) {
+                var clock = new MutableClock(Instant.parse("2026-12-23T04:00:00Z").plusSeconds(iteration));
+                var manager = new WechatAccessTokenManager(clock);
+                var nonForcedArrived = new CountDownLatch(1);
+                var releaseNonForced = new CountDownLatch(1);
+                var forceStarted = new CountDownLatch(1);
+                var forceThreadRef = new AtomicReference<Thread>();
+                var forceFlags = Collections.synchronizedList(new ArrayList<Boolean>());
+
+                Future<String> coldCaller = pool
+                        .submit(() -> manager.getAccessToken(APP_ID, APP_SECRET, codec, (url, body) -> {
+                            @SuppressWarnings("unchecked")
+                            var payload = (Map<String, Object>) codec.parse(body);
+                            forceFlags.add(Boolean.TRUE.equals(payload.get("force_refresh")));
+                            nonForcedArrived.countDown();
+                            try {
+                                assertTrue(releaseNonForced.await(5, TimeUnit.SECONDS));
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new AssertionError(e);
+                            }
+                            return new GatewayHttpResponse(200,
+                                    "{\"access_token\":\"tok_stale\",\"expires_in\":7200}");
+                        }));
+
+                assertTrue(nonForcedArrived.await(5, TimeUnit.SECONDS));
+                Future<String> forceCaller = pool.submit(() -> {
+                    forceThreadRef.set(Thread.currentThread());
+                    forceStarted.countDown();
+                    return manager.forceRefreshAccessToken(APP_ID, APP_SECRET, "tok_stale", codec, (url, body) -> {
+                        @SuppressWarnings("unchecked")
+                        var payload = (Map<String, Object>) codec.parse(body);
+                        forceFlags.add(Boolean.TRUE.equals(payload.get("force_refresh")));
+                        return new GatewayHttpResponse(200, "{\"access_token\":\"tok_fresh\",\"expires_in\":7200}");
+                    });
+                });
+
+                try {
+                    assertTrue(forceStarted.await(5, TimeUnit.SECONDS));
+                    Thread forceThread = forceThreadRef.get();
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    while (forceThread.getState() != Thread.State.WAITING
+                            && !forceCaller.isDone()
+                            && System.nanoTime() < deadline) {
+                        Thread.onSpinWait();
+                    }
+                    assertEquals(Thread.State.WAITING, forceThread.getState(),
+                            "iteration " + iteration + ": forceRefresh caller must wait on non-forced leader");
+                } finally {
+                    releaseNonForced.countDown();
+                }
+
+                assertEquals("tok_stale", coldCaller.get(5, TimeUnit.SECONDS),
+                        "iteration " + iteration + ": non-forced leader must return tok_stale");
+                assertEquals("tok_fresh", forceCaller.get(5, TimeUnit.SECONDS),
+                        "iteration " + iteration
+                                + ": forceRefresh follower must upgrade instead of returning tok_stale");
+                assertEquals(List.of(false, true), forceFlags,
+                        "iteration " + iteration + ": expected non-forced fetch followed by forced refresh");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void shippingAndSubscriptionAdaptersShareSingleCachedAndRefreshedToken() {
         var clock = new MutableClock(Instant.parse("2026-12-23T05:00:00Z"));
         var sharedManager = new WechatAccessTokenManager(clock);
