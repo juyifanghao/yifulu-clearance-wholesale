@@ -103,10 +103,17 @@ export async function runPlatformGovernanceAndRbac({
       .getByPlaceholder("输入成员账号编号")
       .fill(fixture.staffCandidate.userId);
 
-    // 选择角色下拉（默认若未选中则点选第一项静态平台角色）
+    // 选择角色下拉（默认若未选中则点选第一项静态平台角色；若为高危 ADMIN 则勾选 #770 二次确认）
     const roleSelect = bindDialog.locator(".ant-select").last();
     await roleSelect.click();
     await page.locator(".ant-select-item-option").first().click();
+
+    const adminConfirmCheckbox = bindDialog.getByRole("checkbox", {
+      name: /我已核对目标账号，确认授予系统管理员最高权限/,
+    });
+    if ((await adminConfirmCheckbox.count()) > 0) {
+      await adminConfirmCheckbox.check();
+    }
 
     const [bindResp] = await Promise.all([
       page.waitForResponse(

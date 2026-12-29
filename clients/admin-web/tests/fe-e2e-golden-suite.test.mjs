@@ -359,6 +359,39 @@ test("simulateServer enforces media publication gate, disabled category filterin
       body: { merchantId: fixture.merchant.id, code: code2 },
     });
     assert.equal(lookup2.willCompleteOrder, true, "Final remaining pickup package must complete order");
+
+    // 5. /api/portal/home & stateful cart.batchChange -> GET /api/cart
+    const portalHome = await apiRequest(sim.baseUrl, "GET", "/api/portal/home");
+    assert.ok(portalHome.dualChannels.wholesaleCount >= 1);
+    assert.ok(portalHome.dualChannels.clearanceCount >= 1);
+    assert.ok(Array.isArray(portalHome.kingkongCategories) && portalHome.kingkongCategories.length >= 1);
+
+    await apiCommand(
+      sim.baseUrl,
+      "cart.batchChange",
+      {
+        items: [
+          { listingId: fixture.skuB.listing.id, delta: 2, selected: true },
+          { listingId: fixture.skuA.listing.id, delta: 2, selected: false },
+        ],
+      },
+      fixture.buyer.token,
+    );
+    const cartAfterAdd = await apiRequest(sim.baseUrl, "GET", "/api/cart", {
+      token: fixture.buyer.token,
+    });
+    assert.equal(cartAfterAdd.items.length, 2);
+    assert.equal(cartAfterAdd.merchantGroups.length, 1);
+    assert.equal(cartAfterAdd.merchantGroups[0].selectedCount, 1);
+    const lineB = cartAfterAdd.merchantGroups[0].lines.find(
+      (l) => l.listingId === fixture.skuB.listing.id,
+    );
+    const lineA = cartAfterAdd.merchantGroups[0].lines.find(
+      (l) => l.listingId === fixture.skuA.listing.id,
+    );
+    assert.equal(lineB?.statusCode, "OK");
+    assert.ok((lineB?.available ?? 0) > 0);
+    assert.equal(lineA?.statusCode, "UNPUBLISHED");
   } finally {
     await sim.close();
   }
