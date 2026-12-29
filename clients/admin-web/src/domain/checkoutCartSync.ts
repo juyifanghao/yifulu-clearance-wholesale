@@ -33,9 +33,16 @@ export interface ReconciledCartCheckout {
   summaryText: string;
 }
 
+export type CheckoutTitleResolver =
+  | ((listingId: string) => string | undefined)
+  | Readonly<Record<string, string | undefined>>
+  | null
+  | undefined;
+
 export function formatCartCheckoutDiffEntry(
-  entry: CartCheckoutDiffEntry,
+  entry: CartCheckoutDiffEntry | null | undefined,
 ): string {
+  if (!entry) return "";
   switch (entry.kind) {
     case "REDUCED":
     case "INCREASED":
@@ -48,29 +55,55 @@ export function formatCartCheckoutDiffEntry(
 }
 
 export function reconcileCheckoutSelectionsWithCart(
-  prevSelections: ReadonlyArray<CheckoutSelectionLike>,
-  cartItems: ReadonlyArray<CartItemLike>,
-  resolveTitle: (listingId: string) => string | undefined = () => undefined,
+  prevSelections: ReadonlyArray<CheckoutSelectionLike> | null | undefined,
+  cartItems: ReadonlyArray<CartItemLike> | null | undefined,
+  resolveTitle?: CheckoutTitleResolver,
 ): ReconciledCartCheckout {
   const byListingId = new Map<string, CartItemLike>();
-  for (const item of cartItems) {
+  const items: ReadonlyArray<CartItemLike> = Array.isArray(cartItems)
+    ? cartItems
+    : [];
+  for (const item of items) {
     if (item && typeof item.listingId === "string" && item.listingId) {
       byListingId.set(item.listingId, item);
     }
   }
 
+  const lookupTitle = (listingId: string): string => {
+    const raw =
+      typeof resolveTitle === "function"
+        ? resolveTitle(listingId)
+        : resolveTitle &&
+            typeof resolveTitle === "object" &&
+            Object.prototype.hasOwnProperty.call(resolveTitle, listingId)
+          ? resolveTitle[listingId]
+          : undefined;
+    return (
+      (raw === undefined || raw === null ? "" : String(raw).trim()) ||
+      "结算商品"
+    );
+  };
+
+  const selections: ReadonlyArray<CheckoutSelectionLike> = Array.isArray(
+    prevSelections,
+  )
+    ? prevSelections
+    : [];
   const nextSelections: CheckoutSelectionLike[] = [];
   const changes: CartCheckoutDiffEntry[] = [];
 
-  for (const sel of prevSelections) {
+  for (const sel of selections) {
+    if (!sel || !sel.listingId) continue;
     const item = byListingId.get(sel.listingId);
-    const title = resolveTitle(sel.listingId)?.trim() || "结算商品";
-    if (!item || item.quantity <= 0) {
+    const title = lookupTitle(sel.listingId);
+    const prevQty = Number(sel.quantity) || 0;
+    const nextQty = item ? Number(item.quantity) || 0 : 0;
+    if (!item || nextQty <= 0) {
       changes.push({
         listingId: sel.listingId,
         title,
         kind: "REMOVED",
-        prevQuantity: sel.quantity,
+        prevQuantity: prevQty,
         nextQuantity: 0,
       });
       continue;
@@ -80,31 +113,31 @@ export function reconcileCheckoutSelectionsWithCart(
         listingId: sel.listingId,
         title,
         kind: "UNSELECTED",
-        prevQuantity: sel.quantity,
+        prevQuantity: prevQty,
         nextQuantity: 0,
       });
       continue;
     }
     nextSelections.push({
       listingId: sel.listingId,
-      quantity: item.quantity,
+      quantity: nextQty,
       quotationId: sel.quotationId || "",
     });
-    if (item.quantity < sel.quantity) {
+    if (nextQty < prevQty) {
       changes.push({
         listingId: sel.listingId,
         title,
         kind: "REDUCED",
-        prevQuantity: sel.quantity,
-        nextQuantity: item.quantity,
+        prevQuantity: prevQty,
+        nextQuantity: nextQty,
       });
-    } else if (item.quantity > sel.quantity) {
+    } else if (nextQty > prevQty) {
       changes.push({
         listingId: sel.listingId,
         title,
         kind: "INCREASED",
-        prevQuantity: sel.quantity,
-        nextQuantity: item.quantity,
+        prevQuantity: prevQty,
+        nextQuantity: nextQty,
       });
     }
   }
