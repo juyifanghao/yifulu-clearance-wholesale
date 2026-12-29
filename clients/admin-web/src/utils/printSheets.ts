@@ -1,7 +1,7 @@
 import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
 import { formatMoneyFromCents } from "../domain/money";
 import { BRAND } from "../generated/brand";
-import { downloadCsvFile } from "./csv";
+import { downloadCsvFile, parseDelimitedTable } from "./csv";
 
 function escapeHtml(raw: unknown): string {
   return String(raw ?? "")
@@ -207,16 +207,10 @@ export interface ParsedWaybillCsvRow {
 
 /** 解析批量运单导入 CSV/TSV（支持“单号,快递公司,运单号”三列，自动跳过表头与空行）。 */
 export function parseBatchWaybillCsv(rawText: string): ParsedWaybillCsvRow[] {
-  const cleaned = rawText.replace(/^\uFEFF/, "");
-  const lines = cleaned.split(/\r?\n/);
+  const table = parseDelimitedTable(rawText);
   const rows: ParsedWaybillCsvRow[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const delimiter = line.includes("\t") ? "\t" : ",";
-    const cols = line
-      .split(delimiter)
-      .map((cell) => cell.trim().replace(/^"(.*)"$/, "$1").trim());
+  for (let i = 0; i < table.length; i += 1) {
+    const cols = table[i];
     if (cols.length < 3) continue;
     const firstLower = cols[0].toLowerCase();
     if (
