@@ -120,6 +120,31 @@ public final class CommandRequestMapper {
                 r.purchasePurpose(), r.disclosureAcknowledged(), r.confirmDuplicate());
     }
 
+    /**
+     * 对 9 条双契约命令的已解码请求 DTO 执行纯 Java 领域值对象构造校验（零额外 Jackson 往返）。
+     */
+    public static void validatePublishedDomainContract(Object requestDto) {
+        if (requestDto instanceof MerchantReviewRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof MerchantSellerTypeChangeRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof CategorySaveRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof ClearanceCreateRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof ClearanceReviseRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof WholesaleCreateRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof WholesaleReviseRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof RepriceRequestDTO r) {
+            from(r);
+        } else if (requestDto instanceof PreviewRequestDTO r) {
+            from(r);
+        }
+    }
+
     private static ClearanceLot.AssetLine from(AssetLineRequestDTO r) {
         if (r == null)
             return null;

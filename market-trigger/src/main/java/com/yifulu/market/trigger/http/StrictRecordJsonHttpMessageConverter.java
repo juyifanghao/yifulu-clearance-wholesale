@@ -15,6 +15,7 @@ import com.yifulu.market.api.dto.operations.DashboardResponseDTO;
 import com.yifulu.market.api.dto.operations.HealthResponseDTO;
 import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
 import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.trigger.CommandRequestMapper;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.ErrorCodeRegistry;
@@ -55,7 +56,6 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
             CatalogItemResponseDTO.SiblingSkuDTO.class,
             CartViewResponseDTO.CartLineDTO.class
     };
-    // shortcut: double-deserialization compatibility shim for 9 legacy Commands.* constructor error-order contracts; remove DUAL_CONTRACT_PUBLISHED_TYPES once nested field error ordering is unified in market-api request DTO validation (Wave 2 W2-B).
     private static final Map<Class<?>, Class<?>> DUAL_CONTRACT_PUBLISHED_TYPES = Map.of(
             MerchantReviewRequestDTO.class, Commands.MerchantReview.class,
             MerchantSellerTypeChangeRequestDTO.class, Commands.MerchantSellerTypeChange.class,
@@ -123,19 +123,19 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
         if (publishedType == null) {
             decoded = codec.decode(rawUtf8, clazz);
         } else {
-            Object fields = codec.parse(rawUtf8);
             try {
-                decoded = codec.convert(fields, clazz);
+                decoded = codec.decode(rawUtf8, clazz);
             } catch (BusinessException dtoError) {
-                // 9 条双类型命令的错误序保真：拒绝时按历史 publishedType 校验一次嵌套构造错误序，成功转换绝不放行。
-                codec.convert(fields, publishedType);
+                // 仅在 DTO 解码拒绝的慢路径按历史 publishedType 复核嵌套错误码优先级，正常请求零额外 Jackson 开销。
+                codec.decode(rawUtf8, publishedType);
                 throw dtoError;
             }
-            // 在 @Valid 之前先执行嵌套领域值对象构造校验，保持历史嵌套错误码（如 INVALID_ADDRESS / PRICE_MUST_BE_POSITIVE）零回归。
-            codec.convert(fields, publishedType);
         }
         if (decoded == null) {
             throw codecException("JSON_EXPECTED_OBJECT");
+        }
+        if (publishedType != null) {
+            CommandRequestMapper.validatePublishedDomainContract(decoded);
         }
         return decoded;
     }
