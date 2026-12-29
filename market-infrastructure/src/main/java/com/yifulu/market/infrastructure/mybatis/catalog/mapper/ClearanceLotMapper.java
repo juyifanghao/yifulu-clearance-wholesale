@@ -3,6 +3,7 @@ package com.yifulu.market.infrastructure.mybatis.catalog.mapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotAssetRow;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.ClearanceLotRow;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 
@@ -15,6 +16,11 @@ public interface ClearanceLotMapper {
             @Param("merchantId") String merchantId);
 
     List<ClearanceLotAssetRow> selectAssetsByLotId(@Param("lotId") String lotId);
+
+    /** 按商家 ID 与归一化大写资产编号集合批量查重（覆盖索引 {@code uk_clearance_asset_merchant_ref}）。 */
+    List<String> selectExistingNormalizedAssetRefs(
+            @Param("merchantId") String merchantId,
+            @Param("assetRefNorms") Collection<String> assetRefNorms);
 
     int insertLot(
             @Param("id") String id,

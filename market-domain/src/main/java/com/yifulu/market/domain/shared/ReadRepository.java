@@ -1,17 +1,21 @@
 package com.yifulu.market.domain.shared;
 
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -422,5 +426,89 @@ public interface ReadRepository {
     /** 检查商品是否存在任意历史交易订单行（命中 {@code ix_order_line_listing}，供 0 成交废品归档使用）。 */
     default boolean hasAnyOrderForListing(String listingId) {
         return false;
+    }
+
+    /**
+     * 按商家 ID 与归一化大写 SKU 集合批量查询已存在的批发 SKU（命中 {@code uk_wholesale_merchant_sku} 覆盖索引）。
+     */
+    default Set<String> findExistingNormalizedWholesaleSkus(String merchantId, Collection<String> normalizedSkus) {
+        if (merchantId == null || merchantId.isBlank() || normalizedSkus == null || normalizedSkus.isEmpty()) {
+            return Set.of();
+        }
+        var requested = new HashSet<String>(normalizedSkus.size());
+        for (String code : normalizedSkus) {
+            if (code != null && !code.isBlank()) {
+                requested.add(code.strip().toUpperCase(Locale.ROOT));
+            }
+        }
+        if (requested.isEmpty()) {
+            return Set.of();
+        }
+        var existing = new HashSet<String>();
+        String cursor = null;
+        while (true) {
+            List<WholesaleOffer> page = query(
+                    WholesaleOffer.class, new Repository.Query(null, merchantId, null, cursor, 500));
+            for (WholesaleOffer offer : page) {
+                String normalized = offer.skuCode().strip().toUpperCase(Locale.ROOT);
+                if (requested.contains(normalized)) {
+                    existing.add(normalized);
+                }
+            }
+            if (existing.size() == requested.size() || page.size() < 500) {
+                break;
+            }
+            String nextCursor = page.get(page.size() - 1).id();
+            if (nextCursor.equals(cursor)) {
+                break;
+            }
+            cursor = nextCursor;
+        }
+        return Set.copyOf(existing);
+    }
+
+    /**
+     * 按商家 ID 与归一化大写资产编号集合批量查询已存在的清仓物理资产编号（命中 {@code uk_clearance_asset_merchant_ref} 覆盖索引）。
+     */
+    default Set<String> findExistingNormalizedClearanceAssetRefs(
+            String merchantId, Collection<String> normalizedAssetRefs) {
+        if (merchantId == null
+                || merchantId.isBlank()
+                || normalizedAssetRefs == null
+                || normalizedAssetRefs.isEmpty()) {
+            return Set.of();
+        }
+        var requested = new HashSet<String>(normalizedAssetRefs.size());
+        for (String ref : normalizedAssetRefs) {
+            if (ref != null && !ref.isBlank()) {
+                requested.add(ref.strip().toUpperCase(Locale.ROOT));
+            }
+        }
+        if (requested.isEmpty()) {
+            return Set.of();
+        }
+        var existing = new HashSet<String>();
+        String cursor = null;
+        while (true) {
+            List<ClearanceLot> page = query(
+                    ClearanceLot.class, new Repository.Query(null, merchantId, null, cursor, 500));
+            for (ClearanceLot lot : page) {
+                for (ClearanceLot.AssetLine asset : lot.assets()) {
+                    String normalized = asset.assetRef().strip().toUpperCase(Locale.ROOT);
+                    if (requested.contains(normalized)) {
+                        existing.add(normalized);
+                    }
+                }
+            }
+            if (existing.size() == requested.size() || page.size() < 500) {
+                break;
+            }
+            String nextCursor = page.get(page.size() - 1).id();
+            if (nextCursor.equals(cursor)) {
+                break;
+            }
+            cursor = nextCursor;
+        }
+        return Set.copyOf(existing);
     }
 }

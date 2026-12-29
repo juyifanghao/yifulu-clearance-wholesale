@@ -59,7 +59,7 @@ class ExplainFixtureStatementParityTest {
         assertExactKeysAndBoundSql(coreStmts, coreParams);
         assertBuyerDashboardSqlForcesOwnerIndexes(coreStmts, coreParams);
 
-        // 3) Catalog & Inventory Mappers (27 explainable statements after ClearanceLot diff upgrade)
+        // 3) Catalog & Inventory Mappers (29 explainable statements after bulk-import covering-index dedup)
         SqlSessionFactory catalogFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                 stubDs, CatalogInventoryMappers.all());
         Map<String, MappedStatement> catalogStmts = explainableStatements(catalogFactory);
@@ -68,7 +68,7 @@ class ExplainFixtureStatementParityTest {
                 "inv_lot_001", "inv_lot_002", "inv_ws_001", "lot_001", "offer_001",
                 "mp_001", "lst_ws_001", "res_0001", "res_0002", NOW, NOW_UTC);
         Map<String, Object> catalogParams = CatalogInventoryMysqlFixture.buildExplainSampleParameters(catalogAnchor);
-        assertEquals(27, catalogStmts.size(), "Catalog/Inventory mappers must have exactly 27 explainable SQLs");
+        assertEquals(29, catalogStmts.size(), "Catalog/Inventory mappers must have exactly 29 explainable SQLs");
         assertExactKeysAndBoundSql(catalogStmts, catalogParams);
 
         // 4) Trade & Cart Mappers (Cart diff upgrade adds updateItem + deleteItem, removes deleteItemsByCartId)
