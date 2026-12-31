@@ -139,7 +139,7 @@
                COALESCE(SUM(refunded_cents), 0) AS total_refunded_cents
         FROM payment_order
         WHERE merchant_id = #{merchantId}
-          AND CAST(merchant_id AS BINARY) = CAST(#{merchantId} AS BINARY)
+          AND merchant_id COLLATE utf8mb4_bin = #{merchantId}
           AND state = #{state}
           AND paid_at &gt;= #{fromInclusive}
           AND paid_at &lt; #{toExclusive}
@@ -216,7 +216,7 @@
             claim_maker_received_at = #{claimMakerReceivedAt},
             updated_at = UTC_TIMESTAMP(3)
         WHERE id = #{id}
-          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND id COLLATE utf8mb4_bin = #{id}
           AND version = #{expectedVersion}
     </update>
 
@@ -240,9 +240,9 @@
             claim_maker_received_at = #{claimMakerReceivedAt},
             updated_at = UTC_TIMESTAMP(3)
         WHERE id = #{id}
-          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND id COLLATE utf8mb4_bin = #{id}
           AND version = #{expectedVersion}
-          AND (wx_out_trade_no IS NULL OR CAST(wx_out_trade_no AS BINARY) = CAST(#{wxOutTradeNo} AS BINARY))
+          AND (wx_out_trade_no IS NULL OR wx_out_trade_no COLLATE utf8mb4_bin = #{wxOutTradeNo})
     </update>
 
 </mapper>

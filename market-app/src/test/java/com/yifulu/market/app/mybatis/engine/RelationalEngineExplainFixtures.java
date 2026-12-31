@@ -85,6 +85,9 @@ public final class RelationalEngineExplainFixtures {
                     PreparedStatement insertPay = conn.prepareStatement(
                             "INSERT INTO payment_order (id, version, owner_id, merchant_id, order_id, channel, payee_ref, amount_cents, refunded_cents, state, paid_at)"
                                     + " VALUES (?, 0, ?, ?, ?, 'TEST', 'PAYEE-SEED', 1000, 0, ?, ?)");
+                    PreparedStatement insertRefund = conn.prepareStatement(
+                            "INSERT INTO refund_order (id, version, owner_id, merchant_id, order_id, payment_id, amount_cents, state, confirmed_at, requested_by, provider_refunded_at, settlement_channel, provider_status)"
+                                    + " VALUES (?, 0, ?, ?, ?, ?, 500, ?, ?, ?, ?, 'TEST', 'SUCCESS')");
                     PreparedStatement insertSupplier = conn.prepareStatement(
                             "INSERT INTO supplier (id, version, merchant_id, name, state)"
                                     + " VALUES (?, 0, ?, 'Seed Sup', 'ACTIVE')");
@@ -180,6 +183,17 @@ public final class RelationalEngineExplainFixtures {
                     insertPay.setObject(6, oldTime.minusHours(index));
                     insertPay.addBatch();
 
+                    insertRefund.setString(1, "ref_exp_" + index);
+                    insertRefund.setString(2, index % 4 == 0 ? anchorUserId : otherUser);
+                    insertRefund.setString(3, index % 10 == 0 ? anchorMerchantId : otherMerchant);
+                    insertRefund.setString(4, orderId);
+                    insertRefund.setString(5, "pay_exp_" + index);
+                    insertRefund.setString(6, index % 3 == 0 ? "REQUESTED" : "SUCCEEDED");
+                    insertRefund.setObject(7, oldTime.minusHours(index));
+                    insertRefund.setString(8, otherUser);
+                    insertRefund.setObject(9, index % 2 == 0 ? oldTime.minusHours(index) : null);
+                    insertRefund.addBatch();
+
                     String supplierId = "sup_exp_" + index;
                     insertSupplier.setString(1, supplierId);
                     insertSupplier.setString(2, otherMerchant);
@@ -263,6 +277,7 @@ public final class RelationalEngineExplainFixtures {
                 insertOrder.executeBatch();
                 insertOrderLine.executeBatch();
                 insertPay.executeBatch();
+                insertRefund.executeBatch();
                 insertVoucher.executeBatch();
                 insertSupplier.executeBatch();
                 insertDispatch.executeBatch();

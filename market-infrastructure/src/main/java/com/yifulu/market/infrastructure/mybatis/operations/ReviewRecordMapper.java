@@ -25,8 +25,9 @@ public interface ReviewRecordMapper {
             @Param("limit") int limit);
 
     /**
-     * 平台视角按时间+主键倒序执行审核快照复合游标分页查询（显式 {@code FORCE INDEX (PRIMARY)} 配合
-     * {@code id > ''} 保障 MySQL 稳定走主键 range 扫描，杜绝退化为全表扫描）。
+     * 平台视角按时间+主键倒序执行审核快照复合游标分页查询（按 {@code decision} 是否为空动态
+     * 命中 {@code ix_review_record_decision_time} 或 {@code ix_review_record_time} 范围扫描，
+     * 消除聚簇主键全扫与 filesort）。
      */
     List<ReviewRecordRow> selectAllKeyset(
             @Param("decision") String decision,

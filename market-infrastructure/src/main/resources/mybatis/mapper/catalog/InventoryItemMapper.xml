@@ -103,10 +103,10 @@
             resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow">
         SELECT
         <include refid="InventoryItemColumns"/>
-        FROM inventory_item
+        FROM inventory_item USE INDEX (ix_inv_merchant_available_id)
         WHERE merchant_id = #{merchantId}
-          AND (on_hand - reserved) &lt;= #{threshold}
-        ORDER BY (on_hand - reserved) ASC, id ASC
+          AND available_qty &lt;= #{threshold}
+        ORDER BY available_qty ASC, id ASC
         LIMIT #{limit}
     </select>
 

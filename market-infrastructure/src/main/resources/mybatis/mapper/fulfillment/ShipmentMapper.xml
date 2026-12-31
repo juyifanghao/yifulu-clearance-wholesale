@@ -136,7 +136,7 @@
     <select id="selectBySupplierAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
         SELECT
         <include refid="ShipmentColumns"/>
-        FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
+        FROM shipment USE INDEX (ix_shipment_supplier_updated_desc)
         WHERE supplier_id = #{supplierId}
         ORDER BY updated_at DESC, id DESC
         LIMIT #{limit}
@@ -145,9 +145,10 @@
     <select id="selectBySupplierAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
         SELECT
         <include refid="ShipmentColumns"/>
-        FROM shipment USE INDEX (ix_shipment_supplier_state_updated)
+        FROM shipment USE INDEX (ix_shipment_supplier_updated_desc)
         WHERE supplier_id = #{supplierId}
-          AND (updated_at &lt; #{cursorUpdatedAt} OR (updated_at = #{cursorUpdatedAt} AND id &lt; #{cursorId}))
+          AND updated_at &lt;= #{cursorUpdatedAt}
+          AND (updated_at &lt; #{cursorUpdatedAt} OR id &lt; #{cursorId})
         ORDER BY updated_at DESC, id DESC
         LIMIT #{limit}
     </select>
@@ -177,7 +178,7 @@
     <select id="selectByMerchantAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
         SELECT
         <include refid="ShipmentColumns"/>
-        FROM shipment USE INDEX (ix_shipment_merchant_state_created)
+        FROM shipment USE INDEX (ix_shipment_merchant_created)
         WHERE merchant_id = #{merchantId}
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
@@ -186,9 +187,10 @@
     <select id="selectByMerchantAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
         SELECT
         <include refid="ShipmentColumns"/>
-        FROM shipment USE INDEX (ix_shipment_merchant_state_created)
+        FROM shipment USE INDEX (ix_shipment_merchant_created)
         WHERE merchant_id = #{merchantId}
-          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
     </select>
@@ -218,7 +220,7 @@
     <select id="selectByOwnerAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
         SELECT
         <include refid="ShipmentColumns"/>
-        FROM shipment USE INDEX (ix_shipment_owner_state_created)
+        FROM shipment USE INDEX (ix_shipment_owner_created)
         WHERE owner_id = #{ownerId}
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
@@ -227,9 +229,10 @@
     <select id="selectByOwnerAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow">
         SELECT
         <include refid="ShipmentColumns"/>
-        FROM shipment USE INDEX (ix_shipment_owner_state_created)
+        FROM shipment USE INDEX (ix_shipment_owner_created)
         WHERE owner_id = #{ownerId}
-          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
     </select>

@@ -1,6 +1,6 @@
 # 透明关系型数据库基线与迁移（`db/migration-v2/`）
 
-本目录为“聚方好货（原易富路）B2B 平台”的唯一生产数据库迁移目录（`STORE_BACKEND=mysql-v2`，MySQL 8.0/8.4 InnoDB `utf8mb4`）。全库共 **44 张业务表**（`V1__baseline.sql` 建表 42 张，`V8__buyer_addresses_and_favorites.sql` 新增 2 张），后续通过 **`V2`–`V7` 与 `V9`–`V11` 零新增表 `ALTER TABLE` 增量迁移**向后兼容演进，全部 11 份脚本 SHA-256 锁定于 [db/migration.lock.json](../migration.lock.json)。
+本目录为“聚方好货（原易富路）B2B 平台”的唯一生产数据库迁移目录（`STORE_BACKEND=mysql-v2`，MySQL 8.0/8.4 InnoDB `utf8mb4`）。全库共 **44 张业务表**（`V1__baseline.sql` 建表 42 张，`V8__buyer_addresses_and_favorites.sql` 新增 2 张），后续通过 **`V2`–`V7` 与 `V9`–`V12` 零新增表 `ALTER TABLE` 增量迁移**向后兼容演进，全部 12 份脚本 SHA-256 锁定于 [db/migration.lock.json](../migration.lock.json)。
 
 ## 1. 设计核心原则
 
@@ -21,9 +21,9 @@
    - 备货时由 `SecureRandom` 生成随机 8 位数字码，密文写入 `shipment.pickup_code_enc`，SHA-256 摘要写入 `shipment.pickup_code_hash`，完全解绑 `PICKUP_SECRET`；
    - 门店核销命中复合索引 `ix_shipment_merchant_pickup (merchant_id, state, pickup_code_hash)` 执行 O(1) 点查，彻底消除全表扫描与轮换死锁。
 5. **前向增量不可变规范**：
-   - 全部已发布迁移（`V1`–`V11`）永久禁止篡改或回删列；所有新增业务字段与约束必须以新版本号 `V12+` 增量脚本前向追加，并通过 `tools/lock_migrations.py` 更新/校验 `db/migration.lock.json`。
+   - 全部已发布迁移（`V1`–`V12`）永久禁止篡改或回删列；所有新增业务字段与约束必须以新版本号 `V13+` 增量脚本前向追加，并通过 `tools/lock_migrations.py` 更新/校验 `db/migration.lock.json`。
 
-## 2. 迁移脚本清单（V1–V11 · 共 44 张业务表）
+## 2. 迁移脚本清单（V1–V12 · 共 44 张业务表）
 
 | 脚本 | 变更范围 | 核心内容与业务支撑 |
 |---|---|---|
@@ -38,6 +38,7 @@
 | [`V9__catalog_ngram_fulltext_search.sql`](V9__catalog_ngram_fulltext_search.sql) | 改表 4 张 | 零新增表，在 `wholesale_offer`、`clearance_lot`、`storefront`、`merchant` 建立 InnoDB `ngram FULLTEXT` 全文索引 |
 | [`V10__user_account_phone.sql`](V10__user_account_phone.sql) | 改表 1 张 | `user_account` 新增 `phone_enc`（AES-256-GCM 密文）与 `phone_bidx` 唯一盲索引，支撑微信小程序手机号绑定存储与回显（全库 PII 升至 7 表 7 列；注：`#813` 已从小程序 UI 移除收费 `getPhoneNumber` 按钮，后端保留 `V10` 加密列、接口与脱敏回显） |
 | [`V11__clearance_flaw_hotspots_and_asset_allocation.sql`](V11__clearance_flaw_hotspots_and_asset_allocation.sql) | 改表 2 张 | `clearance_lot` 新增 `flaw_hotspots_json` 清仓实拍瑕疵热点坐标；`clearance_lot_asset` 新增 `allocated_price_cents` 子资产净值分摊（整批分摊求和守恒） |
+| [`V12__perf_virtual_columns_and_covering_indexes.sql`](V12__perf_virtual_columns_and_covering_indexes.sql) | 改表 14 张 | 零新增表：`refund_order.effective_refunded_at` 与 `inventory_item.available_qty` VIRTUAL 虚拟生成列及覆盖索引、高频主表 `(updated_at DESC, id ASC)` 与 `*AllStates*` 无 `state` 排序索引、`review_record` 审核时间窗索引、公开目录类目/价格复合索引，并删除 4 处已被替代的冗余索引 |
 
 ## 3. 迁移托管与锁校验命令
 
