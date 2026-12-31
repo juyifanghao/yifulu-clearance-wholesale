@@ -256,7 +256,7 @@ def check_prod_compose_hygiene():
         'WECHAT_API_V3_KEY: "${WECHAT_API_V3_KEY:-}"',
         'read_only: true',
         'pids_limit: 256',
-        'JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}"',
+        'JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Xss512k -XX:+UseG1GC -XX:MaxGCPauseMillis=100}"',
         '/actuator/health/readiness',
         '127.0.0.1:${APP_PORT:-8080}:8080',
         '/app/runtime-data',

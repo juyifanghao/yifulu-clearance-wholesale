@@ -40,21 +40,28 @@ public final class TrustedProxyResolver {
     }
 
     public String resolveClientIp(String remoteAddr, Map<String, String> lowerCaseHeaders) {
+        if (lowerCaseHeaders == null || lowerCaseHeaders.isEmpty()) {
+            return resolveClientIp(remoteAddr, null, null);
+        }
+        return resolveClientIp(remoteAddr, lowerCaseHeaders.get("x-forwarded-for"), lowerCaseHeaders.get("x-real-ip"));
+    }
+
+    public String resolveClientIp(String remoteAddr, String xForwardedFor, String xRealIp) {
         if (remoteAddr == null || remoteAddr.isBlank()) {
             return "unknown";
         }
-        byte[] remoteBytes = parseIpBytes(remoteAddr.strip(), true);
-        String fallback = remoteBytes != null ? formatIp(remoteBytes) : remoteAddr.strip();
+        String trimmedRemote = remoteAddr.strip();
+        byte[] remoteBytes = parseIpBytes(trimmedRemote, true);
+        String fallback = remoteBytes != null ? formatIp(remoteBytes) : trimmedRemote;
         if (remoteBytes == null || !isTrusted(remoteBytes)) {
             return fallback;
         }
-        Map<String, String> headers = lowerCaseHeaders == null ? Map.of() : lowerCaseHeaders;
-        String xff = headers.get("x-forwarded-for");
-        if (xff != null && !xff.isBlank()) {
-            String[] parts = xff.split(",", -1);
+        if (xForwardedFor != null && !xForwardedFor.isBlank()) {
             byte[] leftMostValid = null;
-            for (int i = parts.length - 1; i >= 0; i--) {
-                String token = parts[i].strip();
+            int end = xForwardedFor.length();
+            while (true) {
+                int comma = xForwardedFor.lastIndexOf(',', end - 1);
+                String token = xForwardedFor.substring(comma + 1, end).strip();
                 byte[] candidate = parseIpBytes(token, false);
                 if (candidate == null) {
                     return fallback;
@@ -63,10 +70,13 @@ public final class TrustedProxyResolver {
                     return formatIp(candidate);
                 }
                 leftMostValid = candidate;
+                if (comma < 0) {
+                    break;
+                }
+                end = comma;
             }
             return leftMostValid != null ? formatIp(leftMostValid) : fallback;
         }
-        String xRealIp = headers.get("x-real-ip");
         if (xRealIp != null && !xRealIp.isBlank()) {
             byte[] candidate = parseIpBytes(xRealIp.strip(), false);
             return candidate != null ? formatIp(candidate) : fallback;
@@ -214,27 +224,41 @@ public final class TrustedProxyResolver {
     }
 
     private static byte[] parseIpv4(String s) {
-        if (s.isEmpty() || s.length() > 15) {
-            return null;
-        }
-        String[] parts = s.split("\\.", -1);
-        if (parts.length != 4) {
+        int len = s.length();
+        if (len < 7 || len > 15) {
             return null;
         }
         byte[] out = new byte[4];
+        int start = 0;
         for (int octetIndex = 0; octetIndex < 4; octetIndex++) {
-            String part = parts[octetIndex];
-            if (part.isEmpty() || part.length() > 3 || !allDigits(part)) {
+            int dot = octetIndex < 3 ? s.indexOf('.', start) : len;
+            if (dot < 0 || (octetIndex == 3 && s.indexOf('.', start) >= 0)) {
                 return null;
             }
-            if (part.length() > 1 && part.charAt(0) == '0') {
+            int partLen = dot - start;
+            if (partLen < 1 || partLen > 3) {
                 return null;
             }
-            int val = Integer.parseInt(part);
+            char first = s.charAt(start);
+            if (first < '0' || first > '9') {
+                return null;
+            }
+            if (partLen > 1 && first == '0') {
+                return null;
+            }
+            int val = first - '0';
+            for (int i = start + 1; i < dot; i++) {
+                char ch = s.charAt(i);
+                if (ch < '0' || ch > '9') {
+                    return null;
+                }
+                val = val * 10 + (ch - '0');
+            }
             if (val > 255) {
                 return null;
             }
             out[octetIndex] = (byte) val;
+            start = dot + 1;
         }
         return out;
     }

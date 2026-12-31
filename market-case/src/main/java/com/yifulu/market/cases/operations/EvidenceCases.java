@@ -26,6 +26,7 @@ import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.StorageObjectPurpose;
@@ -72,6 +73,13 @@ public class EvidenceCases {
                 String filename) implements EvidenceAccess {}
 
         record LocalBinary(Evidence evidence, byte[] bytes) implements EvidenceAccess {}
+
+        record LocalStream(
+                Evidence evidence,
+                java.util.function.Supplier<ObjectStorageAccessPort.ObjectByteStream> streamSupplier,
+                long contentLength)
+                implements
+                    EvidenceAccess {}
     }
 
     public EvidenceCases(CaseSupport caseSupport, ObjectStorageAccessPort objectStorage) {
@@ -120,8 +128,8 @@ public class EvidenceCases {
         var receipt = commandKernel.receiptIdentity(actor, CommandId.EVIDENCE_UPLOAD, key,
                 Map.of("hash", validated.checksum(), "purpose", purpose.name(), "mediaType", mediaType));
         KernelOutcomeScope.markTransactionEntered();
-        var prior = runtime.uow().transact(tx -> {
-            authorizeUpload(tx, actor, purpose);
+        var prior = runtime.uow().readOnly(tx -> {
+            authorizeUploadReadOnly(tx, actor, purpose);
             return commandKernel.priorResult(tx, receipt, Evidence.class);
         });
         if (prior.isPresent()) {
@@ -274,6 +282,17 @@ public class EvidenceCases {
             }
         } else {
             commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
+        }
+    }
+
+    private void authorizeUploadReadOnly(ReadRepository tx, Actor actor, EvidencePurpose purpose) {
+        authorization.user(tx, actor);
+        if (purpose.isWarehouseReceipt())
+            authorization.platformAny(tx, actor, Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
+        if (purpose.isInvoice()
+                && !authorization.hasPlatformAny(tx, actor, Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY))
+                && !hasInvoicingEnabledMerchantAuthority(tx, actor)) {
+            throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
     }
 
@@ -585,7 +604,15 @@ public class EvidenceCases {
                     attachment,
                     attachment ? evidence.id() + ".pdf" : null);
         }
-        return new EvidenceAccess.LocalBinary(evidence, readBlob(evidence));
+        long maxBytes = Math.max(evidence.sizeBytes(), MAX_PDF_FILE_BYTES);
+        return new EvidenceAccess.LocalStream(
+                evidence,
+                () -> objectStorage.openObjectStream(visibility, evidence.storageKey(), maxBytes),
+                evidence.sizeBytes());
+    }
+
+    public boolean supportsExternalUrlDelivery() {
+        return objectStorage.supportsExternalUrlDelivery();
     }
 
     /** 仅对公开商品图且已启用外部对象存储时返回公有 CDN URL；敏感凭证或本地模式恒返回空。 */

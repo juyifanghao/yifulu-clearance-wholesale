@@ -14,11 +14,23 @@ import java.nio.charset.StandardCharsets;
  * 供 Spring MVC {@code @RequestBody} 正常反序列化且绝不触发底层输入流二次读取。
  */
 public final class BoundedHttpServletRequestWrapper extends HttpServletRequestWrapper {
+    private static final byte[] EMPTY_BODY = new byte[0];
+
     private final byte[] body;
 
     public BoundedHttpServletRequestWrapper(HttpServletRequest request, byte[] boundedBody) {
+        this(request, boundedBody == null || boundedBody.length == 0 ? EMPTY_BODY : boundedBody.clone(), true);
+    }
+
+    private BoundedHttpServletRequestWrapper(HttpServletRequest request, byte[] ownedBody, boolean owned) {
         super(request);
-        this.body = boundedBody == null ? new byte[0] : boundedBody.clone();
+        this.body = ownedBody;
+    }
+
+    /** 包级零拷贝工厂：仅限调用方移交独占新分配数组所有权时使用，避免预检热路径二次克隆。 */
+    static BoundedHttpServletRequestWrapper wrapOwned(HttpServletRequest request, byte[] ownedBody) {
+        return new BoundedHttpServletRequestWrapper(
+                request, ownedBody == null || ownedBody.length == 0 ? EMPTY_BODY : ownedBody, true);
     }
 
     public byte[] bodyBytes() {

@@ -1,6 +1,12 @@
 server:
   port: ${PORT:8080}
   shutdown: graceful
+  tomcat:
+    threads:
+      max: 64
+      min-spare: 16
+    max-keep-alive-requests: 1000
+    accept-count: 200
   error:
     include-message: never
     include-stacktrace: never

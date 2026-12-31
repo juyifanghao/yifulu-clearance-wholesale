@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 纯 JDK 有界真 LRU 限流器：默认按桶独立加锁，上限 10,000 键且单键长度强制收敛 <= 160 字符，
@@ -31,13 +32,23 @@ public final class LruRateLimiter {
                 String bucketNamespace, String boundedKey, long nowMs, long windowMs, int maxFailures);
     }
 
+    private static final int MAX_EXPIRED_SCAN_PER_EVICT = 8;
+
     private final Clock clock;
     private final int maxEntries;
     private final String namespace;
     private final RateLimitBackend backend;
-    private final LinkedHashMap<String, Window> entries = new LinkedHashMap<>(128, 0.75f, true);
+    private final LinkedHashMap<String, Window> entries;
 
-    private record Window(long minute, int count) {}
+    private static final class Window {
+        long minute;
+        int count;
+
+        Window(long minute, int count) {
+            this.minute = minute;
+            this.count = count;
+        }
+    }
 
     public LruRateLimiter(Clock clock) {
         this(clock, DEFAULT_MAX_ENTRIES, null, null);
@@ -58,6 +69,12 @@ public final class LruRateLimiter {
         this.maxEntries = maxEntries;
         this.namespace = namespace;
         this.backend = backend;
+        this.entries = new LinkedHashMap<>(Math.min(128, maxEntries), 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Window> eldest) {
+                return size() > LruRateLimiter.this.maxEntries;
+            }
+        };
     }
 
     public void acquire(String rawKey, int maxPerMinute) {
@@ -81,17 +98,21 @@ public final class LruRateLimiter {
 
     private synchronized void acquireLocal(String key, long minute, int maxPerMinute) {
         Window existing = entries.get(key);
-        if (existing == null) {
-            evictIfNeeded(minute);
-            entries.put(key, new Window(minute, 1));
-            if (1 > maxPerMinute) {
+        if (existing != null) {
+            if (existing.minute == minute) {
+                existing.count++;
+            } else {
+                existing.minute = minute;
+                existing.count = 1;
+            }
+            if (existing.count > maxPerMinute) {
                 throw new BusinessException(CommonErrorCode.RATE_LIMITED);
             }
             return;
         }
-        int nextCount = existing.minute() == minute ? existing.count() + 1 : 1;
-        entries.put(key, new Window(minute, nextCount));
-        if (nextCount > maxPerMinute) {
+        evictExpiredHeadIfFull(minute);
+        entries.put(key, new Window(minute, 1));
+        if (1 > maxPerMinute) {
             throw new BusinessException(CommonErrorCode.RATE_LIMITED);
         }
     }
@@ -121,15 +142,19 @@ public final class LruRateLimiter {
         }
     }
 
-    private void evictIfNeeded(long currentMinute) {
+    private void evictExpiredHeadIfFull(long currentMinute) {
         if (entries.size() < maxEntries) {
             return;
         }
-        entries.entrySet().removeIf(e -> e.getValue().minute() < currentMinute);
-        var it = entries.keySet().iterator();
-        while (entries.size() >= maxEntries && it.hasNext()) {
-            it.next();
+        var it = entries.entrySet().iterator();
+        int scanned = 0;
+        while (it.hasNext() && scanned < MAX_EXPIRED_SCAN_PER_EVICT) {
+            Map.Entry<String, Window> head = it.next();
+            if (head.getValue().minute >= currentMinute) {
+                break;
+            }
             it.remove();
+            scanned++;
         }
     }
 
@@ -142,7 +167,7 @@ public final class LruRateLimiter {
         private final int maxEntries;
         private final String namespace;
         private final RateLimitBackend backend;
-        private final LinkedHashMap<String, List<AttemptSlot>> buckets = new LinkedHashMap<>(128, 0.75f, true);
+        private final LinkedHashMap<String, List<AttemptSlot>> buckets;
 
         private static final class AttemptSlot {
             final long timestampMs;
@@ -177,6 +202,12 @@ public final class LruRateLimiter {
             this.maxEntries = maxEntries;
             this.namespace = namespace;
             this.backend = backend;
+            this.buckets = new LinkedHashMap<>(Math.min(128, maxEntries), 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, List<AttemptSlot>> eldest) {
+                    return size() > SlidingFailureBucket.this.maxEntries;
+                }
+            };
         }
 
         public Permit reserve(String rawKey, int maxFailures) {
@@ -208,7 +239,7 @@ public final class LruRateLimiter {
                 if (maxFailures <= 0) {
                     throw new BusinessException(CommonErrorCode.RATE_LIMITED);
                 }
-                evictIfNeeded(nowMs);
+                evictExpiredHeadIfFull(nowMs);
                 list = new ArrayList<>(Math.min(maxFailures, 8));
                 buckets.put(key, list);
             }
@@ -230,18 +261,20 @@ public final class LruRateLimiter {
             }
         }
 
-        private void evictIfNeeded(long nowMs) {
+        private void evictExpiredHeadIfFull(long nowMs) {
             if (buckets.size() < maxEntries) {
                 return;
             }
-            buckets.entrySet().removeIf(e -> {
-                e.getValue().removeIf(slot -> nowMs - slot.timestampMs >= windowMs);
-                return e.getValue().isEmpty();
-            });
-            var it = buckets.keySet().iterator();
-            while (buckets.size() >= maxEntries && it.hasNext()) {
-                it.next();
+            var it = buckets.entrySet().iterator();
+            int scanned = 0;
+            while (it.hasNext() && scanned < MAX_EXPIRED_SCAN_PER_EVICT) {
+                List<AttemptSlot> slots = it.next().getValue();
+                slots.removeIf(slot -> nowMs - slot.timestampMs >= windowMs);
+                if (!slots.isEmpty()) {
+                    break;
+                }
                 it.remove();
+                scanned++;
             }
         }
     }

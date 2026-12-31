@@ -1,11 +1,20 @@
 package com.yifulu.market.types;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
 /** 传输/持久化边界，领域行为不调用 JSON。实现必须只实例化显式指定类型。 */
 public interface Codec {
     String encode(Object value);
     <T> T decode(String json, Class<T> type);
     Object parse(String json);
     <T> T convert(Object value, Class<T> type);
+
+    /** 直接将编码后的 UTF-8 JSON 写入输出流，避免中间 String/byte[] 堆拷贝。 */
+    default void encodeTo(Object value, OutputStream out) throws IOException {
+        out.write(encode(value).getBytes(StandardCharsets.UTF_8));
+    }
 
     /** 持久化快照解码入口：允许受控演进（忽略已废弃旧字段、执行 Upcaster、补齐新增原始类型默认值）。 */
     default <T> T decodeSnapshot(String json, Class<T> type) {

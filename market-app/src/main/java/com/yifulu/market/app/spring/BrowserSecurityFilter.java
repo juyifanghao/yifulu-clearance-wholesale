@@ -182,8 +182,34 @@ public final class BrowserSecurityFilter extends OncePerRequestFilter {
         response.setHeader("Referrer-Policy", "same-origin");
         response.setHeader("Content-Security-Policy", contentSecurityPolicy);
         String uri = request.getRequestURI();
-        if (uri.startsWith("/api/") || uri.equals("/actuator") || uri.startsWith("/actuator/"))
+        if ((uri.startsWith("/api/") && !isPublicMediaRequest(request, uri))
+                || uri.equals("/actuator")
+                || uri.startsWith("/actuator/"))
             response.setHeader("Cache-Control", "no-store");
         chain.doFilter(request, response);
+    }
+
+    private static boolean isPublicMediaRequest(HttpServletRequest request, String uri) {
+        String method = request.getMethod();
+        return ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))
+                && isPublicMediaPath(uri);
+    }
+
+    private static boolean isPublicMediaPath(String uri) {
+        if (uri == null) {
+            return false;
+        }
+        if (uri.startsWith("/api/media/")) {
+            int firstEnd = uri.indexOf('/', "/api/media/".length());
+            return firstEnd > "/api/media/".length()
+                    && firstEnd < uri.length() - 1
+                    && uri.indexOf('/', firstEnd + 1) < 0;
+        }
+        if (uri.startsWith("/api/shops/") && uri.endsWith("/logo")) {
+            int middleStart = "/api/shops/".length();
+            int middleEnd = uri.length() - "/logo".length();
+            return middleEnd > middleStart && uri.indexOf('/', middleStart) == middleEnd;
+        }
+        return false;
     }
 }

@@ -147,6 +147,8 @@ public class MarketOpenApiConfig {
             } else {
                 if (wrapDataEnvelope) {
                     wrapOkResponse(responses, false);
+                } else {
+                    normalizeBinaryResourceResponseSchema(handlerMethod, responses);
                 }
                 responses.putIfAbsent("default", errorApiResponse(
                         "ApiErrorResponseDTO",
@@ -302,6 +304,26 @@ public class MarketOpenApiConfig {
         return new ApiResponse()
                 .description(description)
                 .content(new Content().addMediaType(APPLICATION_JSON, new MediaType().schema(ref)));
+    }
+
+    private static void normalizeBinaryResourceResponseSchema(HandlerMethod handlerMethod, ApiResponses responses) {
+        Type unwrapped = unwrapResponseEntityType(
+                handlerMethod.getReturnType().getGenericParameterType(),
+                handlerMethod.getReturnType().getParameterType());
+        Class<?> rawClass = resolveRawClass(unwrapped);
+        if (rawClass == null || !Resource.class.isAssignableFrom(rawClass)) {
+            return;
+        }
+        ApiResponse ok = responses.get("200");
+        if (ok == null || ok.getContent() == null) {
+            return;
+        }
+        for (MediaType media : ok.getContent().values()) {
+            Schema<?> schema = media.getSchema();
+            if (schema != null && "string".equals(schema.getType()) && "binary".equals(schema.getFormat())) {
+                schema.setFormat("byte");
+            }
+        }
     }
 
     private static boolean shouldWrapAsDataEnvelope(HandlerMethod handlerMethod) {

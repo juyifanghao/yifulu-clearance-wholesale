@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -191,7 +192,7 @@ public class QueryResourceController {
     }
 
     @GetMapping("/api/order-media/{orderId}/{evidenceId}")
-    public ResponseEntity<byte[]> orderMedia(
+    public ResponseEntity<Resource> orderMedia(
             Actor actor,
             @PathVariable String orderId,
             @PathVariable String evidenceId,
@@ -204,7 +205,7 @@ public class QueryResourceController {
     }
 
     @GetMapping("/api/evidence/{id}")
-    public ResponseEntity<byte[]> evidence(Actor actor, @PathVariable String id, HttpServletRequest request) {
+    public ResponseEntity<Resource> evidence(Actor actor, @PathVariable String id, HttpServletRequest request) {
         var evidence = evidenceCases.authorizedEvidence(actor, id);
         return EvidenceResponseRenderer.render(
                 evidenceCases.resolveAccess(evidence, EvidenceResponseRenderer.acceptsWebp(request)),

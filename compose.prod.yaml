@@ -43,7 +43,7 @@ services:
         max-size: "50m"
         max-file: "5"
     environment:
-      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}"
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Xss512k -XX:+UseG1GC -XX:MaxGCPauseMillis=100}"
       LIVE_MODE: "true"
       STORE_BACKEND: "mysql-v2"
       FLYWAY_ENABLED: "${FLYWAY_ENABLED:-true}"

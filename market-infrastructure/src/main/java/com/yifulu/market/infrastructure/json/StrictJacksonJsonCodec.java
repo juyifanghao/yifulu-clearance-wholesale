@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.KeyDeserializer;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.SerializationConfig;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.SerializerProvider;
@@ -62,6 +63,7 @@ import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.OmitIfEmpty;
 import com.yifulu.market.types.OmitIfNull;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -78,6 +80,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 严格配置的原生 Jackson {@link ObjectMapper} 编解码器（零手写反射）。
@@ -103,14 +106,20 @@ public final class StrictJacksonJsonCodec implements Codec {
 
     private final ObjectMapper strictMapper;
     private final ObjectMapper snapshotMapper;
+    private final ObjectWriter streamingWriter;
+    private final Set<Class<?>> omittedNullTypes;
+    private final ConcurrentHashMap<List<Class<?>>, StrictJacksonJsonCodec> omittingNullCache = new ConcurrentHashMap<>();
 
     public StrictJacksonJsonCodec() {
-        this(DEFAULT_STRICT_MAPPER, DEFAULT_SNAPSHOT_MAPPER);
+        this(DEFAULT_STRICT_MAPPER, DEFAULT_SNAPSHOT_MAPPER, Set.of());
     }
 
-    private StrictJacksonJsonCodec(ObjectMapper strictMapper, ObjectMapper snapshotMapper) {
+    private StrictJacksonJsonCodec(
+            ObjectMapper strictMapper, ObjectMapper snapshotMapper, Set<Class<?>> omittedNullTypes) {
         this.strictMapper = Objects.requireNonNull(strictMapper, "strictMapper");
         this.snapshotMapper = Objects.requireNonNull(snapshotMapper, "snapshotMapper");
+        this.streamingWriter = this.strictMapper.writer().without(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
+        this.omittedNullTypes = omittedNullTypes;
     }
 
     /** 构造全新严格模式原生 Jackson {@link ObjectMapper}（可供需要独立定制 MixIn 的宿主复用）。 */
@@ -128,18 +137,40 @@ public final class StrictJacksonJsonCodec implements Codec {
         if (types == null || types.length == 0) {
             return this;
         }
-        ObjectMapper customized = strictMapper.copy();
+        var normalized = new ArrayList<Class<?>>(types.length);
+        boolean allAlreadyOmitted = true;
         for (Class<?> type : types) {
             if (type != null) {
-                customized.addMixIn(type, OmitNullFieldsMixIn.class);
+                normalized.add(type);
+                if (!omittedNullTypes.contains(type)) {
+                    allAlreadyOmitted = false;
+                }
             }
         }
-        return new StrictJacksonJsonCodec(customized, snapshotMapper);
+        if (normalized.isEmpty() || allAlreadyOmitted) {
+            return this;
+        }
+        List<Class<?>> cacheKey = List.copyOf(normalized);
+        return omittingNullCache.computeIfAbsent(cacheKey, key -> {
+            ObjectMapper customized = strictMapper.copy();
+            var combined = new HashSet<Class<?>>(omittedNullTypes);
+            for (Class<?> type : key) {
+                customized.addMixIn(type, OmitNullFieldsMixIn.class);
+                combined.add(type);
+            }
+            return new StrictJacksonJsonCodec(customized, snapshotMapper, Set.copyOf(combined));
+        });
     }
 
     @Override
     public String encode(Object value) {
         return writeJson(strictMapper, value);
+    }
+
+    @Override
+    public void encodeTo(Object value, OutputStream out) throws IOException {
+        Objects.requireNonNull(out, "out");
+        writeJsonTo(streamingWriter, value, out);
     }
 
     @Override
@@ -353,6 +384,24 @@ public final class StrictJacksonJsonCodec implements Codec {
     private static String writeJson(ObjectMapper mapper, Object value) {
         try {
             return mapper.writeValueAsString(value);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (JsonProcessingException ex) {
+            BusinessException direct = findBusinessException(ex);
+            if (direct != null) {
+                throw direct;
+            }
+            StreamConstraintsException constraint = findStreamConstraint(ex);
+            if (constraint != null) {
+                throw mapStreamConstraintError(constraint);
+            }
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static void writeJsonTo(ObjectWriter writer, Object value, OutputStream out) throws IOException {
+        try {
+            writer.writeValue(out, value);
         } catch (BusinessException ex) {
             throw ex;
         } catch (JsonProcessingException ex) {

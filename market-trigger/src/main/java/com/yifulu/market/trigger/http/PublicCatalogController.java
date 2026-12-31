@@ -16,6 +16,7 @@ import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
 import com.yifulu.market.trigger.HealthProbe;
@@ -188,15 +189,13 @@ public class PublicCatalogController {
     }
 
     @GetMapping("/api/shops/{merchantId}/logo")
-    public ResponseEntity<byte[]> shopLogo(@PathVariable String merchantId, HttpServletRequest request) {
+    public ResponseEntity<org.springframework.core.io.Resource> shopLogo(
+            @PathVariable String merchantId, HttpServletRequest request) {
         if (merchantId == null || merchantId.isBlank() || merchantId.contains("/")) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         var evidence = evidenceCases.publicShopLogoEvidence(merchantId);
-        return EvidenceResponseRenderer.render(
-                evidenceCases.resolveAccess(evidence, EvidenceResponseRenderer.acceptsWebp(request)),
-                "no-store",
-                false);
+        return renderPublicMedia(evidence, request);
     }
 
     @GetMapping("/api/catalog")
@@ -237,16 +236,30 @@ public class PublicCatalogController {
     }
 
     @GetMapping("/api/media/{listingId}/{evidenceId}")
-    public ResponseEntity<byte[]> publicMedia(
+    public ResponseEntity<org.springframework.core.io.Resource> publicMedia(
             @PathVariable String listingId, @PathVariable String evidenceId, HttpServletRequest request) {
         if (listingId == null || listingId.isEmpty() || evidenceId == null || evidenceId.isEmpty()) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         var evidence = evidenceCases.publicProductEvidence(listingId, evidenceId);
+        return renderPublicMedia(evidence, request);
+    }
+
+    private ResponseEntity<org.springframework.core.io.Resource> renderPublicMedia(
+            Evidence evidence, HttpServletRequest request) {
+        boolean acceptsWebp = EvidenceResponseRenderer.acceptsWebp(request);
+        boolean externalUrlDelivery = evidenceCases.supportsExternalUrlDelivery();
+        String etag = EvidenceResponseRenderer.strongEtag(evidence, externalUrlDelivery && acceptsWebp);
+        if (EvidenceResponseRenderer.matchesIfNoneMatch(request, etag)) {
+            return EvidenceResponseRenderer.renderNotModified(
+                    etag, EvidenceResponseRenderer.PUBLIC_MEDIA_CACHE_CONTROL, externalUrlDelivery);
+        }
         return EvidenceResponseRenderer.render(
-                evidenceCases.resolveAccess(evidence, EvidenceResponseRenderer.acceptsWebp(request)),
-                "no-store",
-                false);
+                evidenceCases.resolveAccess(evidence, acceptsWebp),
+                EvidenceResponseRenderer.PUBLIC_MEDIA_CACHE_CONTROL,
+                false,
+                etag,
+                externalUrlDelivery);
     }
 
     private static boolean safeCheck(BooleanSupplier supplier) {

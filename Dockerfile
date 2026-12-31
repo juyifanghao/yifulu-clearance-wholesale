@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp ${MAVEN_SETTINGS_ARG} -T 1C 
 FROM eclipse-temurin:17-jre AS runtime
 WORKDIR /app
 ENV PORT=8080 TZ=UTC LIVE_MODE=true STORE_BACKEND=mysql-v2 TEST_PAYMENTS_ENABLED=false WECHAT_PAY_SIMULATOR_ENABLED=false WECHAT_SHIPPING_SIMULATOR_ENABLED=false LOGISTICS_TRACKING_PROVIDER=NONE WAYBILL_PROVIDER=NONE
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Xss512k -XX:+UseG1GC -XX:MaxGCPauseMillis=100"
 RUN command -v curl >/dev/null \
     && groupadd --system --gid 10001 yifulu \
     && useradd --system --uid 10001 --gid yifulu --home-dir /app --shell /usr/sbin/nologin yifulu \

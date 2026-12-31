@@ -205,6 +205,54 @@ public interface ObjectStorageAccessPort {
     /** 按桶可见性分类读取对象完整字节；对象不存在时抛出 {@link CommonErrorCode#NOT_FOUND}。 */
     byte[] getObject(StorageVisibility visibility, String objectKey);
 
+    /**
+     * 领域层纯 JDK 字节流抽象（不引入 {@code java.io.*} 依赖），供本地单机模式流式读取对象并确保底层句柄可确定关闭。
+     */
+    interface ObjectByteStream extends AutoCloseable {
+        /** 读取至多 {@code length} 字节写入 {@code buffer[offset..offset+length)}，到达流尾返回 {@code -1}。 */
+        int read(byte[] buffer, int offset, int length);
+
+        @Override
+        void close();
+    }
+
+    /**
+     * 按桶可见性分类打开对象受控字节流并限制最大字节数，避免本地单机模式将大图整块读入 JVM 堆。
+     * 默认实现回退至 {@link #getObject(StorageVisibility, String)}。
+     */
+    default ObjectByteStream openObjectStream(StorageVisibility visibility, String objectKey, long maxBytes) {
+        if (maxBytes < 0L) {
+            throw new IllegalArgumentException("maxBytes must be >= 0");
+        }
+        byte[] bytes = getObject(visibility, objectKey);
+        if (bytes.length > maxBytes) {
+            throw new IllegalStateException("Object size exceeds maxBytes limit: " + bytes.length);
+        }
+        return new ObjectByteStream() {
+            private int pos;
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                Objects.checkFromIndexSize(offset, length, buffer.length);
+                if (length == 0) {
+                    return 0;
+                }
+                if (pos >= bytes.length) {
+                    return -1;
+                }
+                int count = Math.min(length, bytes.length - pos);
+                System.arraycopy(bytes, pos, buffer, offset, count);
+                pos += count;
+                return count;
+            }
+
+            @Override
+            public void close() {
+                pos = bytes.length;
+            }
+        };
+    }
+
     /** 按桶可见性分类幂等删除对象（对象不存在时视为成功）。 */
     void deleteObjectIfExists(StorageVisibility visibility, String objectKey);
 
