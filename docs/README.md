@@ -2,9 +2,9 @@
 
 > **阅读原则**：本仓库已以最新的**三页核心工程文档**（架构全景、本地开发与测试金字塔、生产部署与运维手册）作为技术权威单一事实源（Single Source of Truth），配合产品规划、领域基线及受自动化门禁锁定的 `docs/api/` 导出契约与 `docs/sdd/SDD-000`～`017` 专项规范。已被新版替代的早期架构/运维文档均在顶部加注 `历史快照 / 已被新版文档取代` 横幅并保留路径防断链，早期阶段归档位于 [docs/archive/](archive/README.md)。如旧文档与现行权威文档或源码冲突，一律以**本页列出的现行权威文档 + 实时源码与 OpenAPI 导出**为准。
 >
-> **当前实测基线（`main @ 618ad136`，2026-12-29）**：品牌已统一至**聚方好货**（单一事实源 [brand.config.json](../brand.config.json)，小程序正式 AppID `wxf04b0b4fd86b4a1c`，生产域名 `https://mall.juyifanghao.com`）· 七模块 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` 全仓 **41 份标准分域 XML**，0 `*SqlProvider` / 0 注解 SQL + `EXPLAIN` 门禁）· `db/migration-v2/V1__baseline.sql` + `V2–V11`（**44 张业务表**：V1 42 表 + V8 云端地址簿/收藏 2 表 + V9 `ngram FULLTEXT` 索引 + V10 用户手机号密文列 + V11 清仓瑕疵热点与资产分摊，后续演进自 `V12+` 起步；**3 类 7 表 7 列 PII 加密**）· `docs/api/openapi.json`（**88 个写命令 / 138 条路径 / 248 个 Schema**）· `market-trigger/http/` **18 个原生 `@RestController`** + `market-trigger/job/` **5 个调度组件**（4 个 `@Scheduled` + 1 个心跳组件）· React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` 双宿主物理隔离（**96 个测试文件**）+ **17 页旗舰版原生微信小程序**（TDesign `1.9.4`，5 主 Tab + 3 分包）。
+> **当前实测基线（`main @ 2b77ec87`，2026-12-31）**：品牌已统一至**聚方好货**（单一事实源 [brand.config.json](../brand.config.json)，小程序正式 AppID `wxf04b0b4fd86b4a1c`，生产域名 `https://mall.juyifanghao.com`）· 七模块 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` 全仓 **41 份标准分域 XML**，0 `*SqlProvider` / 0 注解 SQL + `EXPLAIN` 门禁）· `db/migration-v2/V1__baseline.sql` + `V2–V12`（**44 张业务表**：V1 42 表 + V8 云端地址簿/收藏 2 表 + V9 `ngram FULLTEXT` 索引 + V10 用户手机号密文列 + V11 清仓瑕疵热点与资产分摊 + V12 虚拟列与覆盖索引，后续演进自 `V13+` 起步；**3 类 7 表 7 列 PII 加密**）· `docs/api/openapi.json`（**88 个写命令 / 138 条路径 / 248 个 Schema**）· `market-trigger/http/` **18 个原生 `@RestController`** + `market-trigger/job/` **5 个调度组件**（4 个 `@Scheduled` + 1 个心跳组件）· React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` 双宿主物理隔离（**96 个测试文件**）+ **17 页旗舰版原生微信小程序**（TDesign `1.9.4`，5 主 Tab + 3 分包）。
 >
-> **工程与上线进度声明**：`#612`–`#835`（二期市场能力 `V2–V7`、P0 上线硬阻断 `#723` `c66d1ed0`、云端地址簿/收藏 `V8`、目录 `ngram FULLTEXT` 检索 `V9`、用户手机号密文列 `V10`、小程序旗舰 2.0 重构与 `V11` 后端 CQRS `#797`–`#801`、Web 四端 10 幕演练止血 `#802`–`#803`、正式域名/PNG 真机图标/品牌印章 Logo `#804`–`#807`、全仓微文案脱水 `#809`、PC 商城与小程序两轮精修 `#812`–`#822`（其中 **`#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮**，改为 `wx.login` 一点即登 + 地址簿维护联系电话，后端 `V10` 与 `POST /api/auth/wechat-phone` 保留）、技术债台账 `#823`、批量导品覆盖索引点查 `#824`、CSV RFC-4180 + GB18030 `#825`、Redisson 微信凭证共享与单飞竞态修复 `#826`/`#829`、Web 千行模块按职责拆分 `#827`/`#833`、最后 3 个 `*SqlProvider` 迁入标准 XML `#830`、双端共享规则单一 TS 源生成 `#831`、Redisson 分布式限流与防爆破 Lua 后端 `#832`、双契约单次解码快路径 `#834`、多工作树并行测试限流规范 `#835`）均已合入 `main`。**阿里云单机生产环境（`https://mall.juyifanghao.com`）已上线运行最新代码，真机微信小程序 `0.01 元` 微信支付 + 原路退款真钱闭环（`live / real funds`）、生产加密备份与隔离库恢复演练均已实测通过，小程序 `v1.0.3` 已上传微信后台**；当前仅待管局「小程序 ICP 备案」过审提审、老板书面签收 D1–D9 与录入首批真实商品即可正式营业。
+> **工程与上线进度声明**：`#612`–`#854`（二期市场能力 `V2–V7`、P0 上线硬阻断 `#723` `c66d1ed0`、云端地址簿/收藏 `V8`、目录 `ngram FULLTEXT` 检索 `V9`、用户手机号密文列 `V10`、小程序旗舰 2.0 重构与 `V11` 后端 CQRS `#797`–`#801`、Web 四端 10 幕演练止血 `#802`–`#803`、正式域名/PNG 真机图标/品牌印章 Logo `#804`–`#807`、全仓微文案脱水 `#809`、PC 商城与小程序两轮精修 `#812`–`#822`（其中 **`#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮**，改为 `wx.login` 一点即登 + 地址簿维护联系电话，后端 `V10` 与 `POST /api/auth/wechat-phone` 保留）、架构瘦身与分布式加固 `#823`–`#835`、全栈零资源性能优化 `#840`–`#850`（`V12` 虚拟列与覆盖索引、MyBatis 预编译 Record 映射、Caffeine+Redisson L1/L2 两级缓存及 Pub/Sub 失效总线）、`#851` `ws 8.23.4` 漏洞修复，以及 `#852`–`#854` 外层纯 JDK 手写组件工业库收口：`ExplainJsonParser` → Jackson、`StructuredJsonLogger` → `LogRedactor`、`LocalBlobStore` JUL 归零、`RestoreIntegrityVerifier` → `JSqlParser 5.4` + Jackson、`TrustedProxyResolver` → `seancfoley:ipaddress 5.6.2`、`LruRateLimiter` → `Bucket4j 8.24.0` + `Caffeine`）均已合入 `main`。**阿里云单机生产环境（`https://mall.juyifanghao.com`）已上线运行最新代码，真机微信小程序 `0.01 元` 微信支付 + 原路退款真钱闭环（`live / real funds`）、生产加密备份与隔离库恢复演练均已实测通过，小程序 `v1.0.3` 已上传微信后台**；当前仅待管局「小程序 ICP 备案」过审提审、老板书面签收 D1–D9 与录入首批真实商品即可正式营业。
 
 ---
 
@@ -13,7 +13,7 @@
 | 我想做什么 | 先看这 1～2 份权威文档 |
 |---|---|
 | **快速上手项目定位、模块结构与常用命令** | [仓库总览 README](../README.md) |
-| **理解七模块 DDD 架构、44 表基线（V1–V11）、真 CQRS、7 项 P0/P1 防线与三端前端架构** | [七模块 DDD 全景架构](architecture/01-ddd-7module-architecture.md) + [db/migration-v2/README.md](../db/migration-v2/README.md) |
+| **理解七模块 DDD 架构、44 表基线（V1–V12）、真 CQRS、7 项 P0/P1 防线与三端前端架构** | [七模块 DDD 全景架构](architecture/01-ddd-7module-architecture.md) + [db/migration-v2/README.md](../db/migration-v2/README.md) |
 | **配置本地环境、一键启动与执行三层测试金字塔 / OpenAPI 同步** | [本地开发与三层测试金字塔](development/01-local-dev-and-testing.md) |
 | **准备生产部署、环境变量核查、OSS 公私分桶、PII 轮换与日常运维** | [生产部署与运维手册](operations/01-production-deployment-and-runbook.md) + [微信接入与资金边界](微信接入与资金边界.md) |
 | **查询已上线的 88 个写命令与 138 条 HTTP 契约** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
@@ -29,7 +29,7 @@
 
 | # | 文档 | 职责与核心内容 |
 |---:|---|---|
-| 1 | **[architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md)** | **七模块 DDD 全景架构**：七模块编译边界与 39 条 ArchUnit 强守卫、44 表 `V1__baseline.sql` 与 `V2–V11` 增量演化及 ER 概览、3 类强敏感字段加密（7 表 7 列）、真 CQRS 投影与六大子表真 Diff 更新、7 项 P0/P1 并发与稳定性防线、Web 双宿主隔离与 17 页小程序统一架构 |
+| 1 | **[architecture/01-ddd-7module-architecture.md](architecture/01-ddd-7module-architecture.md)** | **七模块 DDD 全景架构**：七模块编译边界与 39 条 ArchUnit 强守卫、44 表 `V1__baseline.sql` 与 `V2–V12` 增量演化及 ER 概览、3 类强敏感字段加密（7 表 7 列）、真 CQRS 投影与六大子表真 Diff 更新、7 项 P0/P1 并发与稳定性防线、Web 双宿主隔离与 17 页小程序统一架构 |
 | 2 | **[development/01-local-dev-and-testing.md](development/01-local-dev-and-testing.md)** | **本地开发与三层测试金字塔**：JDK 17 / Maven / MySQL 8.4 / Node / Python / Playwright 环境准备、`run_demo.py` / `run_local.py` / `compose.yaml` 一键启动、Layer 1–3 测试金字塔（含 5 条 Playwright 黄金主链路）、OpenAPI 导出与客户端契约同步、Git Worktree 与 `pre_pr_check.py` 协作流程 |
 | 3 | **[operations/01-production-deployment-and-runbook.md](operations/01-production-deployment-and-runbook.md)** | **生产部署与运维手册**：唯一生产 `Dockerfile` 与 `compose.prod.yaml`、数据库/RDS TDE 与 3 类 PII 在线轮换、OSS 公私双桶与严格 CSP 策略、微信 APIv3 与 PC 商城支付边界、5 个后台任务与租约围栏运维、`check_prod_env.py` 预检、加密备份恢复、应急回滚与外部待验收清单 |
 
@@ -91,5 +91,5 @@
 | 合作代发供应商门户 | `/console/#supplier`，千牛橙 `#ff5000`，面向自营一件代发合作厂（`Supplier`），脱敏隔离原始售价与非本厂订单 |
 | 平台治理与财务后台 | `/console/#platform`，飞书蓝 `#2563eb`，面向平台审核、财务双人复核与系统巡检 |
 | PC 买家商城 | `/`（`#market`），`StorefrontHost` 纯 Tailwind v4 + Base UI 独立物理分包（首屏 0 KB `antd`；`BuyerOrderCard` 已通过 `React.lazy` 懒加载 `OrderProcurementDocumentModal`，仅在查看《采购订单确认单》时按需拉入对应 chunk；已支持 PC 微信 Native 扫码支付、账密安全绑定/改密及整批清仓部分子资产退赔发起） |
-| 现行唯一数据库基线 | `STORE_BACKEND=mysql-v2`，[db/migration-v2/V1__baseline.sql](../db/migration-v2/V1__baseline.sql) + `V2–V11`（44 张业务表 + 极简静态 RBAC `user_role` + RDS TDE + 3 类 7 表 7 列应用层加密 + `ngram FULLTEXT` 检索） |
+| 现行唯一数据库基线 | `STORE_BACKEND=mysql-v2`，[db/migration-v2/V1__baseline.sql](../db/migration-v2/V1__baseline.sql) + `V2–V12`（44 张业务表 + 极简静态 RBAC `user_role` + RDS TDE + 3 类 7 表 7 列应用层加密 + `ngram FULLTEXT` 检索 + `V12` 虚拟列与覆盖索引） |
 | `PR-00`～`PR-08` / vNext | 见 `docs/archive/baseline/04～05`、`docs/baseline/06～07` 及 `SDD-015`/`016`（长期候选设计，未签收前禁止擅自实现） |
