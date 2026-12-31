@@ -2,7 +2,7 @@
 
 > 权威文档总索引：[docs/README.md](../README.md) · 架构全景：[七模块 DDD 全景架构](../architecture/01-ddd-7module-architecture.md) · 生产部署与运维：[生产部署与运维手册](../operations/01-production-deployment-and-runbook.md) · 四端演示脚本：[混合 B2B 双板块演示手册](../演示手册-混合B2B双板块.md)
 >
-> **对齐基线**：`main @ 618ad136`（2026-12-29，已合入 `#612`–`#835`、品牌统一“聚方好货”与正式 AppID `wxf04b0b4fd86b4a1c`、增量迁移 `V1`–`V11` 44 表、`88` 个写命令 / `138` 条路径 / `248` 个 Schema / `18` 个 `@RestController`、17 页旗舰小程序、Redisson 分布式缓存/微信 Token/16 桶 Lua 限流与多工作树并行测试规范）。
+> **对齐基线**：`main @ 94013507`（2026-12-31，已合入 `#612`–`#860`、品牌统一“聚方好货”与正式 AppID `wxf04b0b4fd86b4a1c`、增量迁移 `V1`–`V12` 44 表、`88` 个写命令 / `138` 条路径 / `248` 个 Schema / `18` 个 `@RestController`、17 页旗舰小程序、Caffeine+Redisson 两级缓存、Resilience4j 三域熔断与单层抖动死锁重试、Spring 托管异步线程池、Argon2id 无感升级与微信 `/v3/certificates` 动态证书轮换，以及多工作树并行测试规范）。
 
 本文档提供当前主干的标准化本地开发、一键演示/启动、三层测试金字塔执行、OpenAPI 契约导出同步与 Git Worktree 协作全流程。
 
@@ -39,7 +39,7 @@
 python tools/dev_init.py
 ```
 
-2. **启动后端（`8080`）**：用 IntelliJ IDEA 打开仓库，直接运行已入库的共享配置 **`MarketApplication (local)`**（位于 `.run/MarketApplication (local).run.xml`，自动启用 `-Dspring.profiles.active=local`，Community 与 Ultimate 版均可用）。启动时 Flyway 自动执行 `V1–V11` 迁移建好 44 张业务表。
+2. **启动后端（`8080`）**：用 IntelliJ IDEA 打开仓库，直接运行已入库的共享配置 **`MarketApplication (local)`**（位于 `.run/MarketApplication (local).run.xml`，自动启用 `-Dspring.profiles.active=local`，Community 与 Ultimate 版均可用）。启动时 Flyway 自动执行 `V1–V12` 迁移建好 44 张业务表。
    - 若手动复制模板 [application-local.yml.example](../../market-app/src/main/resources/application-local.yml.example) 为同目录 `application-local.yml`，请确保其中口令与 `.env` 一致；该文件已被 `.gitignore` 与 `.dockerignore` 忽略。
 3. **启动前端热更新（`4173`）**：
 
@@ -135,7 +135,7 @@ docker compose up --build -d
                 ┌────────────────────────────────────────────────────┐
                 │  Layer 3 · 5 条 Playwright 黄金主链路 E2E           │  分钟级，端到端浏览器闭环
                 ├────────────────────────────────────────────────────┤
-                │  Layer 2 · 真实 MySQL 8.4 集成测试 (-Pmysql-it-core) │ 并发/资金守恒/EXPLAIN/V1-V11
+                │  Layer 2 · 真实 MySQL 8.4 集成测试 (-Pmysql-it-core) │ 并发/资金守恒/EXPLAIN/V1-V12
                 ├────────────────────────────────────────────────────┤
                 │  Layer 1 · 领域单测 + 39条 ArchUnit + MockMvc        │  毫秒~秒级，高频快速反馈
                 │            + 前端 Lint/Build/单测 + Python 并发测试  │
@@ -153,11 +153,11 @@ mvn -B -ntp test
 npm --prefix clients/admin-web run lint
 npm --prefix clients/admin-web run build
 npm --prefix clients/admin-web run test:fe-all
-# test:fe-all 按序执行以下 4 项前端与小程序门禁（clients/admin-web/tests/ 共 96 个测试文件）：
+# test:fe-all 按序执行以下 4 项前端与小程序门禁（clients/admin-web/tests/ 共 98 个测试文件）：
 #   - test:arch       (scripts/verify-fe-architecture.mjs AST 架构与双宿主隔离守卫)
 #   - test:mp-checkjs (tsc --noEmit -p ../mini-program/jsconfig.json 小程序类型检查)
-#   - test:unit       (18 份 Node --test `.test.mjs` 纯逻辑与跨端对拍单测，覆盖导航/金额/误差目录/Web 与小程序核心逻辑对拍)
-#   - test:vitest     (78 份 Vitest + Testing Library `.test.ts/.tsx` 测试文件，覆盖全量组件、双宿主隔离、V2-V11 行为与小程序单测)
+#   - test:unit       (19 份 Node --test `.test.mjs` 纯逻辑与跨端对拍单测，覆盖导航/金额/误差目录/Web 与小程序核心逻辑对拍)
+#   - test:vitest     (79 份 Vitest + Testing Library `.test.ts/.tsx` 测试文件，覆盖全量组件、双宿主隔离、V2-V12 行为与小程序单测)
 
 # 3. 仓库静态交付安全门禁（JSON/XML/JS/Python/WXML 语法、Java 通配符导入禁令、
 #    小程序禁用原始 UTC 切片、秘钥忽略、compose.prod.yaml 安全规则、契约同步、
@@ -172,7 +172,7 @@ python -m unittest discover -s verification/python -p "test_*.py" -v
 
 ### Layer 2：真实 MySQL 8.4 集成测试（`gate-mysql-it`）
 
-真库套件强制连接库名以 `_test` 结尾的隔离 MySQL 8.4 库（连接失败直接阻断，绝不静默降级至内存库），覆盖 `Flyway V1–V11` 迁移（44 张业务表）、高并发抢库存/防超卖、资金与退款预算守恒、`MyBatisExplainGate` 执行计划门禁、六大子表真 Diff 更新、多实例租约围栏及全量回归：
+真库套件强制连接库名以 `_test` 结尾的隔离 MySQL 8.4 库（连接失败直接阻断，绝不静默降级至内存库），覆盖 `Flyway V1–V12` 迁移（44 张业务表）、高并发抢库存/防超卖、资金与退款预算守恒、`MyBatisExplainGate` 执行计划门禁、六大子表真 Diff 更新、多实例租约围栏及全量回归：
 
 ```powershell
 $env:ALLOW_TEST_DATABASE = 'true'
@@ -235,9 +235,9 @@ python tools/generate_client_contracts.py --check
 - **双端共享领域同步（`tools/sync_shared_client_domain.py`）**：以 `clients/admin-web/src/domain/{afterSalesPoolCap,checkoutCartSync}.ts` 为单一 TS 源，确定性生成 `clients/mini-program/generated/{afterSalesPoolCap,checkoutCartSync}.js`（严禁手工编辑生成产物），并由 `tools/check_delivery.py` 执行 `python tools/sync_shared_client_domain.py --check` 零漂移守卫。
 - **CSV / TSV 统一解析与防注入工具（`clients/admin-web/src/utils/csv.ts`）**：统一提供公式注入转义、RFC-4180 双引号字段解析与 `decodeCsvBytes` 编码自动识别（优先严格 UTF-8，失败时自动回退 GB18030/GBK 并剥离前导 BOM）。
 
-### 数据库迁移与 SHA-256 锁（`V1`–`V11`）
+### 数据库迁移与 SHA-256 锁（`V1`–`V12`）
 
-唯一生产数据库迁移目录为 `db/migration-v2/`（共 **44 张业务表**，详情见 [db/migration-v2/README.md](../../db/migration-v2/README.md)），当前包含 11 个前向脚本并全部锁定于 [db/migration.lock.json](../../db/migration.lock.json)：
+唯一生产数据库迁移目录为 `db/migration-v2/`（共 **44 张业务表**，详情见 [db/migration-v2/README.md](../../db/migration-v2/README.md)），当前包含 12 个前向脚本并全部锁定于 [db/migration.lock.json](../../db/migration.lock.json)：
 
 - `V1__baseline.sql`（42 张业务表基线与静态 RBAC / 3 类 5 列加密）
 - `V2__aftersales_partial_compensation.sql`（整批清仓定额协商赔偿 `NEGOTIATED_COMPENSATION`）
@@ -250,6 +250,7 @@ python tools/generate_client_contracts.py --check
 - `V9__catalog_ngram_fulltext_search.sql`（零新增表，为商品目录与店铺/法人检索建立 InnoDB `ngram FULLTEXT` 全文索引）
 - `V10__user_account_phone.sql`（零新增表，为 `user_account` 新增 `phone_enc` 与 `phone_bidx` 唯一盲索引，升至 7 表 7 列加密；注：`#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮，保留后端 `V10` 加密字段、接口与脱敏回显）
 - `V11__clearance_flaw_hotspots_and_asset_allocation.sql`（零新增表，新增 `clearance_lot.flaw_hotspots_json` 清仓实拍瑕疵热点坐标与 `clearance_lot_asset.allocated_price_cents` 子资产分摊净值）
+- `V12__perf_virtual_columns_and_covering_indexes.sql`（零新增表，新增 `refund_order.effective_refunded_at` 与 `inventory_item.available_qty` 虚拟生成列及高频覆盖/游标复合索引，移除 4 处冗余索引）
 
 **严禁篡改已应用迁移脚本**；若需演进表结构，只允许新增更高版本号前向迁移脚本，并通过以下脚本更新并校验 SHA-256 锁文件：
 

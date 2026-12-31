@@ -4,7 +4,7 @@ GitHub 仓库：[juyifanghao/yifulu-clearance-wholesale](https://github.com/juyi
 
 聚方好货独立交易平台面向**企业尾货清仓与 B2B 批发市场**（运营主体：江西聚方好智能科技有限公司；普通个人与企业买家均可购买，不依赖阿里 1688 API），采用**后端七模块单向 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` 全分域 XML / MySQL 8.0+ `44` 表关系基线 `V1–V12`）+ Web 双宿主物理隔离 SPA（React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` / `@base-ui/react 1.9.0`）+ 17 页旗舰版原生微信小程序（`tdesign-miniprogram@1.9.4`，5 主 Tab + 3 分包）**统一架构。
 
-> **诚实边界与当前工程状态（2026-12-31，对齐 `main @ 2b77ec87` / `#854`）**：一、二期核心交易能力（`V1–V12`）、P0 上线硬阻断 `#723`（`c66d1ed0`）、全栈止血（`#775`–`#807`）、全仓微文案脱水（`#809`）、PC 商城与小程序两轮大精修（`#812`–`#822`，其中 `#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮）、架构瘦身与分布式加固（`#823`–`#835`）、全栈零资源性能优化（`#840`–`#850`：含 `V12` 虚拟列与覆盖索引、MyBatis 预编译 Record 映射、Caffeine+Redisson L1/L2 两级缓存及 Pub/Sub 异步失效总线）、高危依赖修复（`#851` `ws 8.23.4`）以及外层手写纯 JDK 组件工业库收口（`#852`–`#854`：`ExplainJsonParser` → Jackson、`StructuredJsonLogger` → `LogRedactor`、`LocalBlobStore` JUL 归零、`RestoreIntegrityVerifier` → `JSqlParser 5.4` + Jackson、`TrustedProxyResolver` → `seancfoley:ipaddress 5.6.2`、`LruRateLimiter` → `Bucket4j 8.24.0` + `Caffeine`）均已合入 `main`；阿里云单机生产环境（`https://mall.juyifanghao.com`，`LIVE_MODE=true`）已上线，**已在生产环境完成真机微信小程序 `0.01 元` 实付 + 腾讯回调验签 + 财务双人复核原路退款（`live / real funds`）以及生产加密备份与隔离库恢复演练**，小程序 `v1.0.3` 已上传微信后台（`wxf04b0b4fd86b4a1c`）。**当前剩余开业前置边界**：① 待管局「小程序 ICP 备案」审核通过后提交微信官方发版审核；② 待老板书面签收 D1–D9 与消保条款，并录入首批真实可售批发商品（营业执照未增项「旧货销售」前首期仅开自营批发）；③ 商户号 PC `Native` 扫码付产品权限待按需在微信商户后台点开，第三方真实物流网关按计划后置至 v1.1。仓库无任何内置真实商户密钥或默认管理员密码。
+> **诚实边界与当前工程状态（2026-12-31，对齐 `main @ 94013507` / `#860`）**：一、二期核心交易能力（`V1–V12`）、P0 上线硬阻断 `#723`（`c66d1ed0`）、全栈止血（`#775`–`#807`）、全仓微文案脱水（`#809`）、PC 商城与小程序两轮大精修（`#812`–`#822`，其中 `#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮）、架构瘦身与分布式加固（`#823`–`#835`）、全栈零资源性能优化（`#840`–`#850`：含 `V12` 虚拟列与覆盖索引、MyBatis 预编译 Record 映射、Caffeine+Redisson L1/L2 两级缓存及 Pub/Sub 异步失效总线）、高危依赖修复（`#851` `ws 8.23.4`）以及两轮手写纯 JDK / 基础设施组件工业库收口（`#852`–`#854`：`ExplainJsonParser` → Jackson、`StructuredJsonLogger` → `LogRedactor`、`LocalBlobStore` JUL 归零、`RestoreIntegrityVerifier` → `JSqlParser 5.4` + Jackson、`TrustedProxyResolver` → `seancfoley:ipaddress 5.6.2`、`LruRateLimiter` → `Bucket4j 8.24.0` + `Caffeine`；`#856`–`#860`：`HistoricalSnapshot` → Caffeine 弱键同步缓存、`Delivery` 移除 `ThreadLocal` 构造开关并消除 `CheckoutCases`/MyBatis 仓储冗余反射、`MarketAsyncConfig` Spring 托管优雅停机异步线程池（MDC 透传 + Micrometer 指标）、`Resilience4j 2.4.0` 三域独立 Redis 熔断隔离与单层指数随机抖动死锁重试、`spring-security-crypto` + `bcprov-jdk18on 1.87` `Argon2id` 登录无感口令升级、以及 `WechatV3Gateway` `/v3/certificates` 动态平台证书池与 Singleflight 自动轮换）均已合入 `main`；阿里云单机生产环境（`https://mall.juyifanghao.com`，`LIVE_MODE=true`）已上线，**已在生产环境完成真机微信小程序 `0.01 元` 实付 + 腾讯回调验签 + 财务双人复核原路退款（`live / real funds`）以及生产加密备份与隔离库恢复演练**，小程序 `v1.0.3` 已上传微信后台（`wxf04b0b4fd86b4a1c`）。**当前剩余开业前置边界**：① 待管局「小程序 ICP 备案」审核通过后提交微信官方发版审核；② 待老板书面签收 D1–D9 与消保条款，并录入首批真实可售批发商品（营业执照未增项「旧货销售」前首期仅开自营批发）；③ 商户号 PC `Native` 扫码付产品权限待按需在微信商户后台点开，第三方真实物流网关按计划后置至 v1.1。仓库无任何内置真实商户密钥或默认管理员密码。
 
 ---
 
@@ -30,12 +30,16 @@ market-case              仅依赖 spring-context + spring-tx：11 业务子域 
                          （@Transactional / @RetryOnDeadlock / @IdempotentCommand）
 market-infrastructure    按子域拆分的强类型 MyBatis 仓储（41 份标准分域 XML，0 SqlProvider / 0 注解 SQL；6 大子表真 Diff 更新）+
                          catalog/operations 真 CQRS SQL 投影 + mybatis/pii 在线轮换 + mybatis/tx 事务工作单元 +
-                         StrictJacksonJsonCodec + JSqlParser 5.4 灾备 DDL AST 校验 + LogRedactor + ObjectStorageAccessPort (S3 公私分桶) + wechatpay-java
+                         PasswordHashers（spring-security-crypto + bcprov-jdk18on 1.87 Argon2id 无感升级，保留纯 JDK Crypto.java）+
+                         StrictJacksonJsonCodec + JSqlParser 5.4 灾备 DDL AST 校验 + LogRedactor + ObjectStorageAccessPort (S3 公私分桶) +
+                         WechatV3Gateway（wechatpay-java 0.2.17 + /v3/certificates 动态平台证书自动轮换）
 market-trigger           18 个原生 Spring MVC @RestController + ApiRequestPreflightFilter（ipaddress 5.6.2 代理 IP 解析 +
-                         Bucket4j 8.24.0 / Caffeine 限流器）+ GlobalApiExceptionHandler + 5 个 trigger/job 定时调度组件
-market-app               Spring Boot 3.5.16 唯一运行宿主（MarketApplication）、分层 DI、Flyway (V1–V12)、CSP 守卫与
-                         MarketCacheConfig（Caffeine 本地缓存；REDIS_ENABLED=true 时托管 L1+L2 两级目录缓存与 Pub/Sub 失效 / 微信 stable_token / 分布式限流 Lua 三类 Redisson Fail-Open 能力）
-clients/admin-web        React 19 双宿主 SPA（StorefrontHost 首屏零 antd + ConsoleHost 双主题 Antd v6，96 个测试文件：78 Vitest + 18 Node）
+                         Bucket4j 8.24.0 / Caffeine 限流器）+ HistoricalSnapshot（Caffeine 弱键同步缓存）+ GlobalApiExceptionHandler + 5 个 trigger/job 定时调度组件
+market-app               Spring Boot 3.5.16 唯一运行宿主（MarketApplication）、分层 DI、Flyway (V1–V12)、CSP 守卫、
+                         MarketAsyncConfig（Spring 托管优雅停机异步线程池 + MDC 透传 + Micrometer 指标）、
+                         Resilience4j 2.4.0（RetryOnDeadlockAdvisor 单层指数随机抖动死锁重试 + MarketCacheConfig 三域独立 Redis 熔断隔离）与
+                         Caffeine+Redisson 两级目录缓存及 Pub/Sub 失效 / 微信 stable_token / 分布式限流 Lua 三类 Fail-Open 能力
+clients/admin-web        React 19 双宿主 SPA（StorefrontHost 首屏零 antd + ConsoleHost 双主题 Antd v6，98 个测试文件：79 Vitest + 19 Node）
 clients/mini-program     原生微信小程序买家端（17 页旗舰版：TDesign + 5 主 Tab + 3 分包，v1.0.3 已上传；共享领域规则由 Web TS 单一源生成）
 clients/*/generated      OpenAPI / 共享领域规则自动生成的强类型客户端与契约（禁止手工编辑）
 verification/python      Python 工程协作、CI 分片、容器冒烟与演示幂等单测
@@ -101,7 +105,7 @@ node clients/admin-web/e2e/run-golden-e2e.mjs --simulate
 | **[本地开发与三层测试金字塔](docs/development/01-local-dev-and-testing.md)** | 工具链要求、一键启动与 `compose.yaml`、三层测试金字塔实操命令、OpenAPI 导出与客户端强类型同步、Git Worktree 协作规范 |
 | **[生产部署与运维手册](docs/operations/01-production-deployment-and-runbook.md)** | 唯一生产 `Dockerfile` 与 `compose.prod.yaml`、生产环境变量与 3 类 PII 轮换、OSS 公私分桶与 CSP 策略、5 个后台任务运维、备份恢复与外部待验收清单 |
 | **[权威文档总索引](docs/README.md)** | 全部核心权威文档、门禁锁定契约（`docs/api/`、`docs/sdd/`）、产品现状与历史归档导航 |
-| **[技术债与架构瘦身总台账](PONYTAIL-DEBT.md)** | `#823`–`#835` 架构瘦身与技术债清偿台账、有意有界妥协（`shortcut:`）、反过度工程红线与并行工作树调度规范 |
+| **[技术债与架构瘦身总台账](PONYTAIL-DEBT.md)** | `#823`–`#860` 架构瘦身与工业库收口清偿台账、有意有界妥协（`shortcut:`）、反过度工程红线与并行工作树调度规范 |
 | **[产品现状与试点规划](docs/product/00-产品现状与规划.md)** | 业务现状、试点路线、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 与 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md) |
 | **[微信接入与资金边界](docs/微信接入与资金边界.md)** | `DIRECT` / `PARTNER` 候选适配、模拟器护栏、PC 商城支付边界与非收付通资金红线 |
 | **[混合 B2B 双板块演示手册](docs/演示手册-混合B2B双板块.md)** | `python tools/run_demo.py` 四端分幕演示剧本 |
