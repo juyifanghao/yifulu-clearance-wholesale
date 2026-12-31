@@ -623,6 +623,200 @@ class RestoreIntegrityVerifierTest {
         assertTrue(bidxDrift.getMessage().contains("buyer_address.phone_bidx"));
     }
 
+    @Test
+    void jsqlParserTracksRenameColumnMultiColumnAddCreateTableLikeAndQuotedComments() throws Exception {
+        Path migDir = copyRealMigrationsToTemp("mig-v13-ast-features");
+        Files.writeString(
+                migDir.resolve("V13__mysql8_ast_edge_cases.sql"),
+                """
+                        # Hash comment mentioning CREATE TABLE fake_hash_tbl (secret_enc VARCHAR(64));
+                        -- Dash comment mentioning ALTER TABLE trade_order DROP COLUMN phone_enc;
+                        /* Block comment mentioning
+                           CREATE TABLE fake_block_tbl (leak_bidx CHAR(64)); */
+                        CREATE TABLE `kyc_vault` (
+                            `id` VARCHAR(64) NOT NULL PRIMARY KEY COMMENT 'it\\'s -- # /* */ ''CREATE TABLE fake_str (x_enc INT)'' ok',
+                            `id_card_enc` VARCHAR(384) NOT NULL,
+                            `id_card_bidx` CHAR(64) NULL
+                        ) ENGINE=InnoDB;
+
+                        ALTER TABLE `kyc_vault`
+                            ADD (`contact_enc` VARCHAR(384) NULL, `contact_bidx` CHAR(64) NULL),
+                            ADD COLUMN (backup_enc VARCHAR(384) NULL);
+
+                        ALTER TABLE `kyc_vault`
+                            RENAME COLUMN `id_card_enc` TO `national_id_enc`,
+                            RENAME COLUMN `id_card_bidx` TO `national_id_bidx`,
+                            CHANGE COLUMN `backup_enc` `backup_plain` VARCHAR(64) NULL,
+                            DROP COLUMN `contact_bidx`;
+
+                        ALTER TABLE `kyc_vault`
+                            DROP FOREIGN KEY fk_example_ref,
+                            DROP FOREIGN KEY `fk_quoted_ref`,
+                            DROP FOREIGN KEY (`id`);
+
+                        CREATE TABLE `kyc_vault_archive` LIKE `kyc_vault`;
+                        CREATE TABLE `kyc_vault_shadow` (LIKE `kyc_vault`);
+
+                        ALTER TABLE `kyc_vault_shadow` RENAME AS `kyc_vault_shadow_v2`;
+                        DROP TEMPORARY TABLE IF EXISTS `kyc_vault`;
+                        DROP TABLE IF EXISTS `kyc_vault_shadow_v2`, `nonexistent_table`;
+                        """);
+
+        MigrationSchemaSpec spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
+        assertEquals("13", spec.latestVersion());
+        assertEquals(46, spec.tables().size());
+        assertTrue(spec.tables().contains("kyc_vault"));
+        assertTrue(spec.tables().contains("kyc_vault_archive"));
+        assertFalse(spec.tables().contains("kyc_vault_shadow"));
+        assertFalse(spec.tables().contains("kyc_vault_shadow_v2"));
+        assertFalse(spec.tables().contains("fake_hash_tbl"));
+        assertFalse(spec.tables().contains("fake_block_tbl"));
+        assertFalse(spec.tables().contains("fake_str"));
+
+        // Verify RENAME COLUMN, multi-column ADD, CHANGE COLUMN to plain, DROP COLUMN, and CREATE TABLE LIKE
+        assertTrue(spec.encryptedColumns().contains(new TableColumn("kyc_vault", "national_id_enc")));
+        assertTrue(spec.encryptedColumns().contains(new TableColumn("kyc_vault", "contact_enc")));
+        assertFalse(spec.encryptedColumns().contains(new TableColumn("kyc_vault", "id_card_enc")));
+        assertFalse(spec.encryptedColumns().contains(new TableColumn("kyc_vault", "backup_enc")));
+        assertTrue(spec.blindIndexColumns().contains(new TableColumn("kyc_vault", "national_id_bidx")));
+        assertFalse(spec.blindIndexColumns().contains(new TableColumn("kyc_vault", "id_card_bidx")));
+        assertFalse(spec.blindIndexColumns().contains(new TableColumn("kyc_vault", "contact_bidx")));
+
+        assertTrue(spec.encryptedColumns().contains(new TableColumn("kyc_vault_archive", "national_id_enc")));
+        assertTrue(spec.encryptedColumns().contains(new TableColumn("kyc_vault_archive", "contact_enc")));
+        assertTrue(spec.blindIndexColumns().contains(new TableColumn("kyc_vault_archive", "national_id_bidx")));
+        assertFalse(spec.encryptedColumns().contains(new TableColumn("kyc_vault_shadow_v2", "national_id_enc")));
+    }
+
+    @Test
+    void jsqlParserFailsClosedOnUnparseableOrInvalidDdl() throws Exception {
+        List<String> invalidScripts = List.of(
+                "CREATE TABEL broken_table (id VARCHAR(64) PRIMARY KEY);",
+                "THIS IS NOT VALID SQL DDL AT ALL;",
+                "ALTER TABLE trade_order INVALID GARBAGE CLAUSE;",
+                "CREATE TABLE broken_quote (id VARCHAR(64) COMMENT 'unterminated);");
+
+        for (int i = 0; i < invalidScripts.size(); i++) {
+            Path migDir = copyRealMigrationsToTemp("mig-invalid-" + i);
+            Files.writeString(migDir.resolve("V13__broken.sql"), invalidScripts.get(i));
+            IllegalStateException ex = assertThrows(
+                    IllegalStateException.class,
+                    () -> RestoreIntegrityVerifier.loadMigrationSchema(migDir),
+                    "Expected fail-closed IllegalStateException for invalid SQL: " + invalidScripts.get(i));
+            assertTrue(
+                    ex.getMessage().contains("V13"),
+                    "Failure message should identify migration version V13: " + ex.getMessage());
+        }
+    }
+
+    @Test
+    void jacksonCatalogDigestAndReportJsonMatchLegacyByteForByteContract() throws Exception {
+        List<EvidenceCatalogRow> unsortedRows = List.of(
+                new EvidenceCatalogRow(
+                        "ev_2",
+                        "private/sensitive/2026/voucher.pdf",
+                        4096L,
+                        "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789",
+                        "PAYMENT",
+                        "application/pdf"),
+                new EvidenceCatalogRow(
+                        "ev_1",
+                        "public/media/2026/item.jpg",
+                        1024L,
+                        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        "PRODUCT",
+                        "image/jpeg"),
+                new EvidenceCatalogRow(
+                        "ev_1",
+                        "public/media/2026/a_first.jpg",
+                        512L,
+                        "1111111111111111111111111111111111111111111111111111111111111111",
+                        "PRODUCT",
+                        "image/jpeg"));
+
+        String expectedCanonicalJson = "["
+                + "{\"id\":\"ev_1\",\"mediaType\":\"image/jpeg\",\"purpose\":\"PRODUCT\","
+                + "\"sha256\":\"1111111111111111111111111111111111111111111111111111111111111111\","
+                + "\"sizeBytes\":512,\"storageKey\":\"public/media/2026/a_first.jpg\"},"
+                + "{\"id\":\"ev_1\",\"mediaType\":\"image/jpeg\",\"purpose\":\"PRODUCT\","
+                + "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
+                + "\"sizeBytes\":1024,\"storageKey\":\"public/media/2026/item.jpg\"},"
+                + "{\"id\":\"ev_2\",\"mediaType\":\"application/pdf\",\"purpose\":\"PAYMENT\","
+                + "\"sha256\":\"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\","
+                + "\"sizeBytes\":4096,\"storageKey\":\"private/sensitive/2026/voucher.pdf\"}"
+                + "]";
+
+        assertEquals(expectedCanonicalJson, RestoreIntegrityVerifier.canonicalCatalogJson(unsortedRows));
+        byte[] expectedDigest = MessageDigest.getInstance("SHA-256")
+                .digest(expectedCanonicalJson.getBytes(StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : expectedDigest) {
+            hex.append(String.format(Locale.ROOT, "%02x", b));
+        }
+        assertEquals(hex.toString(), RestoreIntegrityVerifier.canonicalCatalogSha256(unsortedRows));
+
+        VerificationReport report = new VerificationReport(
+                44,
+                null,
+                "s3",
+                7,
+                10L,
+                10L,
+                10L,
+                0L,
+                1L,
+                false,
+                "k2",
+                3L,
+                hex.toString(),
+                0L,
+                List.of("private/sensitive/orphan.png"),
+                List.of());
+        String expectedReportJson = "{"
+                + "\"status\":\"VERIFIED\","
+                + "\"tableCount\":44,"
+                + "\"flywaySchemaVersion\":null,"
+                + "\"storageBackend\":\"s3\","
+                + "\"sensitiveColumnCount\":7,"
+                + "\"totalPiiCells\":10,"
+                + "\"encryptedPiiCells\":10,"
+                + "\"decryptedPiiCells\":10,"
+                + "\"unencryptedPiiCells\":0,"
+                + "\"staleKeyPiiCells\":1,"
+                + "\"allowPlaintextRead\":false,"
+                + "\"activeKeyId\":\"k2\","
+                + "\"evidenceRowCount\":3,"
+                + "\"evidenceCatalogSha256\":\"" + hex + "\","
+                + "\"verifiedEvidenceBlobs\":0,"
+                + "\"unreferencedEvidenceFiles\":[\"private/sensitive/orphan.png\"],"
+                + "\"interruptedEvidenceFiles\":[]"
+                + "}";
+        assertEquals(expectedReportJson, RestoreIntegrityVerifier.encodeReportJson(report));
+
+        // Verify <0x20 control characters serialize with lowercase hex escapes (matching Python json.dumps & legacy encoder)
+        List<EvidenceCatalogRow> controlCharRows = List.of(
+                new EvidenceCatalogRow(
+                        "ev_\u001b_ctrl",
+                        "public/media/ctrl.jpg",
+                        16L,
+                        "a".repeat(64),
+                        "PRODUCT",
+                        "image/jpeg"));
+        String controlCatalogJson = RestoreIntegrityVerifier.canonicalCatalogJson(controlCharRows);
+        assertTrue(
+                controlCatalogJson.contains("\"id\":\"ev_\\u001b_ctrl\""),
+                "Expected lowercase \\u001b escape in canonical catalog JSON, got: " + controlCatalogJson);
+        assertFalse(controlCatalogJson.contains("\\u001B"));
+
+        VerificationReport controlReport = new VerificationReport(
+                44, "12", "s3", 7, 0L, 0L, 0L, 0L, 0L, false, "k\u001b1", 0L, "a".repeat(64), 0L, List.of(), List.of());
+        String controlReportJson = RestoreIntegrityVerifier.encodeReportJson(controlReport);
+        assertTrue(
+                controlReportJson.contains("\"activeKeyId\":\"k\\u001b1\""),
+                "Expected lowercase \\u001b escape in report JSON, got: " + controlReportJson);
+        assertFalse(controlReportJson.contains("\\u001B"));
+    }
+
     private Path copyRealMigrationsToTemp(String folderName) throws IOException {
         Path source = null;
         for (Path candidate : List.of(

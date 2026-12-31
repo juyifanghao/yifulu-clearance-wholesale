@@ -116,41 +116,111 @@ def _candidate_maven_repo_roots() -> list[Path]:
     return repo_roots
 
 
-def _mysql_jar_version_key(jar_path: Path) -> tuple[tuple[int, ...], int, str]:
+VERIFIER_EXTRA_DEPENDENCY_SPECS: tuple[tuple[str, str, str, int | None], ...] = (
+    ("com/github/jsqlparser", "jsqlparser", "JSQLPARSER_JAR", 5),
+    ("com/fasterxml/jackson/core", "jackson-databind", "JACKSON_DATABIND_JAR", 2),
+    ("com/fasterxml/jackson/core", "jackson-core", "JACKSON_CORE_JAR", 2),
+    ("com/fasterxml/jackson/core", "jackson-annotations", "JACKSON_ANNOTATIONS_JAR", 2),
+)
+
+
+def _jar_version_key(jar_path: Path) -> tuple[tuple[int, ...], int, str]:
     ver_dir = jar_path.parent.name
     nums = tuple(int(part) for part in re.findall(r"\d+", ver_dir or jar_path.stem))
     is_release = 0 if "-" in ver_dir else 1
     return (nums, is_release, jar_path.name)
 
 
-def find_mysql_driver_jar(work_dir: Path) -> Path:
-    explicit = os.environ.get("MYSQL_JDBC_JAR")
-    if explicit and Path(explicit).is_file():
-        return Path(explicit)
-
-    for repo in _candidate_maven_repo_roots():
-        candidates = list(repo.glob("com/mysql/mysql-connector-j/*/*.jar"))
-        non_sources = [
-            c
-            for c in candidates
-            if not c.name.endswith("-sources.jar")
-            and not c.name.endswith("-javadoc.jar")
-            and not c.name.endswith("-tests.jar")
-        ]
-        if non_sources:
-            non_sources.sort(key=_mysql_jar_version_key)
-            return non_sources[-1]
-
+def _extract_jar_from_fat_jar(work_dir: Path, artifact_id: str, min_major: int | None = None) -> Path | None:
+    prefix = f"BOOT-INF/lib/{artifact_id}-"
     for fat_jar in sorted((ROOT / "market-app/target").glob("market-app-*.jar")):
         if fat_jar.name.endswith(".jar.original"):
             continue
         with zipfile.ZipFile(fat_jar, "r") as zf:
+            matches: list[tuple[tuple[int, ...], str]] = []
             for member in zf.namelist():
-                if member.startswith("BOOT-INF/lib/mysql-connector-j-") and member.endswith(".jar"):
-                    extracted = work_dir / "mysql-connector-j.jar"
-                    extracted.write_bytes(zf.read(member))
-                    return extracted
-    raise FileNotFoundError("mysql-connector-j jar not found; set JAVA_CLASSPATH or MYSQL_JDBC_JAR")
+                if not (member.startswith(prefix) and member.endswith(".jar")):
+                    continue
+                version_tail = member[len(prefix) : -len(".jar")]
+                nums = tuple(int(part) for part in re.findall(r"\d+", version_tail))
+                if min_major is not None and (not nums or nums[0] < min_major):
+                    continue
+                matches.append((nums, member))
+            if matches:
+                matches.sort(key=lambda item: (item[0], item[1]))
+                chosen = matches[-1][1]
+                extracted = work_dir / Path(chosen).name
+                if not extracted.is_file():
+                    extracted.write_bytes(zf.read(chosen))
+                return extracted
+    return None
+
+
+def find_dependency_jar(
+    work_dir: Path,
+    *,
+    group_path: str,
+    artifact_id: str,
+    env_var: str | None = None,
+    min_major: int | None = None,
+) -> Path:
+    if env_var:
+        explicit = os.environ.get(env_var)
+        if explicit and Path(explicit).is_file():
+            return Path(explicit)
+
+    for repo in _candidate_maven_repo_roots():
+        candidates = list(repo.glob(f"{group_path}/{artifact_id}/*/*.jar"))
+        non_sources: list[Path] = []
+        for candidate in candidates:
+            name = candidate.name
+            if not name.startswith(f"{artifact_id}-"):
+                continue
+            if (
+                name.endswith("-sources.jar")
+                or name.endswith("-javadoc.jar")
+                or name.endswith("-tests.jar")
+                or name.endswith("-test-sources.jar")
+            ):
+                continue
+            nums = _jar_version_key(candidate)[0]
+            if min_major is not None and (not nums or nums[0] < min_major):
+                continue
+            non_sources.append(candidate)
+        if non_sources:
+            non_sources.sort(key=_jar_version_key)
+            return non_sources[-1]
+
+    extracted = _extract_jar_from_fat_jar(work_dir, artifact_id, min_major=min_major)
+    if extracted is not None:
+        return extracted
+
+    hint = f"JAVA_CLASSPATH or {env_var}" if env_var else "JAVA_CLASSPATH"
+    raise FileNotFoundError(f"{artifact_id} jar not found; set {hint}")
+
+
+def find_mysql_driver_jar(work_dir: Path) -> Path:
+    return find_dependency_jar(
+        work_dir,
+        group_path="com/mysql",
+        artifact_id="mysql-connector-j",
+        env_var="MYSQL_JDBC_JAR",
+    )
+
+
+def find_verifier_dependency_jars(work_dir: Path) -> list[Path]:
+    jars: list[Path] = [find_mysql_driver_jar(work_dir)]
+    for group_path, artifact_id, env_var, min_major in VERIFIER_EXTRA_DEPENDENCY_SPECS:
+        jars.append(
+            find_dependency_jar(
+                work_dir,
+                group_path=group_path,
+                artifact_id=artifact_id,
+                env_var=env_var,
+                min_major=min_major,
+            )
+        )
+    return jars
 
 
 def _verifier_source_paths() -> list[Path]:
@@ -178,6 +248,8 @@ def resolve_verifier_classpath(work_dir: Path, build_dir: Path | None = None) ->
     sep = os.pathsep
     source_paths = _verifier_source_paths()
     latest_src_mtime = max((p.stat().st_mtime for p in source_paths), default=0.0)
+    dep_jars = find_verifier_dependency_jars(work_dir)
+    dep_cp = sep.join(str(jar) for jar in dep_jars)
 
     module_dirs = [
         ROOT / "market-types/target/classes",
@@ -216,6 +288,8 @@ def resolve_verifier_classpath(work_dir: Path, build_dir: Path | None = None) ->
                     "17",
                     "-encoding",
                     "UTF-8",
+                    "-cp",
+                    dep_cp,
                     "-d",
                     str(resolved_build_dir),
                     "@" + str(arg_file),
@@ -228,8 +302,7 @@ def resolve_verifier_classpath(work_dir: Path, build_dir: Path | None = None) ->
                 errors="replace",
             )
         base_entries = [str(resolved_build_dir)]
-    driver_jar = find_mysql_driver_jar(work_dir)
-    return sep.join([*base_entries, str(driver_jar)])
+    return sep.join([*base_entries, *(str(jar) for jar in dep_jars)])
 
 
 def _validate_set_statement(

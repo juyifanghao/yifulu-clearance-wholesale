@@ -11,6 +11,7 @@
 
   <properties>
     <aws-sdk.version>2.60.1</aws-sdk.version>
+    <jsqlparser.version>5.4</jsqlparser.version>
     <wechatpay-java.version>0.2.17</wechatpay-java.version>
   </properties>
 
@@ -27,6 +28,11 @@
     <dependency>
       <groupId>com.fasterxml.jackson.datatype</groupId>
       <artifactId>jackson-datatype-jsr310</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.jsqlparser</groupId>
+      <artifactId>jsqlparser</artifactId>
+      <version>${jsqlparser.version}</version>
     </dependency>
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
