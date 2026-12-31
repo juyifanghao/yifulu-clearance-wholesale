@@ -81,6 +81,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
+import org.springframework.http.converter.ResourceHttpMessageConverter;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -452,6 +453,7 @@ public final class MockMvcApiDriver {
                 .setMessageConverters(
                         new StrictRecordJsonHttpMessageConverter(runtime.codec()),
                         new ByteArrayHttpMessageConverter(),
+                        new ResourceHttpMessageConverter(),
                         new StringHttpMessageConverter(StandardCharsets.UTF_8),
                         new MappingJackson2HttpMessageConverter())
                 .setControllerAdvice(

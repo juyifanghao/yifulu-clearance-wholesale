@@ -324,10 +324,11 @@ class P1OssPublicPrivateAndMultipartTest {
                 new Actor(seller.userId()), "p1-pub-sf",
                 new StorefrontSaveRequestDTO(merchant.id(), "公有图测试店", logoId, "intro", "13800001111", "杭州"));
 
-        // 1. 访问 GET /api/shops/{merchantId}/logo -> 302 直返公有 CDN URL（零字节读堆）
+        // 1. 访问 GET /api/shops/{merchantId}/logo -> 302 直返公有 CDN URL（零字节读堆，带公开短缓存与 ETag）
         var logoResp = mockMvc.perform(get("/api/shops/{merchantId}/logo", merchant.id()))
                 .andExpect(status().isFound())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "public, max-age=300, must-revalidate"))
+                .andExpect(header().exists(HttpHeaders.ETAG))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andReturn().getResponse();
         String logoLocation = logoResp.getHeader(HttpHeaders.LOCATION);

@@ -18,6 +18,7 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
@@ -38,6 +39,7 @@ import java.util.logging.Logger;
 public final class LocalBlobStore implements ObjectStorageAccessPort {
     private static final Logger LOGGER = Logger.getLogger(LocalBlobStore.class.getName());
     public static final long DEFAULT_MIN_FREE_BYTES = 16L * 1024 * 1024;
+    public static final long DEFAULT_MAX_OBJECT_BYTES = 10L * 1024 * 1024;
     public static final Set<PosixFilePermission> DIR_POSIX_PERMS = Collections.unmodifiableSet(EnumSet.of(
             PosixFilePermission.OWNER_READ,
             PosixFilePermission.OWNER_WRITE,
@@ -217,15 +219,111 @@ public final class LocalBlobStore implements ObjectStorageAccessPort {
     public byte[] getObject(StorageVisibility visibility, String objectKey) {
         try {
             Path target = resolveReadableObjectPath(visibility, objectKey);
-            try (var input = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
-                return input.readAllBytes();
-            }
-        } catch (IllegalArgumentException | BusinessException e) {
+            return readExactBytes(target, DEFAULT_MAX_OBJECT_BYTES);
+        } catch (IllegalArgumentException | IllegalStateException | BusinessException e) {
             throw e;
         } catch (NoSuchFileException e) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         } catch (Exception e) {
             throw new IllegalStateException("Evidence missing", e);
+        }
+    }
+
+    @Override
+    public ObjectByteStream openObjectStream(StorageVisibility visibility, String objectKey, long maxBytes) {
+        if (maxBytes < 0L) {
+            throw new IllegalArgumentException("maxBytes must be >= 0");
+        }
+        try {
+            Path target = resolveReadableObjectPath(visibility, objectKey);
+            FileChannel channel = FileChannel.open(target, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+            try {
+                long size = channel.size();
+                if (size < 0L || size > maxBytes) {
+                    channel.close();
+                    throw new IllegalStateException("Object size exceeds maxBytes limit: " + size);
+                }
+                return new BoundedChannelStream(channel, maxBytes);
+            } catch (RuntimeException | IOException failure) {
+                try {
+                    channel.close();
+                } catch (IOException suppressed) {
+                    failure.addSuppressed(suppressed);
+                }
+                throw failure;
+            }
+        } catch (IllegalArgumentException | IllegalStateException | BusinessException e) {
+            throw e;
+        } catch (NoSuchFileException e) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        } catch (Exception e) {
+            throw new IllegalStateException("Evidence missing", e);
+        }
+    }
+
+    private static byte[] readExactBytes(Path target, long maxBytes) throws IOException {
+        try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            long size = channel.size();
+            if (size < 0L || size > maxBytes || size > Integer.MAX_VALUE) {
+                throw new IllegalStateException("Object size exceeds maxBytes limit: " + size);
+            }
+            byte[] buffer = new byte[(int) size];
+            ByteBuffer bb = ByteBuffer.wrap(buffer);
+            while (bb.hasRemaining()) {
+                int read = channel.read(bb);
+                if (read < 0) {
+                    break;
+                }
+            }
+            if (bb.hasRemaining()) {
+                return Arrays.copyOf(buffer, bb.position());
+            }
+            ByteBuffer extra = ByteBuffer.allocate(1);
+            if (channel.read(extra) > 0) {
+                throw new IllegalStateException("Object grew during read: " + target.getFileName());
+            }
+            return buffer;
+        }
+    }
+
+    private static final class BoundedChannelStream implements ObjectByteStream {
+        private final FileChannel channel;
+        private final long maxBytes;
+        private long totalRead;
+
+        private BoundedChannelStream(FileChannel channel, long maxBytes) {
+            this.channel = channel;
+            this.maxBytes = maxBytes;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) {
+            Objects.checkFromIndexSize(offset, length, buffer.length);
+            if (length == 0) {
+                return 0;
+            }
+            try {
+                int n = channel.read(ByteBuffer.wrap(buffer, offset, length));
+                if (n > 0) {
+                    totalRead += n;
+                    if (totalRead > maxBytes) {
+                        close();
+                        throw new IllegalStateException("Object stream exceeded maxBytes limit: " + maxBytes);
+                    }
+                }
+                return n;
+            } catch (IOException ex) {
+                throw new IllegalStateException("Failed to read object stream", ex);
+            }
+        }
+
+        @Override
+        public void close() {
+            try {
+                channel.close();
+            } catch (IOException ex) {
+                throw new IllegalStateException("Failed to close object stream", ex);
+            }
         }
     }
 
@@ -320,8 +418,8 @@ public final class LocalBlobStore implements ObjectStorageAccessPort {
     }
 
     public byte[] read(String key) {
-        try (var input = Files.newInputStream(path(key), LinkOption.NOFOLLOW_LINKS)) {
-            return input.readAllBytes();
+        try {
+            return readExactBytes(path(key), DEFAULT_MAX_OBJECT_BYTES);
         } catch (Exception e) {
             throw new IllegalStateException("Evidence missing", e);
         }

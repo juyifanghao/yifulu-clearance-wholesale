@@ -1,5 +1,8 @@
 package com.yifulu.market.infrastructure.storage;
 
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.StorageVisibility;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -287,5 +290,70 @@ class LocalBlobStoreTest {
         assertArrayEquals(new byte[]{37}, Files.readAllBytes(root.resolve(PART)));
         if (posix)
             assertEquals("rwxr-x---", PosixFilePermissions.toString(Files.getPosixFilePermissions(root)));
+    }
+
+    @Test
+    void getObjectReadsExactBytesAndOpenObjectStreamEnforcesLimitAndRejectsSymlinks() throws Exception {
+        var store = new LocalBlobStore(root, 0);
+        byte[] payload = new byte[4096];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) ((i * 31 + 7) & 0xFF);
+        }
+        String key = store.putObject(StorageVisibility.PUBLIC_MEDIA, "media_exact_read.png", payload, "image/png");
+
+        // 1. Exact byte read via getObject + NOT_FOUND for missing key
+        assertArrayEquals(payload, store.getObject(StorageVisibility.PUBLIC_MEDIA, key));
+        String missingKey = key.replace("media_exact_read", "nonexistent_object");
+        var missing = assertThrows(
+                BusinessException.class,
+                () -> store.getObject(StorageVisibility.PUBLIC_MEDIA, missingKey));
+        assertEquals(CommonErrorCode.NOT_FOUND, missing.errorCode().orElseThrow());
+
+        // 2. openObjectStream streams exact bytes within maxBytes limit
+        var streamed = new ByteArrayOutputStream();
+        try (var stream = store.openObjectStream(StorageVisibility.PUBLIC_MEDIA, key, payload.length)) {
+            byte[] chunk = new byte[512];
+            int n;
+            while ((n = stream.read(chunk, 0, chunk.length)) >= 0) {
+                streamed.write(chunk, 0, n);
+            }
+        }
+        assertArrayEquals(payload, streamed.toByteArray());
+
+        // 3. openObjectStream rejects objects exceeding maxBytes and negative maxBytes
+        var overLimit = assertThrows(
+                IllegalStateException.class,
+                () -> store.openObjectStream(StorageVisibility.PUBLIC_MEDIA, key, payload.length - 1));
+        assertTrue(overLimit.getMessage().contains("exceeds maxBytes limit"));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> store.openObjectStream(StorageVisibility.PUBLIC_MEDIA, key, -1L));
+
+        // 4. Symlink rejection for target file and root directory (when OS permits creating symlinks)
+        Path outside = Files.write(root.resolveSibling("outside-secret.bin"), new byte[]{99, 100});
+        String symKey = key.replace("media_exact_read", "symlink_target");
+        Path symKeyPath = root.resolve(symKey);
+        Files.createDirectories(symKeyPath.getParent());
+        Path symRoot = root.resolveSibling("symlink-root-dir");
+        boolean symlinksSupported = false;
+        try {
+            Files.createSymbolicLink(symKeyPath, outside);
+            Files.createSymbolicLink(symRoot, root);
+            symlinksSupported = true;
+        } catch (UnsupportedOperationException | IOException ignored) {
+            // Unprivileged Windows NTFS without Developer Mode cannot create symlinks; skip only symlink assertion.
+        }
+        if (symlinksSupported) {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> store.getObject(StorageVisibility.PUBLIC_MEDIA, symKey));
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> store.openObjectStream(StorageVisibility.PUBLIC_MEDIA, symKey, payload.length));
+            assertThrows(IllegalArgumentException.class, () -> new LocalBlobStore(symRoot, 0));
+            Files.deleteIfExists(symKeyPath);
+            Files.deleteIfExists(symRoot);
+        }
+        Files.deleteIfExists(outside);
     }
 }

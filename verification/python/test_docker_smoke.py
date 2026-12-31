@@ -174,7 +174,10 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn("FROM node:22-alpine AS web", dockerfile)
         self.assertIn('ARG MAVEN_SETTINGS_ARG=""', dockerfile)
         self.assertIn("-T 1C package -DskipTests", dockerfile)
-        self.assertIn('ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"', dockerfile)
+        self.assertIn(
+            'ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Xss512k -XX:+UseG1GC -XX:MaxGCPauseMillis=100"',
+            dockerfile,
+        )
         self.assertIn("STORE_BACKEND=mysql-v2", dockerfile)
         self.assertNotRegex(dockerfile, r"STORE_BACKEND=mysql(?![-\w])")
         self.assertIn("HEALTHCHECK", dockerfile)
@@ -196,7 +199,7 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn('STORE_BACKEND: "mysql-v2"', compose_prod)
         self.assertIn('PII_BLIND_INDEX_KEY: "${PII_BLIND_INDEX_KEY:?', compose_prod)
         self.assertIn(
-            'JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}"',
+            'JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Xss512k -XX:+UseG1GC -XX:MaxGCPauseMillis=100}"',
             compose_prod,
         )
 

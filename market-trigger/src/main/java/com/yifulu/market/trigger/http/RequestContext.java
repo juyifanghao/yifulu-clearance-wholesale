@@ -8,11 +8,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -68,11 +70,31 @@ public final class RequestContext {
     public static String resolveRequestIdHeader(String incoming) {
         if (incoming != null) {
             String trimmed = incoming.strip();
-            if (trimmed.length() >= 8 && trimmed.length() <= 64 && trimmed.matches("[A-Za-z0-9._-]+")) {
+            if (isValidRequestId(trimmed)) {
                 return trimmed;
             }
         }
         return UUID.randomUUID().toString();
+    }
+
+    private static boolean isValidRequestId(String value) {
+        int len = value.length();
+        if (len < 8 || len > 64) {
+            return false;
+        }
+        for (int i = 0; i < len; i++) {
+            char c = value.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z')
+                    || (c >= 'a' && c <= 'z')
+                    || (c >= '0' && c <= '9')
+                    || c == '.'
+                    || c == '_'
+                    || c == '-';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static String getClientIp(HttpServletRequest request) {
@@ -224,6 +246,25 @@ public final class RequestContext {
         return uri != null && (uri.equals("/api") || uri.startsWith("/api/"));
     }
 
+    public static String extractForwardedFor(HttpServletRequest servlet) {
+        if (servlet == null) {
+            return null;
+        }
+        var values = servlet.getHeaders("X-Forwarded-For");
+        if (values == null || !values.hasMoreElements()) {
+            return servlet.getHeader("X-Forwarded-For");
+        }
+        String first = values.nextElement();
+        if (!values.hasMoreElements()) {
+            return first;
+        }
+        var sb = new StringBuilder(first == null ? "" : first);
+        while (values.hasMoreElements()) {
+            sb.append(", ").append(values.nextElement());
+        }
+        return sb.toString();
+    }
+
     public static Map<String, String> extractHeaders(HttpServletRequest servlet) {
         var headers = new TreeMap<String, String>();
         var names = servlet.getHeaderNames();
@@ -240,6 +281,91 @@ public final class RequestContext {
             }
         }
         return headers;
+    }
+
+    /** 轻量查询参数重复键与百分号转义校验：无 '&' 时零对象分配，语义与 {@link #parseQuery(String)} 严格等价。 */
+    public static void validateNoDuplicateQueryKeys(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return;
+        }
+        int effectiveEnd = raw.length();
+        while (effectiveEnd > 0 && raw.charAt(effectiveEnd - 1) == '&') {
+            effectiveEnd--;
+        }
+        if (effectiveEnd == 0) {
+            return;
+        }
+        int firstAmp = raw.indexOf('&');
+        if (firstAmp < 0 || firstAmp >= effectiveEnd) {
+            validateQueryPairPercentEncoding(raw, 0, effectiveEnd);
+            return;
+        }
+        Set<String> seenKeys = new HashSet<>();
+        int pos = 0;
+        while (pos <= effectiveEnd) {
+            int amp = raw.indexOf('&', pos);
+            int pairEnd = (amp < 0 || amp >= effectiveEnd) ? effectiveEnd : amp;
+            int eq = findChar(raw, '=', pos, pairEnd);
+            int keyEnd = eq >= 0 ? eq : pairEnd;
+            if (eq >= 0) {
+                validatePercentEncoding(raw, eq + 1, pairEnd);
+            }
+            String key = decodeQuerySlice(raw, pos, keyEnd);
+            if (!seenKeys.add(key)) {
+                throw new IllegalArgumentException("Duplicate query parameter");
+            }
+            if (amp < 0 || amp >= effectiveEnd) {
+                break;
+            }
+            pos = amp + 1;
+        }
+    }
+
+    private static void validateQueryPairPercentEncoding(String raw, int start, int end) {
+        int eq = findChar(raw, '=', start, end);
+        if (eq >= 0) {
+            validatePercentEncoding(raw, start, eq);
+            validatePercentEncoding(raw, eq + 1, end);
+        } else {
+            validatePercentEncoding(raw, start, end);
+        }
+    }
+
+    private static void validatePercentEncoding(String raw, int start, int end) {
+        for (int i = start; i < end; i++) {
+            if (raw.charAt(i) == '%') {
+                if (i + 2 >= end || !isHexDigit(raw.charAt(i + 1)) || !isHexDigit(raw.charAt(i + 2))) {
+                    throw new IllegalArgumentException("Invalid percent encoding in query parameter");
+                }
+                i += 2;
+            }
+        }
+    }
+
+    private static String decodeQuerySlice(String raw, int start, int end) {
+        boolean needsDecode = false;
+        for (int i = start; i < end; i++) {
+            char c = raw.charAt(i);
+            if (c == '%' || c == '+') {
+                needsDecode = true;
+                break;
+            }
+        }
+        String slice = raw.substring(start, end);
+        return needsDecode ? URLDecoder.decode(slice, StandardCharsets.UTF_8) : slice;
+    }
+
+    private static int findChar(String s, char target, int start, int end) {
+        for (int i = start; i < end; i++) {
+            if (s.charAt(i) == target) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isHexDigit(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
     public static Map<String, String> parseQuery(String raw) {

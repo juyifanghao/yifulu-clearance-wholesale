@@ -14,6 +14,7 @@ import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.TransportErrorCode;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.DatabaseRetryableConflict;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -47,6 +48,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
     private final ReconciliationCases reconciliation;
     private final ApiRateLimiters rateLimiters;
     private final TrustedProxyResolver proxyResolver;
+    private final Codec wireCodec;
 
     public ApiRequestPreflightFilter(
             ReadOnlyCaseRuntime runtime,
@@ -59,6 +61,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         this.reconciliation = Objects.requireNonNull(reconciliation, "reconciliation");
         this.rateLimiters = Objects.requireNonNull(rateLimiters, "rateLimiters");
         this.proxyResolver = Objects.requireNonNull(proxyResolver, "proxyResolver");
+        this.wireCodec = StrictRecordJsonHttpMessageConverter.wireCodecFor(this.runtime.codec());
     }
 
     @Override
@@ -73,9 +76,11 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         long startNanos = System.nanoTime();
         String method = request.getMethod();
         String path = request.getRequestURI();
-        Map<String, String> headers = RequestContext.extractHeaders(request);
         String requestId = RequestContext.resolveOrAssignRequestId(request);
-        String clientIp = proxyResolver.resolveClientIp(request.getRemoteAddr(), headers);
+        String clientIp = proxyResolver.resolveClientIp(
+                request.getRemoteAddr(),
+                RequestContext.extractForwardedFor(request),
+                request.getHeader("X-Real-IP"));
         boolean commandWrite = HttpStatusMapper.isCommandWriteRoute(method, path);
 
         RequestContext.setClientIp(request, clientIp);
@@ -88,30 +93,31 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
                 return;
             }
         } else if (HttpStatusMapper.isSupplierApiRoute(path)) {
-            if (!preflightSupplierApiRateLimit(request, response, method, path, headers, clientIp, requestId,
+            if (!preflightSupplierApiRateLimit(request, response, method, path, clientIp, requestId,
                     commandWrite, startNanos)) {
                 return;
             }
         }
 
         int maxBytes = HttpStatusMapper.maxBodyBytes(method, path);
-        if (!validateDeclaredContentLength(request, response, method, path, headers, requestId, commandWrite,
+        String rawContentLength = request.getHeader(HttpHeaders.CONTENT_LENGTH);
+        if (!validateDeclaredContentLength(request, response, method, path, rawContentLength, requestId, commandWrite,
                 maxBytes, startNanos)) {
             return;
         }
 
         if (HttpStatusMapper.isUploadRoute(method, path)) {
-            if (!preflightUpload(request, response, method, path, headers, clientIp, requestId, startNanos)) {
+            if (!preflightUpload(request, response, method, path, clientIp, requestId, startNanos)) {
                 return;
             }
         } else if (HttpStatusMapper.isReconcileRoute(method, path)) {
-            if (!preflightReconcile(request, response, method, path, headers, clientIp, requestId, startNanos)) {
+            if (!preflightReconcile(request, response, method, path, clientIp, requestId, startNanos)) {
                 return;
             }
         }
 
         try {
-            RequestContext.parseQuery(request.getQueryString());
+            RequestContext.validateNoDuplicateQueryKeys(request.getQueryString());
         } catch (IllegalArgumentException ex) {
             logAndReject(response, method, path, requestId, RequestContext.resolveActorId(request), commandWrite,
                     400, TransportErrorCode.INVALID_REQUEST.code(), "http.invalid_request", startNanos);
@@ -122,6 +128,8 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         if (HttpStatusMapper.isMultipartEvidenceUploadRoute(method, path)
                 && isMultipartContentType(request.getContentType())) {
             downstreamRequest = request;
+        } else if (isBodylessSafeRead(method, request, rawContentLength)) {
+            downstreamRequest = request;
         } else {
             byte[] body = request.getInputStream().readNBytes(maxBytes + 1);
             if (body.length > maxBytes) {
@@ -129,7 +137,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
                         413, TransportErrorCode.REQUEST_TOO_LARGE.code(), "http.payload_too_large", startNanos);
                 return;
             }
-            downstreamRequest = new BoundedHttpServletRequestWrapper(request, body);
+            downstreamRequest = BoundedHttpServletRequestWrapper.wrapOwned(request, body);
         }
 
         response.setHeader("X-Request-Id", requestId);
@@ -147,6 +155,26 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         }
     }
 
+    private static boolean isBodylessSafeRead(
+            String method, HttpServletRequest request, String rawContentLength) {
+        if (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+            return false;
+        }
+        if (request.getContentLengthLong() > 0L) {
+            return false;
+        }
+        if (rawContentLength != null && !rawContentLength.isBlank()) {
+            if (Long.parseLong(rawContentLength.strip()) > 0L) {
+                return false;
+            }
+        }
+        if (request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null) {
+            return false;
+        }
+        var transferEncodings = request.getHeaders(HttpHeaders.TRANSFER_ENCODING);
+        return transferEncodings == null || !transferEncodings.hasMoreElements();
+    }
+
     private static boolean isMultipartContentType(String contentType) {
         return contentType != null
                 && contentType.strip().regionMatches(true, 0, "multipart/", 0, "multipart/".length());
@@ -157,12 +185,11 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             String method,
             String path,
-            Map<String, String> headers,
+            String rawContentLength,
             String requestId,
             boolean commandWrite,
             int maxBytes,
             long startNanos) throws IOException {
-        String rawContentLength = headers.get("content-length");
         if (rawContentLength != null && !rawContentLength.isBlank()) {
             String trimmed = rawContentLength.strip();
             try {
@@ -178,7 +205,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
                     return false;
                 }
             } catch (NumberFormatException ex) {
-                if (trimmed.matches("\\+?\\d+")) {
+                if (isUnsignedDigits(trimmed)) {
                     logAndReject(response, method, path, requestId, "anonymous", commandWrite,
                             413, TransportErrorCode.REQUEST_TOO_LARGE.code(), "http.payload_too_large", startNanos);
                     return false;
@@ -192,6 +219,24 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             logAndReject(response, method, path, requestId, "anonymous", commandWrite,
                     413, TransportErrorCode.REQUEST_TOO_LARGE.code(), "http.payload_too_large", startNanos);
             return false;
+        }
+        return true;
+    }
+
+    private static boolean isUnsignedDigits(String value) {
+        int len = value.length();
+        int idx = 0;
+        if (len > 0 && value.charAt(0) == '+') {
+            idx = 1;
+        }
+        if (idx >= len) {
+            return false;
+        }
+        for (int i = idx; i < len; i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
         }
         return true;
     }
@@ -227,13 +272,12 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             String method,
             String path,
-            Map<String, String> headers,
             String clientIp,
             String requestId,
             boolean commandWrite,
             long startNanos) throws IOException {
         try {
-            rateLimiters.acquireSupplierShipIngress(clientIp, headers.get("x-supplier-id"));
+            rateLimiters.acquireSupplierShipIngress(clientIp, request.getHeader("X-Supplier-Id"));
             RequestContext.setPreflightVerified(request, true);
             return true;
         } catch (BusinessException failure) {
@@ -254,13 +298,13 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             String method,
             String path,
-            Map<String, String> headers,
             String clientIp,
             String requestId,
             long startNanos) throws IOException {
         String actorId = "anonymous";
         try {
-            Actor actor = identity.authenticate(RequestContext.extractBearerTokenHeader(headers.get("authorization")));
+            Actor actor = identity.authenticate(
+                    RequestContext.extractBearerTokenHeader(request.getHeader(HttpHeaders.AUTHORIZATION)));
             actorId = actor.userId();
             RequestContext.setActor(request, actor);
             rateLimiters.acquireUpload(actor.userId(), clientIp);
@@ -284,13 +328,13 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             String method,
             String path,
-            Map<String, String> headers,
             String clientIp,
             String requestId,
             long startNanos) throws IOException {
         String actorId = "anonymous";
         try {
-            Actor actor = identity.authenticate(RequestContext.extractBearerTokenHeader(headers.get("authorization")));
+            Actor actor = identity.authenticate(
+                    RequestContext.extractBearerTokenHeader(request.getHeader(HttpHeaders.AUTHORIZATION)));
             actorId = actor.userId();
             RequestContext.setActor(request, actor);
             reconciliation.requireReconciliationAccess(actor);
@@ -349,7 +393,7 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         HttpData envelope = commandWrite
                 ? ApiCommandErrorResponseDTO.of(requestId, code, preflightTxOutcome(status).name())
                 : ApiErrorResponseDTO.of(requestId, code);
-        byte[] encoded = StrictRecordJsonHttpMessageConverter.encodeHttpData(runtime.codec(), envelope);
+        byte[] encoded = StrictRecordJsonHttpMessageConverter.encodeWithWireCodec(wireCodec, envelope);
         response.setStatus(status);
         response.setContentType(JSON_UTF8_CONTENT_TYPE);
         response.setHeader("X-Request-Id", requestId);

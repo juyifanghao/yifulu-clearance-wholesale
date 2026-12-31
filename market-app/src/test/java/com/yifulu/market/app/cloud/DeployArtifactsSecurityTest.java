@@ -240,6 +240,10 @@ class DeployArtifactsSecurityTest {
         assertTrue(dockerfile.contains("JAVA_TOOL_OPTIONS="), "Dockerfile 必须使用标准 JAVA_TOOL_OPTIONS 对齐根镜像");
         assertTrue(dockerfile.contains("-XX:MaxRAMPercentage=70.0"), "Dockerfile 必须配置容器内存 70% 上限");
         assertTrue(dockerfile.contains("-XX:+ExitOnOutOfMemoryError"), "Dockerfile 必须配置 OOM 快速退出");
+        assertTrue(dockerfile.contains("-Xss512k"), "Dockerfile 必须配置 -Xss512k 线程栈大小");
+        assertTrue(dockerfile.contains("-XX:+UseG1GC"), "Dockerfile 必须显式配置 G1GC");
+        assertTrue(dockerfile.contains("-XX:MaxGCPauseMillis=100"), "Dockerfile 必须配置 MaxGCPauseMillis=100");
+        assertFalse(dockerfile.contains("-Xss256k"), "Dockerfile 不得使用过小的 -Xss256k 线程栈");
         assertFalse(dockerfile.contains("JAVA_OPTS"), "Dockerfile 不得继续使用非标准 JAVA_OPTS 包装");
         assertFalse(dockerfile.contains("MaxRAMPercentage=75.0"), "Dockerfile 不得保留旧 75.0 内存上限");
         assertTrue(dockerfile.contains("-Duser.timezone=UTC"), "Dockerfile 必须强制 JVM UTC 时区");
@@ -267,8 +271,12 @@ class DeployArtifactsSecurityTest {
                 appBlock.contains("JAVA_TOOL_OPTIONS:")
                         && appBlock.contains("${JAVA_TOOL_OPTIONS:-")
                         && appBlock.contains("-XX:MaxRAMPercentage=70.0")
-                        && appBlock.contains("-XX:+ExitOnOutOfMemoryError"),
-                "compose.prod.yaml 必须通过可覆盖的 JAVA_TOOL_OPTIONS 对齐 70% 内存上限与 OOM 快速退出");
+                        && appBlock.contains("-XX:+ExitOnOutOfMemoryError")
+                        && appBlock.contains("-Xss512k")
+                        && appBlock.contains("-XX:+UseG1GC")
+                        && appBlock.contains("-XX:MaxGCPauseMillis=100"),
+                "compose.prod.yaml 必须通过可覆盖的 JAVA_TOOL_OPTIONS 对齐 70% 内存上限、OOM 快速退出、-Xss512k 与 G1GC");
+        assertFalse(appBlock.contains("-Xss256k"), "compose.prod.yaml 不得使用过小的 -Xss256k 线程栈");
 
         assertHasCapDropAll(appBlock, "app");
         assertTrue(appBlock.contains("read_only: true"), "app 容器必须启用只读根文件系统");
@@ -321,6 +329,14 @@ class DeployArtifactsSecurityTest {
             assertTrue(
                     block.contains("proxy_hide_header Content-Security-Policy;"),
                     proxiedBlockHeader + " 必须隐藏上游 BrowserSecurityFilter 的 Content-Security-Policy 以避免双 CSP 冲突");
+        }
+        for (String consoleBlockHeader : List.of(
+                "location ^~ /console/assets/ {",
+                "location ^~ /console/ {")) {
+            String block = extractBlock(httpsServerBlock, consoleBlockHeader);
+            assertTrue(
+                    block.contains("proxy_hide_header Cache-Control;"),
+                    consoleBlockHeader + " 必须隐藏上游 MarketWebMvcConfig 的 Cache-Control 以避免重复/冲突缓存头");
         }
 
         String rootRedirectBlock = extractBlock(httpsServerBlock, "location = / {");
@@ -394,6 +410,17 @@ class DeployArtifactsSecurityTest {
                 "OSS WebP rewrite 必须以末尾 ? 防止重复拼接原始 $args");
         assertFalse(mediaBlock.contains("?$oss_query break;"), "OSS rewrite 禁止未封尾直接拼接 $oss_query");
 
+        String publicMediaBlock = extractBlock(nginx, "location ~ ^/api/(media/[^/]+/[^/]+|shops/[^/]+/logo)$ {");
+        assertTrue(publicMediaBlock.contains("Strict-Transport-Security"), "公开媒体 location 必须保留 HSTS");
+        assertTrue(publicMediaBlock.contains("Content-Security-Policy"), "公开媒体 location 必须保留 CSP");
+        assertFalse(publicMediaBlock.contains("proxy_hide_header Cache-Control;"),
+                "公开媒体 location 不得剥离后端 Cache-Control");
+        Pattern publicMediaPattern = Pattern.compile("^/api/(media/[^/]+/[^/]+|shops/[^/]+/logo)$");
+        assertTrue(publicMediaPattern.matcher("/api/media/lst_1/ev_1").matches());
+        assertTrue(publicMediaPattern.matcher("/api/shops/m_1/logo").matches());
+        assertFalse(publicMediaPattern.matcher("/api/evidence/ev_1").matches(), "私密凭证绝不可命中公开媒体缓存 location");
+        assertFalse(publicMediaPattern.matcher("/api/order-media/ord_1/ev_1").matches(), "订单私密图绝不可命中公开媒体缓存 location");
+
         Matcher cspMatcher = CSP_HEADER_PATTERN.matcher(nginx);
         assertTrue(cspMatcher.find(), "Nginx 必须配置严格 Content-Security-Policy");
         int cspHeaderCount = 0;
@@ -401,7 +428,7 @@ class DeployArtifactsSecurityTest {
             cspHeaderCount++;
             assertStrictCspDirectives(cspMatcher.group(1));
         } while (cspMatcher.find());
-        assertEquals(6, cspHeaderCount, "Nginx server 与各覆写 add_header 的 location 均须完整保留 CSP");
+        assertEquals(7, cspHeaderCount, "Nginx server 与各覆写 add_header 的 location 均须完整保留 CSP");
 
         String alerts = Files.readString(repoRoot.resolve("deploy/prometheus-alerts.yml"), StandardCharsets.UTF_8);
         assertTrue(alerts.contains("YifuluWechatShippingSyncDead"), "最小生产告警规则必须包含微信发货同步 DEAD 告警");

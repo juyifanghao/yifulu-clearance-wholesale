@@ -221,14 +221,16 @@ class StorefrontAndQuotationBugfixTest {
                     new StorefrontSaveRequestDTO(shopA, "测试旗舰店", "", "简介", "400-100-1000", "仓库A"));
             assertNotFound(get(router, "/api/shops/" + shopA + "/logo"));
 
-            // 保存合法 PRODUCT Logo -> 200 + nosniff + no-store + 精确 PNG 字节
+            // 保存合法 PRODUCT Logo -> 200 + nosniff + 公开短缓存 + ETag + 精确 PNG 字节
             var logoA = f.proof(SELLER, "PRODUCT");
             f.merchantCases.saveStorefront(SELLER, f.key(),
                     new StorefrontSaveRequestDTO(shopA, "测试旗舰店", logoA.id(), "简介", "400-100-1000", "仓库A"));
             var okA = get(router, "/api/shops/" + shopA + "/logo");
             assertEquals(200, okA.status());
             assertEquals("image/png", okA.contentType());
-            assertEquals("no-store", okA.header("Cache-Control"));
+            assertEquals("public, max-age=300, must-revalidate", okA.header("Cache-Control"));
+            assertNotNull(okA.header("ETag"));
+            assertFalse(okA.header("ETag").isBlank());
             assertEquals("nosniff", okA.header("X-Content-Type-Options"));
             assertArrayEquals(Base64.getDecoder().decode(PNG), okA.body());
 

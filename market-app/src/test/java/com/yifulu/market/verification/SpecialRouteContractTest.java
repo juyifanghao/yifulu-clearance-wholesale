@@ -228,7 +228,8 @@ class SpecialRouteContractTest {
         }
         var categories = (List<?>) data(get("/api/categories", null));
         assertTrue(categories.stream().anyMatch(v -> "GENERAL".equals(((Map<?, ?>) v).get("code"))));
-        image(get("/api/media/" + item.id() + "/" + item.images().get(0), null), "no-store");
+        image(get("/api/media/" + item.id() + "/" + item.images().get(0), null),
+                "public, max-age=300, must-revalidate");
         denied(get("/api/media/" + item.id() + "/" + secondImg.id(), null), 404);
         f.listings.suspendListing(SELLER, f.key(), new ListingSuspendRequestDTO(item.id(), "withdrawn"));
         denied(get("/api/catalog/" + item.id(), null), 422);

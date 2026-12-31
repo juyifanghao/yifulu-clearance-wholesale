@@ -19,7 +19,9 @@ import com.yifulu.market.trigger.CommandRequestMapper;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.ErrorCodeRegistry;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 import org.springframework.http.HttpInputMessage;
 import org.springframework.http.HttpOutputMessage;
 import org.springframework.http.MediaType;
@@ -67,6 +70,9 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
             RepriceRequestDTO.class, Commands.Reprice.class,
             PreviewRequestDTO.class, Commands.Preview.class);
 
+    private static final Object SELF_WIRE_CODEC = new Object();
+    private static final WeakHashMap<Codec, Object> WIRE_CODEC_CACHE = new WeakHashMap<>();
+
     private final Codec codec;
     private final Codec wireCodec;
 
@@ -74,7 +80,7 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
         super(MediaType.APPLICATION_JSON, new MediaType("application", "*+json"));
         setDefaultCharset(StandardCharsets.UTF_8);
         this.codec = Objects.requireNonNull(codec, "codec");
-        this.wireCodec = this.codec.omittingNullFieldsFor(OMIT_NULL_RESPONSE_TYPES);
+        this.wireCodec = wireCodecFor(this.codec);
     }
 
     @Override
@@ -144,21 +150,58 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
     protected void writeInternal(Object value, Type type, HttpOutputMessage outputMessage)
             throws IOException, HttpMessageNotWritableException {
         Objects.requireNonNull(value, "value");
-        byte[] encoded = wireCodec.encode(value).getBytes(StandardCharsets.UTF_8);
         outputMessage.getHeaders().setContentType(UTF8_APPLICATION_JSON);
-        outputMessage.getBody().write(encoded);
+        wireCodec.encodeTo(value, outputMessage.getBody());
+    }
+
+    static Codec wireCodecFor(Codec codec) {
+        Objects.requireNonNull(codec, "codec");
+        synchronized (WIRE_CODEC_CACHE) {
+            Object cached = WIRE_CODEC_CACHE.get(codec);
+            if (cached == SELF_WIRE_CODEC) {
+                return codec;
+            }
+            if (cached instanceof WeakReference<?> ref && ref.get() instanceof Codec resolved) {
+                return resolved;
+            }
+        }
+        Codec derived = codec.omittingNullFieldsFor(OMIT_NULL_RESPONSE_TYPES);
+        Object valueToStore = derived == codec ? SELF_WIRE_CODEC : new WeakReference<>(derived);
+        synchronized (WIRE_CODEC_CACHE) {
+            Object existing = WIRE_CODEC_CACHE.get(codec);
+            if (existing == SELF_WIRE_CODEC) {
+                return codec;
+            }
+            if (existing instanceof WeakReference<?> ref && ref.get() instanceof Codec resolved) {
+                return resolved;
+            }
+            WIRE_CODEC_CACHE.put(codec, valueToStore);
+        }
+        return derived;
+    }
+
+    static byte[] encodeWithWireCodec(Codec wireCodec, Object value) {
+        Objects.requireNonNull(wireCodec, "wireCodec");
+        Objects.requireNonNull(value, "value");
+        var buffer = new ByteArrayOutputStream(256);
+        try {
+            wireCodec.encodeTo(value, buffer);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Unexpected IOException while encoding JSON to byte buffer", ex);
+        }
+        return buffer.toByteArray();
     }
 
     public static byte[] encodeHttpData(Codec codec, HttpData data) {
         Objects.requireNonNull(codec, "codec");
         Objects.requireNonNull(data, "data");
-        return codec.omittingNullFieldsFor(OMIT_NULL_RESPONSE_TYPES).encode(data).getBytes(StandardCharsets.UTF_8);
+        return encodeWithWireCodec(wireCodecFor(codec), data);
     }
 
     public static byte[] encodeDto(Codec codec, Object dto) {
         Objects.requireNonNull(codec, "codec");
         Objects.requireNonNull(dto, "dto");
-        return codec.omittingNullFieldsFor(OMIT_NULL_RESPONSE_TYPES).encode(dto).getBytes(StandardCharsets.UTF_8);
+        return encodeWithWireCodec(wireCodecFor(codec), dto);
     }
 
     static boolean isSupportedDtoClass(Class<?> clazz) {

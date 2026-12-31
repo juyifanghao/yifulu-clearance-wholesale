@@ -52,7 +52,9 @@ class ArchitectureTest {
             .that().resideInAPackage("com.yifulu.market.trigger..")
             .and().doNotHaveFullyQualifiedName("com.yifulu.market.trigger.http.StrictRecordJsonHttpMessageConverter")
             .and().doNotHaveFullyQualifiedName("com.yifulu.market.trigger.HistoricalSnapshot")
-            .should().callMethod(com.yifulu.market.types.Codec.class, "encode", Object.class);
+            .should().callMethod(com.yifulu.market.types.Codec.class, "encode", Object.class)
+            .orShould()
+            .callMethod(com.yifulu.market.types.Codec.class, "encodeTo", Object.class, java.io.OutputStream.class);
 
     @ArchTest
     static final ArchRule http_dtos_do_not_embed_internal_models = noClasses()
@@ -172,6 +174,7 @@ class ArchitectureTest {
                             .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
                                     "org.springframework.web..",
                                     "org.springframework.http..",
+                                    "org.springframework.core.io..",
                                     "org.springframework.stereotype..",
                                     "org.springframework.validation.."))));
 
