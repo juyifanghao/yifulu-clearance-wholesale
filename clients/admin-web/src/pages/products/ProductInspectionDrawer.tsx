@@ -102,6 +102,7 @@ export function ProductInspectionDrawer({
     <Drawer
       open={Boolean(detailProduct)}
       size="large"
+      destroyOnHidden
       title={detailProduct?.title ?? "商品详情"}
       closable={!approveBusy}
       keyboard={!approveBusy}

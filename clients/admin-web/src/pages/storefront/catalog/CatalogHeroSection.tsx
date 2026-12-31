@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   ChevronRight,
   FileCheck2,
@@ -155,7 +155,7 @@ function renderHeroCategoryIcon(iconKey: HeroCategoryShortcut["iconKey"]) {
   }
 }
 
-export function CatalogHeroSection({
+export const CatalogHeroSection = memo(function CatalogHeroSection({
   user,
   capabilities,
   portalHome = null,
@@ -374,7 +374,7 @@ export function CatalogHeroSection({
 
           {/* 5 张白底垂类场景方卡 */}
           <div className="grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5 lg:max-w-[740px]">
-            {heroSceneCards.map((card) => (
+            {heroSceneCards.map((card, index) => (
               <button
                 key={card.id}
                 type="button"
@@ -389,6 +389,8 @@ export function CatalogHeroSection({
                       publicUrl={card.item.publicUrl}
                       category={card.item.category}
                       title={card.item.title}
+                      eager
+                      fetchPriority={index === 0 ? "high" : undefined}
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                   ) : (
@@ -490,6 +492,7 @@ export function CatalogHeroSection({
                       publicUrl={item.publicUrl}
                       category={item.category}
                       title={item.title}
+                      eager
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                   </div>
@@ -589,6 +592,7 @@ export function CatalogHeroSection({
                       publicUrl={item.publicUrl}
                       category={item.category}
                       title={item.title}
+                      eager
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                     <span className="absolute top-0 left-0 max-w-full truncate whitespace-nowrap rounded-br-lg bg-brand-storefront-accent/90 px-1.5 py-0.5 text-[10px] leading-tight font-semibold text-white">
@@ -687,6 +691,7 @@ export function CatalogHeroSection({
                       publicUrl={item.publicUrl}
                       category={item.category}
                       title={item.title}
+                      eager
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                     <span className="absolute top-0 left-0 max-w-full truncate whitespace-nowrap rounded-br-lg bg-brand-storefront-accent/90 px-1.5 py-0.5 text-[10px] leading-tight font-semibold text-white">
@@ -1043,4 +1048,4 @@ export function CatalogHeroSection({
       </div>
     </section>
   );
-}
+});

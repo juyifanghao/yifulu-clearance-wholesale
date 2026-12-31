@@ -41,6 +41,7 @@ export function ReconcileStatementModal({
   merchantNames,
   payments,
   refunds = [],
+  refundsLoading = false,
   onClose,
   onCompleted,
   onNotify,
@@ -50,6 +51,7 @@ export function ReconcileStatementModal({
   merchantNames: Map<string, string>;
   payments: PlatformPaymentItem[];
   refunds?: PlatformRefundItem[];
+  refundsLoading?: boolean;
   onClose: () => void;
   onCompleted: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -81,6 +83,7 @@ export function ReconcileStatementModal({
   });
 
   const prefillReconcileFromSucceeded = () => {
+    if (refundsLoading) return;
     const result = buildPrefillReconcileRows(header, payments, refunds);
     if (result.kind === "noop") return;
     if (result.kind === "error") {
@@ -250,8 +253,13 @@ export function ReconcileStatementModal({
             外部账单收退款明细
           </span>
           <Space wrap size={6}>
-            <Button size="small" onClick={prefillReconcileFromSucceeded}>
-              一键导入已入账流水
+            <Button
+              size="small"
+              loading={refundsLoading}
+              disabled={refundsLoading}
+              onClick={prefillReconcileFromSucceeded}
+            >
+              {refundsLoading ? "退款流水加载中…" : "一键导入已入账流水"}
             </Button>
             <Button
               size="small"

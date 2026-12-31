@@ -150,7 +150,7 @@ export const buyerClient = {
   register: (login: string, password: string) => api.register(login, password),
   logout: () => api.logout(),
   me: () => api.me(),
-  health: (): Promise<HealthStatus> => api.health(),
+  health: (signal?: AbortSignal): Promise<HealthStatus> => api.health(signal),
   async fetchStorefrontCapabilities(): Promise<StorefrontCapabilities> {
     try {
       return resolveStorefrontCapabilities(await api.health());

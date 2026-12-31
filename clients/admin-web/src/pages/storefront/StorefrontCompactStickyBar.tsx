@@ -145,6 +145,9 @@ export const StorefrontCompactStickyBar = forwardRef<
             <img
               src={BRAND_LOGO_SRC}
               alt=""
+              width={32}
+              height={32}
+              decoding="async"
               className="h-full w-full object-cover"
             />
           </span>

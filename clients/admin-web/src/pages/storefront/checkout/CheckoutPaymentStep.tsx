@@ -6,7 +6,7 @@ import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
 import { queryKeys } from "../../../queries/queryKeys";
 import { useStorefrontShopQuery } from "../../../queries/storefrontQueries";
 import type { HealthStatus, LiveUser } from "../../../types";
-import { generateQrSvg, type QrMatrixSvg } from "../../../utils/qrSvg";
+import type { QrMatrixSvg } from "../../../utils/qrSvg";
 import {
   OrderPhoto,
   PriceDisplay,
@@ -363,6 +363,15 @@ export function CheckoutPaymentStep({
         payment.id,
         controller.signal,
       );
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        activeOrderIdRef.current !== targetOrderId ||
+        nativeQrRequestSeqRef.current !== requestSeq
+      ) {
+        return;
+      }
+      const { generateQrSvg } = await import("../../../utils/qrSvg");
       if (
         controller.signal.aborted ||
         !mountedRef.current ||

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import type { PortalHomeResponseDTO } from "../../generated/contracts";
 import type { CategoryOption, LiveUser } from "../../types";
 import {
@@ -173,12 +173,17 @@ export function CatalogGrid({
     ],
   );
 
-  const handleScrollToCatalog = () => {
+  const handleScrollToCatalog = useCallback(() => {
     const anchor = document.getElementById("catalog-feed-anchor");
     if (anchor && typeof anchor.scrollIntoView === "function") {
       anchor.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-  };
+  }, []);
+
+  const handleSelectHeroProduct = useCallback(
+    (item: CatalogItem) => onSelectProduct(item),
+    [onSelectProduct],
+  );
 
   return (
     <div className="pb-10">
@@ -209,7 +214,7 @@ export function CatalogGrid({
             onSceneChange={onSceneChange}
             onTogglePickupOnly={onTogglePickupOnly}
             onScrollToCatalog={handleScrollToCatalog}
-            onSelectProduct={(item) => onSelectProduct(item)}
+            onSelectProduct={handleSelectHeroProduct}
             onOpenAuth={onOpenAuth}
             onOpenBuyerCenter={onOpenBuyerCenter}
             onOpenShopApply={onOpenShopApply}

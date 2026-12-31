@@ -557,10 +557,13 @@ describe("Issues #596 & #601: WeChat shipping sync ACL, DEAD badge, negative err
     );
 
     const tab = await screen.findByRole("tab", {
-      name: /微信发货同步.*2 异常/,
+      name: /微信发货同步/,
     });
     fireEvent.click(tab);
 
+    await screen.findByRole("tab", {
+      name: /微信发货同步.*2 异常/,
+    });
     expect(await screen.findByText("门店自提核销")).toBeTruthy();
     expect(screen.getByText("失败原因：渠道连接超时")).toBeTruthy();
     expect(

@@ -113,7 +113,7 @@ export function storefrontFilterReducer(
 
 export function filterAndSortCatalogItems(
   allItems: CatalogItem[],
-  filters: StorefrontFilterState,
+  filters: Omit<StorefrontFilterState, "keywordInput">,
 ): CatalogItem[] {
   const preScene = filterCatalogItemsExcludingScene(allItems, filters);
   const filtered =

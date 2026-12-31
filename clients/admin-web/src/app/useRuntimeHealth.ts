@@ -24,7 +24,7 @@ export function useRuntimeHealth(
       queryKey: RUNTIME_HEALTH_QUERY_KEY,
       queryFn: async ({ signal }) => {
         try {
-          const h = await api.health();
+          const h = await api.health(signal);
           if (!signal.aborted) {
             callbackRef.current(Boolean(h && h.pcStorefrontEnabled !== false));
           }

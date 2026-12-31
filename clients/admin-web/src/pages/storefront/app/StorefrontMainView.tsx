@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type Dispatch } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type Dispatch } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Navigate,
@@ -45,6 +45,8 @@ import {
   type CatalogItem,
   type CheckoutSelection,
   type StorefrontPageView,
+  type StorefrontScene,
+  type StorefrontSort,
 } from "../storefrontTypes";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
@@ -53,6 +55,7 @@ import {
 import type {
   StorefrontFilterAction,
   StorefrontFilterState,
+  StorefrontSellerFilter,
 } from "./storefrontFilterReducer";
 
 const ProductDetailModal = lazy(() =>
@@ -186,6 +189,16 @@ function ProductDetailRoute({
       <Suspense fallback={<StorefrontRouteFallback />}>
         <ProductDetailModal
           initialItem={activeItem}
+          hydratedListingId={
+            !warmItem && detailQuery.data?.id === listingId
+              ? listingId
+              : undefined
+          }
+          hydratedDataUpdatedAt={
+            !warmItem && detailQuery.data?.id === listingId
+              ? detailQuery.dataUpdatedAt
+              : undefined
+          }
           initialAction={initialAction}
           categories={categories}
           isLoggedIn={Boolean(user)}
@@ -528,6 +541,63 @@ export function StorefrontMainView({
 }: StorefrontMainViewProps) {
   const factoryEnabled = isFactorySellerEnabled(capabilities);
   const selfOpOnly = isSelfOperatedOnly(capabilities);
+  const handleSceneChange = useCallback(
+    (next: StorefrontScene) =>
+      dispatchFilter({ type: "SET_SCENE", scene: next }),
+    [dispatchFilter],
+  );
+  const handleSelectCategory = useCallback(
+    (code: string) =>
+      dispatchFilter({ type: "SET_CATEGORY", category: code }),
+    [dispatchFilter],
+  );
+  const handleSellerFilterChange = useCallback(
+    (next: StorefrontSellerFilter) =>
+      dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: next }),
+    [dispatchFilter],
+  );
+  const handleClearKeyword = useCallback(
+    () => dispatchFilter({ type: "CLEAR_KEYWORD" }),
+    [dispatchFilter],
+  );
+  const handleTogglePickupOnly = useCallback(
+    (val: boolean) =>
+      dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val }),
+    [dispatchFilter],
+  );
+  const handleToggleSingleUnitOnly = useCallback(
+    (val: boolean) =>
+      dispatchFilter({ type: "SET_SINGLE_UNIT_ONLY", singleUnitOnly: val }),
+    [dispatchFilter],
+  );
+  const handleToggleSampleOnly = useCallback(
+    (val: boolean) =>
+      dispatchFilter({ type: "SET_SAMPLE_ONLY", sampleOnly: val }),
+    [dispatchFilter],
+  );
+  const handleToggleMixedBatchOnly = useCallback(
+    (val: boolean) =>
+      dispatchFilter({ type: "SET_MIXED_BATCH_ONLY", mixedBatchOnly: val }),
+    [dispatchFilter],
+  );
+  const handleToggleInspectionOnly = useCallback(
+    (val: boolean) =>
+      dispatchFilter({ type: "SET_INSPECTION_ONLY", inspectionOnly: val }),
+    [dispatchFilter],
+  );
+  const handleSortChange = useCallback(
+    (next: StorefrontSort) =>
+      dispatchFilter({ type: "SET_SORT", sortBy: next }),
+    [dispatchFilter],
+  );
+  const handleResetFilters = useCallback(
+    () => dispatchFilter({ type: "RESET_ALL" }),
+    [dispatchFilter],
+  );
+  const handleOpenAuthFromCatalog = useCallback(
+    (mode: "login" | "register") => onOpenAuth(mode, ""),
+    [onOpenAuth],
+  );
   const catalogElement = (
     <CatalogGrid
       user={user}
@@ -560,49 +630,22 @@ export function StorefrontMainView({
       favoriteIds={favoriteIds}
       favoriteCount={favoriteCount}
       footprintCount={footprintCount}
-      onSceneChange={(next) =>
-        dispatchFilter({ type: "SET_SCENE", scene: next })
-      }
-      onSelectCategory={(code) =>
-        dispatchFilter({ type: "SET_CATEGORY", category: code })
-      }
-      onSellerFilterChange={(next) =>
-        dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: next })
-      }
-      onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
-      onTogglePickupOnly={(val) =>
-        dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: val })
-      }
-      onToggleSingleUnitOnly={(val) =>
-        dispatchFilter({
-          type: "SET_SINGLE_UNIT_ONLY",
-          singleUnitOnly: val,
-        })
-      }
-      onToggleSampleOnly={(val) =>
-        dispatchFilter({ type: "SET_SAMPLE_ONLY", sampleOnly: val })
-      }
-      onToggleMixedBatchOnly={(val) =>
-        dispatchFilter({
-          type: "SET_MIXED_BATCH_ONLY",
-          mixedBatchOnly: val,
-        })
-      }
-      onToggleInspectionOnly={(val) =>
-        dispatchFilter({
-          type: "SET_INSPECTION_ONLY",
-          inspectionOnly: val,
-        })
-      }
-      onSortChange={(next) =>
-        dispatchFilter({ type: "SET_SORT", sortBy: next })
-      }
-      onResetFilters={() => dispatchFilter({ type: "RESET_ALL" })}
+      onSceneChange={handleSceneChange}
+      onSelectCategory={handleSelectCategory}
+      onSellerFilterChange={handleSellerFilterChange}
+      onClearKeyword={handleClearKeyword}
+      onTogglePickupOnly={handleTogglePickupOnly}
+      onToggleSingleUnitOnly={handleToggleSingleUnitOnly}
+      onToggleSampleOnly={handleToggleSampleOnly}
+      onToggleMixedBatchOnly={handleToggleMixedBatchOnly}
+      onToggleInspectionOnly={handleToggleInspectionOnly}
+      onSortChange={handleSortChange}
+      onResetFilters={handleResetFilters}
       onSelectProduct={onSelectProduct}
       onQuickAddToCart={onQuickAddToCart}
       onToggleFavorite={onToggleFavorite}
       onOpenShop={onOpenShopFromCatalog}
-      onOpenAuth={(mode) => onOpenAuth(mode, "")}
+      onOpenAuth={handleOpenAuthFromCatalog}
       onOpenBuyerCenter={onOpenBuyerCenter}
       onOpenShopApply={onOpenShopApply}
       onSwitchMerchant={onSwitchMerchant}
