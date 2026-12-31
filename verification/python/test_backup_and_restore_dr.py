@@ -740,19 +740,33 @@ class RestoreVerifyUnitTests(unittest.TestCase):
                     b"\xff\xd8\xffroundtrip",
                 )
 
-                # Always force standalone javac compilation of _verifier_source_paths() into temp build_dir.
+                # Always force standalone javac compilation of _verifier_source_paths() into temp build_dir
+                # when all 5 verifier dependency jars are available; on bare CI runners without ~/.m2 or fat jar,
+                # verify fail-closed FileNotFoundError while BackupArchiveCipher roundtrip above still runs real javac.
                 verifier_build = tmp_path / "verifier-build"
-                has_driver = True
+                has_verifier_deps = True
                 try:
-                    restore_verify.find_mysql_driver_jar(verify_work)
+                    restore_verify.find_verifier_dependency_jars(verify_work)
                 except FileNotFoundError:
-                    has_driver = False
-                if has_driver:
+                    has_verifier_deps = False
+                if has_verifier_deps:
                     verifier_cp = restore_verify.resolve_verifier_classpath(verify_work, build_dir=verifier_build)
                     self.assertTrue(
                         (verifier_build / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class").is_file()
                     )
                     self.assertTrue(verifier_cp.startswith(str(verifier_build) + os.pathsep))
+                    cp_entries = verifier_cp.split(os.pathsep)
+                    for required_jar in (
+                        "mysql-connector-j-",
+                        "jsqlparser-",
+                        "jackson-databind-",
+                        "jackson-core-",
+                        "jackson-annotations-",
+                    ):
+                        self.assertTrue(
+                            any(Path(entry).name.startswith(required_jar) for entry in cp_entries),
+                            f"Expected {required_jar}*.jar in verifier classpath: {cp_entries}",
+                        )
                     cli_res = subprocess.run(
                         [
                             java_bin,
@@ -773,34 +787,169 @@ class RestoreVerifyUnitTests(unittest.TestCase):
                     self.assertNotEqual(cli_res.returncode, 0)
                     self.assertIn("*_test", cli_res.stderr + cli_res.stdout)
                 else:
-                    dummy_jar = tmp_path / "dummy-mysql.jar"
-                    dummy_jar.write_bytes(b"")
-                    with mock.patch.object(restore_verify, "find_mysql_driver_jar", return_value=dummy_jar):
-                        verifier_cp = restore_verify.resolve_verifier_classpath(verify_work, build_dir=verifier_build)
-                    self.assertTrue(
-                        (verifier_build / "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class").is_file()
-                    )
-                    self.assertIn(str(verifier_build), verifier_cp)
+                    with self.assertRaisesRegex(FileNotFoundError, "jar not found"):
+                        restore_verify.resolve_verifier_classpath(verify_work, build_dir=verifier_build)
+
+    def test_find_verifier_dependency_jars_resolves_from_m2_and_fat_jar_boot_inf_lib(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            custom_repo = tmp_path / "m2-repo"
+            maven_home = tmp_path / "maven-home"
+            (maven_home / "conf").mkdir(parents=True)
+            (maven_home / "conf" / "settings.xml").write_text(
+                f"<settings><localRepository>{custom_repo}</localRepository></settings>\n",
+                encoding="utf-8",
+            )
+
+            expected_coords = [
+                ("com/mysql", "mysql-connector-j", "9.1.0"),
+                ("com/github/jsqlparser", "jsqlparser", "5.4"),
+                ("com/fasterxml/jackson/core", "jackson-databind", "2.21.9"),
+                ("com/fasterxml/jackson/core", "jackson-core", "2.21.9"),
+                ("com/fasterxml/jackson/core", "jackson-annotations", "2.21"),
+            ]
+            for group_path, artifact, ver in expected_coords:
+                vdir = custom_repo / group_path / artifact / ver
+                vdir.mkdir(parents=True)
+                (vdir / f"{artifact}-{ver}.jar").write_bytes(b"jar")
+                (vdir / f"{artifact}-{ver}-sources.jar").write_bytes(b"src")
+            # Older incompatible jsqlparser 4.9 must not override 5.4
+            old_jsql = custom_repo / "com/github/jsqlparser/jsqlparser/4.9"
+            old_jsql.mkdir(parents=True)
+            (old_jsql / "jsqlparser-4.9.jar").write_bytes(b"old")
+
+            env_clean = {
+                "MAVEN_HOME": str(maven_home),
+            }
+            with mock.patch.object(restore_verify, "STANDARD_MVN_SETTINGS", []):
+                with mock.patch.dict(os.environ, env_clean, clear=False):
+                    for key in (
+                        "MYSQL_JDBC_JAR",
+                        "JSQLPARSER_JAR",
+                        "JACKSON_DATABIND_JAR",
+                        "JACKSON_CORE_JAR",
+                        "JACKSON_ANNOTATIONS_JAR",
+                        "M2_HOME",
+                    ):
+                        os.environ.pop(key, None)
+                    with mock.patch("pathlib.Path.home", return_value=tmp_path / "empty-home"):
+                        jars = restore_verify.find_verifier_dependency_jars(tmp_path)
+                        self.assertEqual(
+                            [j.name for j in jars],
+                            [
+                                "mysql-connector-j-9.1.0.jar",
+                                "jsqlparser-5.4.jar",
+                                "jackson-databind-2.21.9.jar",
+                                "jackson-core-2.21.9.jar",
+                                "jackson-annotations-2.21.jar",
+                            ],
+                        )
+
+            # Fallback to BOOT-INF/lib inside market-app-*.jar when local repo only has jsqlparser 4.9 or is empty
+            fake_root = tmp_path / "fake-root"
+            target_dir = fake_root / "market-app/target"
+            target_dir.mkdir(parents=True)
+            fat_jar = target_dir / "market-app-2.1.0-candidate.jar"
+            with zipfile.ZipFile(fat_jar, "w") as zf:
+                for _, artifact, ver in expected_coords:
+                    zf.writestr(f"BOOT-INF/lib/{artifact}-{ver}.jar", b"fat-jar-lib")
+                zf.writestr("BOOT-INF/lib/jsqlparser-4.9.jar", b"old-jsql")
+
+            extract_work = tmp_path / "extract-work"
+            extract_work.mkdir()
+            with mock.patch.object(restore_verify, "ROOT", fake_root):
+                with mock.patch.object(restore_verify, "_candidate_maven_repo_roots", return_value=[tmp_path / "none"]):
+                    with mock.patch.dict(os.environ, {}, clear=False):
+                        for key in (
+                            "MYSQL_JDBC_JAR",
+                            "JSQLPARSER_JAR",
+                            "JACKSON_DATABIND_JAR",
+                            "JACKSON_CORE_JAR",
+                            "JACKSON_ANNOTATIONS_JAR",
+                        ):
+                            os.environ.pop(key, None)
+                        extracted = restore_verify.find_verifier_dependency_jars(extract_work)
+                        self.assertEqual(
+                            [j.name for j in extracted],
+                            [
+                                "mysql-connector-j-9.1.0.jar",
+                                "jsqlparser-5.4.jar",
+                                "jackson-databind-2.21.9.jar",
+                                "jackson-core-2.21.9.jar",
+                                "jackson-annotations-2.21.jar",
+                            ],
+                        )
+                        for jar_path in extracted:
+                            self.assertTrue(jar_path.is_file())
+                            self.assertEqual(jar_path.parent, extract_work)
+
+            # Fail closed with clear FileNotFoundError when neither ~/.m2 nor fat jar provides verifier deps
+            empty_root = tmp_path / "empty-root"
+            empty_root.mkdir()
+            with mock.patch.object(restore_verify, "ROOT", empty_root):
+                with mock.patch.object(restore_verify, "_candidate_maven_repo_roots", return_value=[tmp_path / "none"]):
+                    with mock.patch.dict(os.environ, {}, clear=False):
+                        for key in (
+                            "JAVA_CLASSPATH",
+                            "MYSQL_JDBC_JAR",
+                            "JSQLPARSER_JAR",
+                            "JACKSON_DATABIND_JAR",
+                            "JACKSON_CORE_JAR",
+                            "JACKSON_ANNOTATIONS_JAR",
+                        ):
+                            os.environ.pop(key, None)
+                        with self.assertRaisesRegex(FileNotFoundError, "jar not found"):
+                            restore_verify.resolve_verifier_classpath(extract_work, build_dir=tmp_path / "no-deps-build")
 
     def test_resolve_verifier_classpath_passes_utf8_jvm_encoding_for_non_ascii_paths(self) -> None:
-        """#745: javac must receive -J-Dfile.encoding=UTF-8 so UTF-8 @argfile works on Chinese Windows paths."""
+        """#745: javac must receive -J-Dfile.encoding=UTF-8 and -cp with 5 verifier deps on Chinese Windows paths."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             non_ascii_build = tmp_path / "中文容灾校验目录" / "verifier-build"
-            dummy_jar = tmp_path / "dummy-mysql.jar"
-            dummy_jar.write_bytes(b"")
             captured_cmds: list[list[str]] = []
             real_run = subprocess.run
 
-            def spy_run(cmd, *args, **kwargs):
-                captured_cmds.append(list(cmd))
-                return real_run(cmd, *args, **kwargs)
-
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("JAVA_CLASSPATH", None)
-                with mock.patch.object(restore_verify, "find_mysql_driver_jar", return_value=dummy_jar):
+                has_verifier_deps = True
+                try:
+                    restore_verify.find_verifier_dependency_jars(tmp_path)
+                except FileNotFoundError:
+                    has_verifier_deps = False
+
+                if has_verifier_deps:
+                    def spy_run(cmd, *args, **kwargs):
+                        captured_cmds.append(list(cmd))
+                        return real_run(cmd, *args, **kwargs)
+
                     with mock.patch.object(restore_verify.subprocess, "run", side_effect=spy_run):
                         verifier_cp = restore_verify.resolve_verifier_classpath(tmp_path, build_dir=non_ascii_build)
+                else:
+                    mock_jars = [
+                        tmp_path / "mysql-connector-j-9.1.0.jar",
+                        tmp_path / "jsqlparser-5.4.jar",
+                        tmp_path / "jackson-databind-2.21.9.jar",
+                        tmp_path / "jackson-core-2.21.9.jar",
+                        tmp_path / "jackson-annotations-2.21.jar",
+                    ]
+                    for jar in mock_jars:
+                        with zipfile.ZipFile(jar, "w"):
+                            pass
+
+                    def fake_javac_run(cmd, *args, **kwargs):
+                        captured_cmds.append(list(cmd))
+                        for rel_class in (
+                            "com/yifulu/market/infrastructure/security/BackupArchiveCipher.class",
+                            "com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.class",
+                        ):
+                            out_cls = non_ascii_build / rel_class
+                            out_cls.parent.mkdir(parents=True, exist_ok=True)
+                            out_cls.write_bytes(b"\xca\xfe\xba\xbe")
+                        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+                    with mock.patch.object(restore_verify, "find_verifier_dependency_jars", return_value=mock_jars):
+                        with mock.patch.object(restore_verify.subprocess, "run", side_effect=fake_javac_run):
+                            verifier_cp = restore_verify.resolve_verifier_classpath(tmp_path, build_dir=non_ascii_build)
 
             self.assertIn(str(non_ascii_build), verifier_cp)
             self.assertTrue(
@@ -811,6 +960,23 @@ class RestoreVerifyUnitTests(unittest.TestCase):
             self.assertIn("-J-Dfile.encoding=UTF-8", javac_cmd)
             self.assertIn("-encoding", javac_cmd)
             self.assertIn("UTF-8", javac_cmd)
+            self.assertIn("-cp", javac_cmd)
+            cp_val = javac_cmd[javac_cmd.index("-cp") + 1]
+            for jar_prefix in (
+                "mysql-connector-j-",
+                "jsqlparser-",
+                "jackson-databind-",
+                "jackson-core-",
+                "jackson-annotations-",
+            ):
+                self.assertIn(jar_prefix, cp_val)
+            argfile_arg = next((arg for arg in javac_cmd if arg.startswith("@")), None)
+            self.assertIsNotNone(argfile_arg)
+            assert argfile_arg is not None
+            argfile_path = Path(argfile_arg[1:])
+            self.assertEqual(argfile_path.name, "restore-verifier-sources.txt")
+            self.assertTrue(argfile_path.is_file())
+            self.assertIn("RestoreIntegrityVerifier.java", argfile_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

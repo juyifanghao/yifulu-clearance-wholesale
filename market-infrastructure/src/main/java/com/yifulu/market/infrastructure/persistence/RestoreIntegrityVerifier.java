@@ -1,5 +1,10 @@
 package com.yifulu.market.infrastructure.persistence;
 
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.StorageVisibility;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
@@ -28,8 +33,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.EnumMap;
 import java.util.Enumeration;
 import java.util.HexFormat;
@@ -45,6 +52,23 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import net.sf.jsqlparser.JSQLParserException;
+import net.sf.jsqlparser.parser.AbstractJSqlParser;
+import net.sf.jsqlparser.parser.CCJSqlParserConstants;
+import net.sf.jsqlparser.parser.CCJSqlParserTokenManager;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.parser.Token;
+import net.sf.jsqlparser.parser.TokenMgrException;
+import net.sf.jsqlparser.schema.Table;
+import net.sf.jsqlparser.statement.Statements;
+import net.sf.jsqlparser.statement.UnsupportedStatement;
+import net.sf.jsqlparser.statement.alter.Alter;
+import net.sf.jsqlparser.statement.alter.AlterExpression;
+import net.sf.jsqlparser.statement.alter.AlterOperation;
+import net.sf.jsqlparser.statement.alter.RenameTableStatement;
+import net.sf.jsqlparser.statement.create.table.ColumnDefinition;
+import net.sf.jsqlparser.statement.create.table.CreateTable;
+import net.sf.jsqlparser.statement.drop.Drop;
 
 /**
  * S03 恢复完整性校验器（mysql-v2 透明关系基线）：仅允许针对临时 {@code *_test} 恢复演练库运行，
@@ -65,34 +89,9 @@ public final class RestoreIntegrityVerifier {
             ".*\\.(?:jpg|jpeg|png|webp|pdf|bin)$");
     private static final Pattern HEX_256_LOWER_OR_UPPER = Pattern.compile("^[0-9a-fA-F]{64}$");
     private static final Pattern MIGRATION_FILE_PATTERN = Pattern.compile("^V([0-9]+(?:[._][0-9]+)*)__.+\\.sql$");
-    private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile(
-            "^CREATE\\s+(?:(TEMPORARY)\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(\\S+)\\s*\\(",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern DROP_TABLE_PATTERN = Pattern.compile(
-            "^DROP\\s+(?:TEMPORARY\\s+)?TABLE\\s+(?:IF\\s+EXISTS\\s+)?(.+)$",
-            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern RENAME_TABLE_PATTERN = Pattern.compile(
-            "^RENAME\\s+TABLE\\s+(.+)$",
-            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern ALTER_TABLE_PATTERN = Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(\\S+)\\s+(.+)$",
-            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern ALTER_RENAME_PATTERN = Pattern.compile(
-            "^RENAME\\s+(?:TO|AS)\\s+(\\S+)$",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern ALTER_ADD_COL_PATTERN = Pattern.compile(
-            "^ADD\\s+(?:COLUMN\\s+)?(\\S+)\\s+.+$",
-            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern ALTER_DROP_COL_PATTERN = Pattern.compile(
-            "^DROP\\s+(?:COLUMN\\s+)?(\\S+)$",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern ALTER_CHANGE_COL_PATTERN = Pattern.compile(
-            "^CHANGE\\s+(?:COLUMN\\s+)?(\\S+)\\s+(\\S+)\\s+.+$",
-            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern FIRST_TOKEN_PATTERN = Pattern.compile("^(\\S+)");
-    private static final Set<String> NON_COLUMN_DDL_KEYWORDS = Set.of(
-            "PRIMARY", "UNIQUE", "KEY", "INDEX", "FULLTEXT", "SPATIAL",
-            "CONSTRAINT", "FOREIGN", "CHECK", "PARTITION");
+    private static final ObjectMapper JSON_MAPPER = JsonMapper.builder()
+            .disable(JsonWriteFeature.WRITE_HEX_UPPER_CASE)
+            .build();
 
     private static final Map<PiiEncryptedColumn, BlindIndexSpec> BLIND_INDEX_SPECS = buildBlindIndexSpecs();
 
@@ -152,6 +151,71 @@ public final class RestoreIntegrityVerifier {
             Set<TableColumn> encryptedColumns,
             Set<TableColumn> blindIndexColumns,
             String latestVersion) {}
+
+    @JsonPropertyOrder({"id", "mediaType", "purpose", "sha256", "sizeBytes", "storageKey"})
+    private record CanonicalCatalogEntry(
+            String id,
+            String mediaType,
+            String purpose,
+            String sha256,
+            long sizeBytes,
+            String storageKey) {}
+
+    /**
+     * MySQL 8 DDL token-stream adapter on top of JSqlParser's official lexer:
+     * <ul>
+     *   <li>Rewrites unquoted {@code DROP CHECK <symbol>} (MySQL 8.0.16+) to {@code DROP CONSTRAINT <symbol>}.</li>
+     *   <li>Rewrites unquoted {@code DROP FOREIGN KEY <symbol>} (when not followed by {@code (}) to
+     *       {@code DROP CONSTRAINT <symbol>}, preserving parenthesized {@code DROP FOREIGN KEY (col)} untouched.</li>
+     * </ul>
+     * Operates purely on lexed keyword tokens, leaving comments, string literals, and quoted identifiers untouched.
+     */
+    private static final class MysqlDdlTokenManager extends CCJSqlParserTokenManager {
+        private final CCJSqlParserTokenManager delegate;
+        private final Deque<Token> pending = new ArrayDeque<>();
+        private int lastTokenKind = -1;
+
+        MysqlDdlTokenManager(CCJSqlParserTokenManager delegate) {
+            super(null);
+            this.delegate = delegate;
+            this.configuration = delegate.configuration;
+        }
+
+        private Token nextRawToken() {
+            return pending.isEmpty() ? delegate.getNextToken() : pending.removeFirst();
+        }
+
+        @Override
+        public Token getNextToken() {
+            Token token = nextRawToken();
+            if (lastTokenKind == CCJSqlParserConstants.K_DROP
+                    && token.kind == CCJSqlParserConstants.K_CHECK) {
+                token.kind = CCJSqlParserConstants.K_CONSTRAINT;
+            } else if (lastTokenKind == CCJSqlParserConstants.K_DROP
+                    && token.kind == CCJSqlParserConstants.K_FOREIGN) {
+                Token second = nextRawToken();
+                if (second.kind == CCJSqlParserConstants.K_KEY) {
+                    Token third = nextRawToken();
+                    if (third.kind != CCJSqlParserConstants.OPENING_BRACKET) {
+                        token.kind = CCJSqlParserConstants.K_CONSTRAINT;
+                        pending.addFirst(third);
+                    } else {
+                        pending.addFirst(third);
+                        pending.addFirst(second);
+                    }
+                } else {
+                    pending.addFirst(second);
+                }
+            }
+            lastTokenKind = token.kind;
+            return token;
+        }
+
+        @Override
+        public void SwitchTo(int lexState) {
+            delegate.SwitchTo(lexState);
+        }
+    }
 
     private record BlindIndexSpec(String bidxColumn, BlindIndexScope scope, boolean checkOrphanWhenEncNull) {}
 
@@ -611,11 +675,10 @@ public final class RestoreIntegrityVerifier {
                 Comparator.comparing(TableColumn::tableName).thenComparing(TableColumn::columnName));
 
         for (MigrationScript script : ordered) {
-            String sanitized = sanitizeSqlForDdl(script.sql());
-            for (String rawStatement : sanitized.split(";")) {
-                String stmt = rawStatement.strip();
-                if (!stmt.isEmpty()) {
-                    applyDdlStatement(stmt, tables, encCols, bidxCols);
+            Statements statements = parseMysqlMigrationStatements(script);
+            for (net.sf.jsqlparser.statement.Statement stmt : statements) {
+                if (stmt != null) {
+                    applyDdlStatement(script.version(), stmt, tables, encCols, bidxCols);
                 }
             }
         }
@@ -630,124 +693,201 @@ public final class RestoreIntegrityVerifier {
                 latestVersion);
     }
 
-    /** 解析常见 MySQL 8 迁移 DDL（CREATE/DROP/RENAME/ALTER）；暂未解析 RENAME COLUMN / CREATE TABLE ... LIKE。 */
+    private static Statements parseMysqlMigrationStatements(MigrationScript script) {
+        try {
+            return CCJSqlParserUtil.parseStatements(script.sql(), parser -> {
+                parser.withDialect(AbstractJSqlParser.Dialect.MYSQL)
+                        .withBackslashEscapeCharacter(true)
+                        .withHashLineComments(true);
+                parser.ReInit(new MysqlDdlTokenManager(parser.token_source));
+            });
+        } catch (JSQLParserException | TokenMgrException ex) {
+            throw new IllegalStateException(
+                    "Failed to parse MySQL migration V" + script.version() + " DDL with JSqlParser", ex);
+        }
+    }
+
+    /** 基于 JSqlParser AST 解析 MySQL 8 迁移 DDL（CREATE/CREATE LIKE/DROP/RENAME/ALTER），遇到非法或未识别语句严格 Fail-Closed。 */
     private static void applyDdlStatement(
-            String stmt,
+            String version,
+            net.sf.jsqlparser.statement.Statement stmt,
             Set<String> tables,
             Set<TableColumn> encCols,
             Set<TableColumn> bidxCols) {
-        Matcher createMatcher = CREATE_TABLE_PATTERN.matcher(stmt);
-        if (createMatcher.find()) {
-            if (createMatcher.group(1) != null) {
-                return; // Skip CREATE TEMPORARY TABLE.
-            }
-            String tableName = normalizeSqlIdentifier(createMatcher.group(2));
-            tables.add(tableName);
-            int openParen = createMatcher.end() - 1;
-            int closeParen = findMatchingParen(stmt, openParen);
-            if (closeParen > openParen) {
-                parseCreateTableBody(tableName, stmt.substring(openParen + 1, closeParen), encCols, bidxCols);
-            }
+        if (stmt instanceof UnsupportedStatement) {
+            throw new IllegalStateException(
+                    "Unsupported DDL statement in migration V" + version + ": " + stmt);
+        }
+        if (stmt instanceof CreateTable createTable) {
+            applyCreateTable(createTable, tables, encCols, bidxCols);
             return;
         }
-        Matcher dropMatcher = DROP_TABLE_PATTERN.matcher(stmt);
-        if (dropMatcher.matches()) {
-            for (String rawTable : splitTopLevelCommas(dropMatcher.group(1))) {
-                String tableName = normalizeSqlIdentifier(extractFirstToken(rawTable));
-                if (!tableName.isEmpty()) {
-                    tables.remove(tableName);
-                    removeTableColumns(tableName, encCols, bidxCols);
-                }
-            }
+        if (stmt instanceof Drop drop) {
+            applyDropStatement(drop, tables, encCols, bidxCols);
             return;
         }
-        Matcher renameMatcher = RENAME_TABLE_PATTERN.matcher(stmt);
-        if (renameMatcher.matches()) {
-            applyRenameTablePairs(renameMatcher.group(1), tables, encCols, bidxCols);
-            return;
-        }
-        Matcher alterMatcher = ALTER_TABLE_PATTERN.matcher(stmt);
-        if (alterMatcher.matches()) {
-            String tableName = normalizeSqlIdentifier(alterMatcher.group(1));
-            applyAlterTableClauses(tableName, alterMatcher.group(2), tables, encCols, bidxCols);
-        }
-    }
-
-    private static void parseCreateTableBody(
-            String tableName,
-            String body,
-            Set<TableColumn> encCols,
-            Set<TableColumn> bidxCols) {
-        for (String rawItem : splitTopLevelCommas(body)) {
-            String token = extractFirstToken(rawItem);
-            if (token.isEmpty() || NON_COLUMN_DDL_KEYWORDS.contains(token.toUpperCase(Locale.ROOT))) {
-                continue;
-            }
-            trackSensitiveColumn(tableName, normalizeSqlIdentifier(token), encCols, bidxCols);
-        }
-    }
-
-    private static void applyRenameTablePairs(
-            String clause,
-            Set<String> tables,
-            Set<TableColumn> encCols,
-            Set<TableColumn> bidxCols) {
-        for (String pair : splitTopLevelCommas(clause)) {
-            String[] parts = pair.strip().split("\\s+(?i:TO)\\s+");
-            if (parts.length == 2) {
+        if (stmt instanceof RenameTableStatement renameStmt) {
+            for (Map.Entry<Table, Table> entry : renameStmt.getTableNames()) {
                 renameTable(
-                        normalizeSqlIdentifier(parts[0]),
-                        normalizeSqlIdentifier(parts[1]),
+                        normalizeSqlIdentifier(entry.getKey()),
+                        normalizeSqlIdentifier(entry.getValue()),
                         tables,
                         encCols,
                         bidxCols);
             }
+            return;
+        }
+        if (stmt instanceof Alter alter) {
+            applyAlterStatement(version, alter, tables, encCols, bidxCols);
         }
     }
 
-    private static void applyAlterTableClauses(
-            String tableName,
-            String clauses,
+    private static void applyCreateTable(
+            CreateTable createTable,
             Set<String> tables,
             Set<TableColumn> encCols,
             Set<TableColumn> bidxCols) {
-        String currentTable = tableName;
-        for (String rawClause : splitTopLevelCommas(clauses)) {
-            String clause = rawClause.strip();
-            Matcher renameMatcher = ALTER_RENAME_PATTERN.matcher(clause);
-            if (renameMatcher.matches()) {
-                String newName = normalizeSqlIdentifier(renameMatcher.group(1));
-                renameTable(currentTable, newName, tables, encCols, bidxCols);
-                currentTable = newName;
-                continue;
-            }
-            Matcher addMatcher = ALTER_ADD_COL_PATTERN.matcher(clause);
-            if (addMatcher.matches()) {
-                String candidate = addMatcher.group(1);
-                if (!NON_COLUMN_DDL_KEYWORDS.contains(candidate.toUpperCase(Locale.ROOT))) {
-                    trackSensitiveColumn(currentTable, normalizeSqlIdentifier(candidate), encCols, bidxCols);
-                }
-                continue;
-            }
-            Matcher dropMatcher = ALTER_DROP_COL_PATTERN.matcher(clause);
-            if (dropMatcher.matches()) {
-                String candidate = dropMatcher.group(1);
-                if (!NON_COLUMN_DDL_KEYWORDS.contains(candidate.toUpperCase(Locale.ROOT))) {
-                    String colName = normalizeSqlIdentifier(candidate);
-                    encCols.remove(new TableColumn(currentTable, colName));
-                    bidxCols.remove(new TableColumn(currentTable, colName));
-                }
-                continue;
-            }
-            Matcher changeMatcher = ALTER_CHANGE_COL_PATTERN.matcher(clause);
-            if (changeMatcher.matches()) {
-                String oldCol = normalizeSqlIdentifier(changeMatcher.group(1));
-                String newCol = normalizeSqlIdentifier(changeMatcher.group(2));
-                encCols.remove(new TableColumn(currentTable, oldCol));
-                bidxCols.remove(new TableColumn(currentTable, oldCol));
-                trackSensitiveColumn(currentTable, newCol, encCols, bidxCols);
+        List<String> createOptions = createTable.getCreateOptionsStrings();
+        if (createOptions != null
+                && createOptions.stream().anyMatch(opt -> "TEMPORARY".equalsIgnoreCase(opt))) {
+            return; // Skip CREATE TEMPORARY TABLE.
+        }
+        String tableName = normalizeSqlIdentifier(createTable.getTable());
+        if (tableName.isEmpty()) {
+            return;
+        }
+        tables.add(tableName);
+        Table likeTable = createTable.getLikeTable();
+        if (likeTable != null) {
+            String sourceTable = normalizeSqlIdentifier(likeTable);
+            copyTableColumns(sourceTable, tableName, encCols);
+            copyTableColumns(sourceTable, tableName, bidxCols);
+        }
+        List<ColumnDefinition> colDefs = createTable.getColumnDefinitions();
+        if (colDefs != null) {
+            for (ColumnDefinition colDef : colDefs) {
+                trackSensitiveColumn(tableName, normalizeSqlIdentifier(colDef.getColumnName()), encCols, bidxCols);
             }
         }
+    }
+
+    private static void applyDropStatement(
+            Drop drop,
+            Set<String> tables,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        if (drop.isUsingTemporary()) {
+            return; // Skip DROP TEMPORARY TABLE.
+        }
+        if (drop.getObjectType() != Drop.ObjectType.TABLE && !"TABLE".equalsIgnoreCase(drop.getType())) {
+            return;
+        }
+        List<Table> droppedTables = drop.getNames();
+        if (droppedTables == null || droppedTables.isEmpty()) {
+            if (drop.getName() == null) {
+                return;
+            }
+            droppedTables = List.of(drop.getName());
+        }
+        for (Table dropped : droppedTables) {
+            String tableName = normalizeSqlIdentifier(dropped);
+            if (!tableName.isEmpty()) {
+                tables.remove(tableName);
+                removeTableColumns(tableName, encCols, bidxCols);
+            }
+        }
+    }
+
+    private static void applyAlterStatement(
+            String version,
+            Alter alter,
+            Set<String> tables,
+            Set<TableColumn> encCols,
+            Set<TableColumn> bidxCols) {
+        String currentTable = normalizeSqlIdentifier(alter.getTable());
+        List<AlterExpression> expressions = alter.getAlterExpressions();
+        if (expressions == null) {
+            return;
+        }
+        for (AlterExpression expr : expressions) {
+            AlterOperation op = expr.getOperation();
+            if (op == null || op == AlterOperation.UNSPECIFIC) {
+                throw new IllegalStateException(
+                        "Unrecognized ALTER TABLE clause in migration V" + version + ": " + expr);
+            }
+            switch (op) {
+                case RENAME_TABLE -> {
+                    if (expr.getNewTableName() != null) {
+                        String newName = normalizeSqlIdentifier(expr.getNewTableName());
+                        renameTable(currentTable, newName, tables, encCols, bidxCols);
+                        currentTable = newName;
+                    }
+                }
+                case ADD -> {
+                    List<AlterExpression.ColumnDataType> addedCols = expr.getColDataTypeList();
+                    if (addedCols != null) {
+                        for (AlterExpression.ColumnDataType col : addedCols) {
+                            trackSensitiveColumn(
+                                    currentTable,
+                                    normalizeSqlIdentifier(col.getColumnName()),
+                                    encCols,
+                                    bidxCols);
+                        }
+                    }
+                }
+                case DROP -> {
+                    if (expr.getColumnName() != null
+                            && expr.getIndex() == null
+                            && expr.getConstraintName() == null) {
+                        String colName = normalizeSqlIdentifier(expr.getColumnName());
+                        encCols.remove(new TableColumn(currentTable, colName));
+                        bidxCols.remove(new TableColumn(currentTable, colName));
+                    }
+                }
+                case CHANGE -> {
+                    String oldCol = expr.getColumnOldName();
+                    if (oldCol != null) {
+                        String normalizedOld = normalizeSqlIdentifier(oldCol);
+                        encCols.remove(new TableColumn(currentTable, normalizedOld));
+                        bidxCols.remove(new TableColumn(currentTable, normalizedOld));
+                    }
+                    List<AlterExpression.ColumnDataType> newCols = expr.getColDataTypeList();
+                    if (newCols != null) {
+                        for (AlterExpression.ColumnDataType col : newCols) {
+                            trackSensitiveColumn(
+                                    currentTable,
+                                    normalizeSqlIdentifier(col.getColumnName()),
+                                    encCols,
+                                    bidxCols);
+                        }
+                    }
+                }
+                case RENAME -> {
+                    if (expr.hasColumn() && expr.getColumnOldName() != null && expr.getColumnName() != null) {
+                        String oldCol = normalizeSqlIdentifier(expr.getColumnOldName());
+                        String newCol = normalizeSqlIdentifier(expr.getColumnName());
+                        encCols.remove(new TableColumn(currentTable, oldCol));
+                        bidxCols.remove(new TableColumn(currentTable, oldCol));
+                        trackSensitiveColumn(currentTable, newCol, encCols, bidxCols);
+                    } else if (expr.getNewTableName() != null) {
+                        String newName = normalizeSqlIdentifier(expr.getNewTableName());
+                        renameTable(currentTable, newName, tables, encCols, bidxCols);
+                        currentTable = newName;
+                    }
+                }
+                default -> {
+                    // Index, constraint, partition, modify, and table-option clauses do not change table/column names.
+                }
+            }
+        }
+    }
+
+    private static void copyTableColumns(String sourceTable, String targetTable, Set<TableColumn> columns) {
+        List<TableColumn> copied = columns.stream()
+                .filter(c -> c.tableName().equals(sourceTable))
+                .map(c -> new TableColumn(targetTable, c.columnName()))
+                .toList();
+        columns.addAll(copied);
     }
 
     private static void renameTable(
@@ -790,113 +930,17 @@ public final class RestoreIntegrityVerifier {
         }
     }
 
-    private static String sanitizeSqlForDdl(String sql) {
-        var out = new StringBuilder(sql.length());
-        int len = sql.length();
-        int i = 0;
-        while (i < len) {
-            char ch = sql.charAt(i);
-            char next = i + 1 < len ? sql.charAt(i + 1) : '\0';
-            if (ch == '-' && next == '-') {
-                i = skipToEndOfLine(sql, i + 2, out);
-            } else if (ch == '#') {
-                i = skipToEndOfLine(sql, i + 1, out);
-            } else if (ch == '/' && next == '*') {
-                i = skipBlockComment(sql, i + 2, out);
-            } else if (ch == '\'') {
-                i = skipSingleQuotedLiteral(sql, i + 1, out);
-            } else {
-                out.append(ch);
-                i++;
-            }
+    private static String normalizeSqlIdentifier(Table table) {
+        if (table == null || table.getName() == null) {
+            return "";
         }
-        return out.toString();
-    }
-
-    private static int skipToEndOfLine(String sql, int start, StringBuilder out) {
-        int i = start;
-        while (i < sql.length() && sql.charAt(i) != '\n') {
-            i++;
-        }
-        out.append(' ');
-        return i;
-    }
-
-    private static int skipBlockComment(String sql, int start, StringBuilder out) {
-        int i = start;
-        while (i + 1 < sql.length() && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) {
-            if (sql.charAt(i) == '\n') {
-                out.append('\n');
-            }
-            i++;
-        }
-        out.append(' ');
-        return Math.min(sql.length(), i + 2);
-    }
-
-    private static int skipSingleQuotedLiteral(String sql, int start, StringBuilder out) {
-        int i = start;
-        while (i < sql.length()) {
-            char ch = sql.charAt(i);
-            if (ch == '\\' && i + 1 < sql.length()) {
-                i += 2;
-                continue;
-            }
-            if (ch == '\'') {
-                if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                    i += 2;
-                    continue;
-                }
-                i++;
-                break;
-            }
-            i++;
-        }
-        out.append("''");
-        return i;
-    }
-
-    private static int findMatchingParen(String text, int openIndex) {
-        int depth = 0;
-        for (int i = openIndex; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (ch == '(') {
-                depth++;
-            } else if (ch == ')') {
-                depth--;
-                if (depth == 0) {
-                    return i;
-                }
-            }
-        }
-        return -1;
-    }
-
-    private static List<String> splitTopLevelCommas(String input) {
-        List<String> parts = new ArrayList<>();
-        int depth = 0;
-        int start = 0;
-        for (int i = 0; i < input.length(); i++) {
-            char ch = input.charAt(i);
-            if (ch == '(') {
-                depth++;
-            } else if (ch == ')' && depth > 0) {
-                depth--;
-            } else if (ch == ',' && depth == 0) {
-                parts.add(input.substring(start, i));
-                start = i + 1;
-            }
-        }
-        parts.add(input.substring(start));
-        return parts;
-    }
-
-    private static String extractFirstToken(String segment) {
-        Matcher m = FIRST_TOKEN_PATTERN.matcher(segment.strip());
-        return m.find() ? m.group(1) : "";
+        return normalizeSqlIdentifier(table.getName());
     }
 
     private static String normalizeSqlIdentifier(String raw) {
+        if (raw == null) {
+            return "";
+        }
         String cleaned = raw.strip().replace("`", "").replace("\"", "");
         int dot = cleaned.lastIndexOf('.');
         if (dot >= 0 && dot < cleaned.length() - 1) {
@@ -1223,33 +1267,26 @@ public final class RestoreIntegrityVerifier {
         return storageKey;
     }
 
-    static String canonicalCatalogSha256(List<EvidenceCatalogRow> rows) {
-        List<EvidenceCatalogRow> sorted = new ArrayList<>(rows);
-        sorted.sort(Comparator.comparing(EvidenceCatalogRow::id).thenComparing(EvidenceCatalogRow::storageKey));
-        var sb = new StringBuilder();
-        sb.append('[');
-        for (int i = 0; i < sorted.size(); i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            EvidenceCatalogRow row = sorted.get(i);
-            sb.append('{');
-            sb.append("\"id\":");
-            appendJsonString(sb, row.id());
-            sb.append(",\"mediaType\":");
-            appendJsonString(sb, row.mediaType());
-            sb.append(",\"purpose\":");
-            appendJsonString(sb, row.purpose());
-            sb.append(",\"sha256\":");
-            appendJsonString(sb, row.sha256().toLowerCase(Locale.ROOT));
-            sb.append(",\"sizeBytes\":");
-            sb.append(row.sizeBytes());
-            sb.append(",\"storageKey\":");
-            appendJsonString(sb, row.storageKey());
-            sb.append('}');
+    static String canonicalCatalogJson(List<EvidenceCatalogRow> rows) {
+        List<CanonicalCatalogEntry> canonicalRows = rows.stream()
+                .sorted(Comparator.comparing(EvidenceCatalogRow::id).thenComparing(EvidenceCatalogRow::storageKey))
+                .map(row -> new CanonicalCatalogEntry(
+                        row.id(),
+                        row.mediaType(),
+                        row.purpose(),
+                        row.sha256().toLowerCase(Locale.ROOT),
+                        row.sizeBytes(),
+                        row.storageKey()))
+                .toList();
+        try {
+            return JSON_MAPPER.writeValueAsString(canonicalRows);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize canonical evidence catalog JSON", ex);
         }
-        sb.append(']');
-        return HexFormat.of().formatHex(sha256(sb.toString()));
+    }
+
+    static String canonicalCatalogSha256(List<EvidenceCatalogRow> rows) {
+        return HexFormat.of().formatHex(sha256(canonicalCatalogJson(rows)));
     }
 
     static EvidenceInventory auditEvidenceDirectory(Path evidenceDir, Set<String> referencedKeys)
@@ -1343,71 +1380,11 @@ public final class RestoreIntegrityVerifier {
         map.put("verifiedEvidenceBlobs", report.verifiedEvidenceBlobs());
         map.put("unreferencedEvidenceFiles", report.unreferencedEvidenceFiles());
         map.put("interruptedEvidenceFiles", report.interruptedEvidenceFiles());
-        return toJson(map);
-    }
-
-    private static String toJson(Object value) {
-        var sb = new StringBuilder();
-        appendJsonValue(sb, value);
-        return sb.toString();
-    }
-
-    private static void appendJsonValue(StringBuilder sb, Object value) {
-        if (value == null) {
-            sb.append("null");
-        } else if (value instanceof Boolean || value instanceof Number) {
-            sb.append(value);
-        } else if (value instanceof String str) {
-            appendJsonString(sb, str);
-        } else if (value instanceof List<?> list) {
-            sb.append('[');
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) {
-                    sb.append(',');
-                }
-                appendJsonValue(sb, list.get(i));
-            }
-            sb.append(']');
-        } else if (value instanceof Map<?, ?> map) {
-            sb.append('{');
-            boolean first = true;
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                appendJsonString(sb, String.valueOf(entry.getKey()));
-                sb.append(':');
-                appendJsonValue(sb, entry.getValue());
-            }
-            sb.append('}');
-        } else {
-            appendJsonString(sb, value.toString());
+        try {
+            return JSON_MAPPER.writeValueAsString(map);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize verification report JSON", ex);
         }
-    }
-
-    private static void appendJsonString(StringBuilder sb, String value) {
-        sb.append('"');
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            switch (ch) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\b' -> sb.append("\\b");
-                case '\f' -> sb.append("\\f");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (ch < 0x20) {
-                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) ch));
-                    } else {
-                        sb.append(ch);
-                    }
-                }
-            }
-        }
-        sb.append('"');
     }
 
     public static void main(String[] args) throws Exception {
