@@ -13,6 +13,7 @@ import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
 import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
 import com.yifulu.market.infrastructure.mybatis.tx.RelationalBatchMapper;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
@@ -25,6 +26,8 @@ import java.util.Locale;
 import java.util.Set;
 import javax.sql.DataSource;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.ResultMap;
 import org.apache.ibatis.plugin.Interceptor;
 import org.apache.ibatis.plugin.Invocation;
 import org.apache.ibatis.session.Configuration;
@@ -32,6 +35,7 @@ import org.apache.ibatis.session.LocalCacheScope;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /** MyBatis 安全配置守卫、显式字段加解密支撑与 EXPLAIN JSON 解析单元测试。 */
 class MyBatisGuardUnitTest {
@@ -310,6 +314,47 @@ class MyBatisGuardUnitTest {
             }
         }
         return false;
+    }
+
+    @Test
+    void recordOptimizedConfigurationPrecompilesConstructorResultMapsForAllCoreRecordSelects() {
+        DataSource dummy = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> null);
+        SqlSessionFactory factory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
+                dummy, MyBatisMapperRegistry.allMappers());
+        Configuration config = factory.getConfiguration();
+        assertInstanceOf(MyBatisConfigurationGuard.CachedRecordObjectFactory.class, config.getObjectFactory());
+
+        int optimizedRecordStatements = 0;
+        for (Object rawStatement : config.getMappedStatements()) {
+            if (!(rawStatement instanceof MappedStatement ms)) {
+                continue;
+            }
+            for (ResultMap rm : ms.getResultMaps()) {
+                Class<?> type = rm.getType();
+                if (type != null && type.isRecord()) {
+                    assertEquals(
+                            type.getRecordComponents().length,
+                            rm.getConstructorResultMappings().size(),
+                            () -> "Record statement must precompile constructor ResultMappings: " + ms.getId());
+                    optimizedRecordStatements++;
+                }
+            }
+        }
+        assertTrue(optimizedRecordStatements >= 250,
+                "Expected >= 250 precompiled record MappedStatements, got " + optimizedRecordStatements);
+
+        // 验证 CachedRecordObjectFactory 缓存构造器可直接构造典型 Record
+        var objectFactory = new MyBatisConfigurationGuard.CachedRecordObjectFactory();
+        record SampleRow(String id, long version, String fileSha256) {}
+        SampleRow row = objectFactory.create(
+                SampleRow.class,
+                List.of(String.class, long.class, String.class),
+                List.of("row_1", 7L, "abc"));
+        assertEquals(new SampleRow("row_1", 7L, "abc"), row);
+        assertEquals("file_sha256", MyBatisConfigurationGuard.toSnakeCase("fileSha256"));
     }
 
     private static String camelToSnake(String name) {
