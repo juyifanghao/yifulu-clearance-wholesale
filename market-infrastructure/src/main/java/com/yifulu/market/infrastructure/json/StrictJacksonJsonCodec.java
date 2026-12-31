@@ -55,6 +55,8 @@ import com.fasterxml.jackson.databind.type.LogicalType;
 import com.fasterxml.jackson.databind.type.MapType;
 import com.fasterxml.jackson.databind.type.ReferenceType;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.CodedEnum;
@@ -374,7 +376,9 @@ public final class StrictJacksonJsonCodec implements Codec {
         module.addSerializer(Float.class, rejectFloat);
         module.addSerializer(float.class, rejectPrimitiveFloat);
         module.addSerializer(BigDecimal.class, new IntegralPreservingBigDecimalSerializer());
+        module.addSerializer(Delivery.class, new DeliverySerializer());
         module.addDeserializer(Instant.class, new StrictInstantDeserializer());
+        module.addDeserializer(Delivery.class, new DeliveryDeserializer(snapshotMode));
 
         module.setSerializerModifier(new StrictSerializerModifier());
         module.setDeserializerModifier(new StrictDeserializerModifier(snapshotMode));
@@ -519,7 +523,7 @@ public final class StrictJacksonJsonCodec implements Codec {
         if (List.class.isAssignableFrom(effective) || Set.class.isAssignableFrom(effective)) {
             return new BusinessException(CodecErrorCode.JSON_EXPECTED_LIST);
         }
-        if (effective.isRecord()) {
+        if (effective.isRecord() || effective == Delivery.class) {
             return new BusinessException(CodecErrorCode.JSON_EXPECTED_OBJECT);
         }
         return new BusinessException(CodecErrorCode.INVALID_JSON);
@@ -607,6 +611,7 @@ public final class StrictJacksonJsonCodec implements Codec {
 
     private static boolean isAllowedEncodeClass(Class<?> cls) {
         return cls.isRecord()
+                || cls == Delivery.class
                 || cls.isEnum()
                 || cls == String.class
                 || cls == Character.class
@@ -622,6 +627,7 @@ public final class StrictJacksonJsonCodec implements Codec {
 
     private static boolean isSupportedDecodeClass(Class<?> cls) {
         return cls.isRecord()
+                || cls == Delivery.class
                 || cls.isEnum()
                 || cls == Object.class
                 || cls == String.class
@@ -959,6 +965,89 @@ public final class StrictJacksonJsonCodec implements Codec {
                 treeParser.nextToken();
                 return _delegatee.deserialize(treeParser, ctxt);
             }
+        }
+    }
+
+    private static final class DeliverySerializer extends StdSerializer<Delivery> {
+        private DeliverySerializer() {
+            super(Delivery.class);
+        }
+
+        @Override
+        public void serialize(Delivery value, JsonGenerator gen, SerializerProvider provider) throws IOException {
+            gen.writeStartObject();
+            gen.writeStringField("address", value.address());
+            gen.writeStringField("method", value.method().name());
+            gen.writeStringField("phone", value.phone());
+            gen.writeStringField("pickupPointHours", value.pickupPointHours());
+            gen.writeStringField("pickupPointId", value.pickupPointId());
+            gen.writeStringField("pickupPointName", value.pickupPointName());
+            gen.writeStringField("pickupPointPhone", value.pickupPointPhone());
+            gen.writeStringField("receiver", value.receiver());
+            gen.writeEndObject();
+        }
+    }
+
+    private static final class DeliveryDeserializer extends StdDeserializer<Delivery> {
+        private static final Set<String> KNOWN_FIELDS = Set.of(
+                "method",
+                "receiver",
+                "phone",
+                "address",
+                "pickupPointId",
+                "pickupPointName",
+                "pickupPointPhone",
+                "pickupPointHours");
+
+        private final boolean snapshotMode;
+
+        private DeliveryDeserializer(boolean snapshotMode) {
+            super(Delivery.class);
+            this.snapshotMode = snapshotMode;
+        }
+
+        @Override
+        public Delivery deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            if (p.currentToken() != JsonToken.START_OBJECT) {
+                throw new BusinessException(CodecErrorCode.JSON_EXPECTED_OBJECT);
+            }
+            JsonNode rawNode = ctxt.readTree(p);
+            if (!(rawNode instanceof ObjectNode objectNode)) {
+                throw new BusinessException(CodecErrorCode.JSON_EXPECTED_OBJECT);
+            }
+            if (!snapshotMode) {
+                var fieldNames = objectNode.fieldNames();
+                while (fieldNames.hasNext()) {
+                    String fieldName = fieldNames.next();
+                    if (!KNOWN_FIELDS.contains(fieldName)) {
+                        throw unknownFieldException(fieldName);
+                    }
+                }
+            }
+            String methodRaw = readNullableString(objectNode, "method");
+            DeliveryMethod method = methodRaw == null || methodRaw.strip().isEmpty()
+                    ? null
+                    : DeliveryMethod.parse(methodRaw.strip());
+            return new Delivery(
+                    method,
+                    readNullableString(objectNode, "receiver"),
+                    readNullableString(objectNode, "phone"),
+                    readNullableString(objectNode, "address"),
+                    readNullableString(objectNode, "pickupPointId"),
+                    readNullableString(objectNode, "pickupPointName"),
+                    readNullableString(objectNode, "pickupPointPhone"),
+                    readNullableString(objectNode, "pickupPointHours"));
+        }
+
+        private static String readNullableString(ObjectNode objectNode, String field) {
+            JsonNode node = objectNode.get(field);
+            if (node == null || node.isNull()) {
+                return null;
+            }
+            if (!node.isTextual()) {
+                throw new BusinessException(CodecErrorCode.JSON_EXPECTED_STRING);
+            }
+            return node.textValue();
         }
     }
 

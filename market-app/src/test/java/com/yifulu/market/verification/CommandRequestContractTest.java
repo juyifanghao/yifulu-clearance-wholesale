@@ -11,6 +11,7 @@ import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.CodedEnum;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
@@ -67,6 +68,29 @@ class CommandRequestContractTest {
             for (int i = 0; i < fields.length; i++) {
                 assertEquals(fields[i].getName(), inputs[i].getName());
                 assertWireShape(fields[i].getGenericType(), inputs[i].getGenericType());
+            }
+        } else if (old == Delivery.class) {
+            assertTrue(http.isRecord());
+            var expectedFields = List.of(
+                    "method",
+                    "receiver",
+                    "phone",
+                    "address",
+                    "pickupPointId",
+                    "pickupPointName",
+                    "pickupPointPhone",
+                    "pickupPointHours");
+            var inputs = http.getRecordComponents();
+            assertEquals(expectedFields.size(), inputs.length);
+            for (int i = 0; i < expectedFields.size(); i++) {
+                String name = expectedFields.get(i);
+                assertEquals(name, inputs[i].getName());
+                try {
+                    Method accessor = Delivery.class.getMethod(name);
+                    assertWireShape(accessor.getGenericReturnType(), inputs[i].getGenericType());
+                } catch (NoSuchMethodException ex) {
+                    fail("Missing Delivery accessor: " + name, ex);
+                }
             }
         } else if (old.isEnum()) {
             assertTrue(http.isEnum());
