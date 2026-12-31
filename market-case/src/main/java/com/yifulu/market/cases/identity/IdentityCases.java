@@ -15,6 +15,7 @@ import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
@@ -23,14 +24,18 @@ import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.quotation.model.valobj.QuotationState;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.BusinessException;
@@ -45,6 +50,7 @@ import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import static com.yifulu.market.types.BusinessException.require;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -597,24 +603,27 @@ public class IdentityCases {
         });
     }
     private boolean hasActiveMerchantOrSupplierBinding(Repository tx, String userId) {
-        String cursor = null;
-        do {
-            var page = tx.query(Merchant.class, new Repository.Query(userId, null, null, cursor, 100));
-            for (var merchant : page) {
-                if (merchant.stateEnum() != MerchantState.REJECTED)
-                    return true;
+        for (MerchantState state : MerchantState.values()) {
+            if (state == MerchantState.REJECTED) {
+                continue;
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        for (var binding : runtime.userRoleStore().findByUser(userId)) {
-            if (binding.scopeTypeEnum().isMerchant()
-                    && tx.find(Merchant.class, binding.scopeId())
-                            .map(merchant -> merchant.stateEnum() != MerchantState.REJECTED)
-                            .orElse(false)) {
+            if (!tx.query(Merchant.class, new Repository.Query(userId, null, state.name(), null, 1)).isEmpty()) {
                 return true;
             }
         }
-        cursor = null;
+        var merchantScopeIds = runtime.userRoleStore().findByUser(userId).stream()
+                .filter(binding -> binding.scopeTypeEnum().isMerchant())
+                .map(binding -> binding.scopeId())
+                .distinct()
+                .toList();
+        if (!merchantScopeIds.isEmpty()) {
+            for (var merchant : tx.findAll(Merchant.class, merchantScopeIds).values()) {
+                if (merchant.stateEnum() != MerchantState.REJECTED) {
+                    return true;
+                }
+            }
+        }
+        String cursor = null;
         do {
             var page = tx.query(Supplier.class, new Repository.Query(null, null, null, cursor, 100));
             for (var sup : page) {
@@ -625,63 +634,86 @@ public class IdentityCases {
         } while (cursor != null);
         return false;
     }
+
     private boolean hasActiveBuyerObligations(Repository tx, String userId) {
         var now = runtime.now();
-        String cursor = null;
-        do {
-            var page = tx.query(TradeOrder.class, new Repository.Query(userId, null, null, cursor, 100));
-            for (var tradeOrder : page) {
-                if (!tradeOrder.stateEnum().isTerminal())
-                    return true;
+        for (TradeOrderState state : TradeOrderState.values()) {
+            if (state.isTerminal()) {
+                continue;
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        cursor = null;
-        do {
-            var page = tx.query(AfterSalesCase.class, new Repository.Query(userId, null, null, cursor, 100));
-            for (var af : page) {
-                if (!af.isTerminal())
-                    return true;
+            if (!tx.query(TradeOrder.class, new Repository.Query(userId, null, state.name(), null, 1)).isEmpty()) {
+                return true;
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        cursor = null;
-        do {
-            var page = tx.query(RefundOrder.class, new Repository.Query(userId, null, null, cursor, 100));
-            for (var refundOrder : page) {
-                if (!refundOrder.isTerminal())
-                    return true;
+        }
+        for (AfterSalesState state : AfterSalesState.values()) {
+            if (state.isTerminal()) {
+                continue;
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        cursor = null;
+            if (!tx.query(AfterSalesCase.class, new Repository.Query(userId, null, state.name(), null, 1)).isEmpty()) {
+                return true;
+            }
+        }
+        for (RefundOrderState state : RefundOrderState.values()) {
+            if (state.isTerminal()) {
+                continue;
+            }
+            if (!tx.query(RefundOrder.class, new Repository.Query(userId, null, state.name(), null, 1)).isEmpty()) {
+                return true;
+            }
+        }
+        for (InvoiceRequestState state : InvoiceRequestState.values()) {
+            if (state.isTerminal()) {
+                continue;
+            }
+            if (!tx.query(InvoiceRequest.class, new Repository.Query(userId, null, state.name(), null, 1)).isEmpty()) {
+                return true;
+            }
+        }
+        String invoiceCursor = null;
         do {
-            var page = tx.query(InvoiceRequest.class, new Repository.Query(userId, null, null, cursor, 100));
+            var page = tx.query(
+                    InvoiceRequest.class,
+                    new Repository.Query(userId, null, InvoiceRequestState.RED_FLUSHED.name(), invoiceCursor, 100));
             for (var invoice : page) {
-                if (invoice.hasPendingObligation())
+                if (invoice.hasPendingObligation()) {
                     return true;
+                }
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+            invoiceCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (invoiceCursor != null);
         if (runtime.settings().isSceneEnabled(MarketScene.CLEARANCE.name())) {
-            cursor = null;
-            do {
-                var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
-                for (var quotation : page) {
-                    if (isActionableQuotation(tx, quotation, now))
-                        return true;
+            for (QuotationState state : QuotationState.values()) {
+                if (!state.isWithdrawable()) {
+                    continue;
                 }
-                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (cursor != null);
-            cursor = null;
-            do {
-                var page = tx.query(Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
-                for (var apt : page) {
-                    if (isActionableAppointment(tx, apt, now))
-                        return true;
+                String cursor = null;
+                do {
+                    var page = tx.query(
+                            Quotation.class, new Repository.Query(userId, null, state.name(), cursor, 100));
+                    for (var quotation : page) {
+                        if (isActionableQuotation(tx, quotation, now)) {
+                            return true;
+                        }
+                    }
+                    cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+                } while (cursor != null);
+            }
+            for (AppointmentState state : AppointmentState.values()) {
+                if (!state.isCancellable()) {
+                    continue;
                 }
-                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (cursor != null);
+                String cursor = null;
+                do {
+                    var page = tx.query(
+                            Appointment.class, new Repository.Query(userId, null, state.name(), cursor, 100));
+                    for (var apt : page) {
+                        if (isActionableAppointment(tx, apt, now)) {
+                            return true;
+                        }
+                    }
+                    cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+                } while (cursor != null);
+            }
         }
         return false;
     }

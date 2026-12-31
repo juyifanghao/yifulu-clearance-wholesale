@@ -16,6 +16,16 @@
         WHERE id = #{id}
     </select>
 
+    <select id="selectByIds" resultType="com.yifulu.market.infrastructure.mybatis.operations.EvidenceRow">
+        SELECT
+        <include refid="EvidenceColumns"/>
+        FROM evidence
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
     <select id="selectByStorageKey" resultType="com.yifulu.market.infrastructure.mybatis.operations.EvidenceRow">
         SELECT
         <include refid="EvidenceColumns"/>

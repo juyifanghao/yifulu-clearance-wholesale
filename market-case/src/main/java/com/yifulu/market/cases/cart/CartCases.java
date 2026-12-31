@@ -21,6 +21,7 @@ import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -33,7 +34,9 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -177,8 +180,9 @@ public class CartCases {
                     working.put(existing.listingId(), existing);
                 }
             }
+            BatchCartFacts facts = prefetchBatchCartFacts(tx, command.items());
             for (CartItemMutationRequestDTO mutation : command.items()) {
-                applyBatchItemMutation(tx, working, mutation);
+                applyBatchItemMutation(working, mutation, facts);
             }
             Cart next = new Cart(
                     buyer.userId(),
@@ -191,17 +195,80 @@ public class CartCases {
         }, (tx, committed) -> authorization.owner(buyer, committed));
     }
 
+    private record BatchCartFacts(
+            Map<String, ClearanceLot> clearanceLots,
+            Map<String, WholesaleOffer> offers,
+            Map<String, Merchant> merchants,
+            Map<String, Category> categories,
+            Map<String, Supplier> suppliers,
+            Map<String, MixedBatchPolicy> mixedPolicies,
+            Map<String, InventoryItem> stocks) {}
+
+    private static BatchCartFacts prefetchBatchCartFacts(
+            ReadRepository tx, List<CartItemMutationRequestDTO> items) {
+        var candidateListingIds = new LinkedHashSet<String>(items.size());
+        for (CartItemMutationRequestDTO mutation : items) {
+            if (mutation != null && mutation.listingId() != null && !mutation.listingId().isBlank()) {
+                candidateListingIds.add(mutation.listingId().strip());
+            }
+        }
+        if (candidateListingIds.isEmpty()) {
+            return new BatchCartFacts(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+        }
+        Map<String, ClearanceLot> clearanceLots = tx.findAll(ClearanceLot.class, candidateListingIds);
+        var wholesaleIds = new LinkedHashSet<String>();
+        for (String id : candidateListingIds) {
+            if (!clearanceLots.containsKey(id)) {
+                wholesaleIds.add(id);
+            }
+        }
+        Map<String, WholesaleOffer> offers = wholesaleIds.isEmpty()
+                ? Map.of()
+                : tx.findAll(WholesaleOffer.class, wholesaleIds);
+        if (offers.isEmpty()) {
+            return new BatchCartFacts(clearanceLots, offers, Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+        }
+        var merchantIds = new LinkedHashSet<String>();
+        var categoryCodes = new LinkedHashSet<String>();
+        var supplierIds = new LinkedHashSet<String>();
+        var mixedGroupIds = new LinkedHashSet<String>();
+        var stockIds = new LinkedHashSet<String>();
+        for (WholesaleOffer offer : offers.values()) {
+            merchantIds.add(offer.merchantId());
+            if (offer.category() != null && !offer.category().isBlank()) {
+                categoryCodes.add(offer.category().strip());
+            }
+            if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !offer.supplierId().isBlank()) {
+                supplierIds.add(offer.supplierId());
+            }
+            if (!offer.mixedGroupId().isBlank()) {
+                mixedGroupIds.add(offer.mixedGroupId());
+            }
+            stockIds.add(offer.stockId());
+        }
+        Map<String, Merchant> merchants = tx.findAll(Merchant.class, merchantIds);
+        Map<String, Category> categories = CommandValidation.prefetchCategoryHierarchy(tx, categoryCodes);
+        Map<String, Supplier> suppliers = supplierIds.isEmpty() ? Map.of() : tx.findAll(Supplier.class, supplierIds);
+        Map<String, MixedBatchPolicy> mixedPolicies = mixedGroupIds.isEmpty()
+                ? Map.of()
+                : tx.findAll(MixedBatchPolicy.class, mixedGroupIds);
+        Map<String, InventoryItem> stocks = tx.findAll(InventoryItem.class, stockIds);
+        return new BatchCartFacts(clearanceLots, offers, merchants, categories, suppliers, mixedPolicies, stocks);
+    }
+
     private void applyBatchItemMutation(
-            Repository tx,
             LinkedHashMap<String, Cart.Item> working,
-            CartItemMutationRequestDTO mutation) {
+            CartItemMutationRequestDTO mutation,
+            BatchCartFacts facts) {
         Checks.notNull(mutation, "CART_ITEM");
         String listingId = Checks.text(mutation.listingId(), "LISTING", 80);
         require((mutation.quantity() != null) ^ (mutation.delta() != null),
                 CartErrorCode.INVALID_CART_MUTATION);
         Cart.Item currentItem = working.get(listingId);
         if (mutation.quantity() != null && mutation.quantity() == 0) {
-            rejectClearanceListingIfPresent(tx, listingId);
+            if (facts.clearanceLots().containsKey(listingId)) {
+                throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
+            }
             working.remove(listingId);
             return;
         }
@@ -212,19 +279,26 @@ public class CartCases {
         if (currentItem != null
                 && nextQty == currentItem.quantity()
                 && Boolean.FALSE.equals(selected)) {
-            long seenVersion = resolveDeselectedSeenVersion(tx, listingId, currentItem.seenVersion());
+            if (facts.clearanceLots().containsKey(listingId)) {
+                throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
+            }
+            WholesaleOffer existingOffer = facts.offers().get(listingId);
+            long seenVersion = existingOffer != null ? existingOffer.version() : currentItem.seenVersion();
             working.put(listingId,
                     new Cart.Item(listingId, currentItem.merchantId(), nextQty, seenVersion, Boolean.FALSE));
             return;
         }
         CommandValidation validation = runtime.validation();
-        if (tx.find(ClearanceLot.class, listingId).isPresent()) {
+        if (facts.clearanceLots().containsKey(listingId)) {
             validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
             throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
         }
         validation.requireSceneEnabled(MarketScene.WHOLESALE.name());
-        WholesaleOffer offer = tx.get(WholesaleOffer.class, listingId);
-        validateWholesaleOfferForCart(tx, validation, offer, nextQty);
+        WholesaleOffer offer = facts.offers().get(listingId);
+        if (offer == null) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        }
+        validateWholesaleOfferForCartBatch(validation, offer, nextQty, facts);
         working.put(offer.id(),
                 new Cart.Item(offer.id(), offer.merchantId(), nextQty, offer.version(), selected));
     }
@@ -267,6 +341,35 @@ public class CartCases {
         validation.requireActiveDropshipSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
         validateOfferQuantity(tx, offer, quantity);
         InventoryItem stock = tx.get(InventoryItem.class, offer.stockId());
+        require(stock.available() >= quantity, InventoryErrorCode.OUT_OF_STOCK);
+    }
+
+    private void validateWholesaleOfferForCartBatch(
+            CommandValidation validation, WholesaleOffer offer, int quantity, BatchCartFacts facts) {
+        offer.purchasable();
+        Merchant merchant = facts.merchants().get(offer.merchantId());
+        if (merchant == null) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        }
+        merchant.sell(offer.category());
+        validation.requireSellerTypeAllowed(merchant.sellerType());
+        validation.requireCategory(facts.categories(), offer.category(), MarketScene.WHOLESALE.name());
+        validation.requireActiveDropshipSupplier(
+                facts.suppliers(), offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
+        MixedBatchPolicy batchPolicy = offer.mixedGroupId().isBlank()
+                ? null
+                : facts.mixedPolicies().get(offer.mixedGroupId());
+        boolean waiveMinimum = batchPolicy != null
+                && batchPolicy.enabled()
+                && batchPolicy.merchantId().equals(offer.merchantId())
+                && batchPolicy.waiveSkuMinimum()
+                && (!batchPolicy.thresholdTypeEnum().isQuantity()
+                        || batchPolicy.quantityUnit().equals(offer.unit()));
+        offer.unitPrice(quantity, waiveMinimum);
+        InventoryItem stock = facts.stocks().get(offer.stockId());
+        if (stock == null) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        }
         require(stock.available() >= quantity, InventoryErrorCode.OUT_OF_STOCK);
     }
 

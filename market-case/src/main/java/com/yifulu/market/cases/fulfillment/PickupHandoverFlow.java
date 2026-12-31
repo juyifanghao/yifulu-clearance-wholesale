@@ -95,12 +95,18 @@ public final class PickupHandoverFlow {
     }
 
     Shipment extendPickup(Actor operator, String key, ExtendPickupRequestDTO command) {
+        Shipment[] guardShipment = {null};
         return commandKernel.write(operator, CommandId.SHIPMENT_EXTEND_PICKUP, key, command, Shipment.class,
-                tx -> authorization.merchant(tx, operator, tx.get(Shipment.class, command.shipmentId()).merchantId(),
-                        PermissionCatalog.MERCHANT_ORDER_SHIP),
+                tx -> {
+                    Shipment loaded = tx.get(Shipment.class, command.shipmentId());
+                    authorization.merchant(tx, operator, loaded.merchantId(), PermissionCatalog.MERCHANT_ORDER_SHIP);
+                    guardShipment[0] = loaded;
+                },
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
-                    var peek = tx.get(Shipment.class, command.shipmentId());
+                    var peek = guardShipment[0] != null
+                            ? guardShipment[0]
+                            : tx.get(Shipment.class, command.shipmentId());
                     tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var shipment = tx.getForUpdate(Shipment.class, peek.id());
                     var extended = shipment.extendPickup(command.pickupExpiresAt(), runtime.now());
@@ -133,7 +139,7 @@ public final class PickupHandoverFlow {
     private record MatchedPickup(Shipment shipment, TradeOrder order, Map<String, Integer> delta) {}
 
     FulfillmentCases.PickupLookupView lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
-        String merchantId = verifyPickupAccessForLookup(pickupOperator, rawMerchantId);
+        String merchantId = Checks.text(rawMerchantId, "MERCHANT", 80);
         return commandKernel.readOnly(tx -> {
             MatchedPickup matched = resolveReadyPickup(tx, pickupOperator, merchantId, rawCode);
             Shipment shipment = matched.shipment();
@@ -195,19 +201,23 @@ public final class PickupHandoverFlow {
         if (command == null) {
             throw new IllegalArgumentException("Missing pickup payload");
         }
-        verifyPickupAccessForShipment(pickupOperator, command.shipmentId());
+        String shipmentId = Checks.text(command.shipmentId(), "SHIPMENT", 80);
         String normalizedCode = command.code() == null ? "" : command.code().strip();
         String submittedHash = runtime.security().hash(normalizedCode);
+        Shipment[] guardShipment = {null};
         return commandKernel.write(pickupOperator, CommandId.SHIPMENT_PICKUP, key,
-                new PickupRequestDTO(command.shipmentId(), submittedHash),
+                new PickupRequestDTO(shipmentId, submittedHash),
                 Shipment.class,
-                tx -> authorization.merchant(tx, pickupOperator,
-                        tx.get(Shipment.class, command.shipmentId()).merchantId(),
-                        PermissionCatalog.MERCHANT_PICKUP_VERIFY),
                 tx -> {
-                    var peek = tx.get(Shipment.class, command.shipmentId());
+                    Shipment loaded = tx.get(Shipment.class, shipmentId);
+                    authorization.merchant(tx, pickupOperator, loaded.merchantId(),
+                            PermissionCatalog.MERCHANT_PICKUP_VERIFY);
+                    guardShipment[0] = loaded;
+                },
+                tx -> {
+                    var peek = guardShipment[0] != null ? guardShipment[0] : tx.get(Shipment.class, shipmentId);
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                    var old = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    var old = tx.getForUpdate(Shipment.class, shipmentId);
                     require(old.isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
                     var delta = pickupQuantities(order, old);
                     requirePickupOrderState(order, delta);

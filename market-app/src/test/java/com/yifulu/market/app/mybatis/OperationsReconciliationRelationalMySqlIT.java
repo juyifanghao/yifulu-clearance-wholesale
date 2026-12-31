@@ -137,8 +137,8 @@ class OperationsReconciliationRelationalMySqlIT {
                 OperationsMysqlTestEnv.analyzeOperationsTables(rawPool);
                 MyBatisExplainGate.ExplainReport explainReport = OperationsExplainFixture
                         .verifyFullExplainGate(sessionFactory, rawPool);
-                assertEquals(27, explainReport.statements().size(),
-                        "EXPLAIN 门禁必须覆盖 operations/ 全部 27 条非 INSERT 语句，实际覆盖: "
+                assertEquals(28, explainReport.statements().size(),
+                        "EXPLAIN 门禁必须覆盖 operations/ 全部 28 条非 INSERT 语句，实际覆盖: "
                                 + explainReport.statements().size());
             } finally {
                 OperationsMysqlTestEnv.dropTempDatabaseQuietly(admin, tempDb);

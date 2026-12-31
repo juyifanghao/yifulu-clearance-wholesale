@@ -3,7 +3,13 @@ package com.yifulu.market.infrastructure.mybatis.operations;
 import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.mybatis.spring.SqlSessionTemplate;
@@ -14,6 +20,7 @@ import org.mybatis.spring.SqlSessionTemplate;
  * <p>零锁零更新，保留 {@code uk_evidence_storage_key} 唯一键约束翻译与严格大小写主键核验。
  */
 public final class MyBatisEvidenceStore implements EvidenceStore {
+    private static final int MAX_BATCH_IDS = 500;
     private static final List<String> STORAGE_KEY_UNIQUE_HINTS = List.of("uk_evidence_storage_key");
 
     private final SqlSessionTemplate sqlSession;
@@ -62,6 +69,38 @@ public final class MyBatisEvidenceStore implements EvidenceStore {
             return Optional.empty();
         }
         return Optional.of(toDomain(row));
+    }
+
+    @Override
+    public Map<String, Evidence> findByIds(Collection<String> evidenceIds) {
+        if (evidenceIds == null || evidenceIds.isEmpty()) {
+            return Map.of();
+        }
+        var requested = new LinkedHashSet<String>(evidenceIds.size());
+        for (String id : evidenceIds) {
+            if (id != null && !id.isBlank()) {
+                requested.add(id.strip());
+            }
+        }
+        if (requested.isEmpty()) {
+            return Map.of();
+        }
+        var out = new LinkedHashMap<String, Evidence>(requested.size());
+        var idList = new ArrayList<String>(requested);
+        EvidenceMapper mapper = sqlSession.getMapper(EvidenceMapper.class);
+        for (int start = 0; start < idList.size(); start += MAX_BATCH_IDS) {
+            List<String> chunk = idList.subList(start, Math.min(start + MAX_BATCH_IDS, idList.size()));
+            List<EvidenceRow> rows = mapper.selectByIds(chunk);
+            if (rows == null) {
+                continue;
+            }
+            for (EvidenceRow row : rows) {
+                if (row != null && row.id() != null && requested.contains(row.id())) {
+                    out.put(row.id(), toDomain(row));
+                }
+            }
+        }
+        return Collections.unmodifiableMap(out);
     }
 
     @Override

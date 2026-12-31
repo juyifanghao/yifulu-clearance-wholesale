@@ -112,11 +112,14 @@ public class DefaultCommandKernel implements CommandKernel {
             Function<Repository, T> action,
             BiConsumer<ReadRepository, T> receiptGuard) {
         var receipt = receiptIdentity(actor, command, key, payload);
-        return writeWithIdentity(
+        return writeWithIdentityInternal(
                 actor,
                 command,
                 receipt,
+                payload,
                 type,
+                Aggregate::id,
+                Aggregate::merchantId,
                 tx -> authorization.user(tx, actor),
                 guard,
                 action,
@@ -141,6 +144,7 @@ public class DefaultCommandKernel implements CommandKernel {
                 actor,
                 command,
                 receipt,
+                payload,
                 type,
                 idExtractor,
                 merchantIdExtractor,
@@ -166,6 +170,7 @@ public class DefaultCommandKernel implements CommandKernel {
                 actor,
                 command,
                 receipt,
+                null,
                 type,
                 Aggregate::id,
                 Aggregate::merchantId,
@@ -180,6 +185,7 @@ public class DefaultCommandKernel implements CommandKernel {
             Actor actor,
             String command,
             ReceiptIdentity receipt,
+            Object payload,
             Class<T> type,
             Function<T, String> idExtractor,
             Function<T, String> merchantIdExtractor,
@@ -198,12 +204,15 @@ public class DefaultCommandKernel implements CommandKernel {
         boolean[] mayRecover = {false};
         boolean[] enteredAction = {false};
         boolean[] replayedFlag = {false};
+        MarketCacheNames.CatalogEvictionHint[] evictionHint = {null};
+        boolean resolveHint = cacheManager != null && MarketCacheNames.needsCatalogEviction(command);
         try {
             KernelOutcomeScope.markTransactionEntered();
             T value = runtime.uow().transact(tx -> {
                 mayRecover[0] = false;
                 enteredAction[0] = false;
                 replayedFlag[0] = false;
+                evictionHint[0] = null;
                 authenticate.accept(tx);
                 var prior = tx.find(CommandReceipt.class, receipt.id());
                 if (prior.isPresent()) {
@@ -217,14 +226,19 @@ public class DefaultCommandKernel implements CommandKernel {
                 guard.accept(tx);
                 mayRecover[0] = true;
                 enteredAction[0] = true;
-                return executeAndRecord(
+                T committed = executeAndRecord(
                         tx, actor, command, auditKey, receipt, type, idExtractor, merchantIdExtractor, action);
+                if (resolveHint) {
+                    evictionHint[0] = MarketCacheNames.resolveEvictionHint(
+                            tx, command, committed, payload, safeExtract(idExtractor, committed), runtime.now());
+                }
+                return committed;
             });
             recordCommandOutcome(CommandExecutionOutcome.committed(replayedFlag[0]));
             if (!replayedFlag[0]) {
                 MarketCacheNames.evictAfterCommand(
                         cacheManager, command, value, safeExtract(idExtractor, value),
-                        safeExtract(merchantIdExtractor, value));
+                        safeExtract(merchantIdExtractor, value), evictionHint[0]);
             }
             return value;
         } catch (BusinessException ex) {

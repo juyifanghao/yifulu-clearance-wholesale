@@ -14,6 +14,7 @@ import com.yifulu.market.cases.shared.CommandId;
 import com.yifulu.market.cases.shared.CommandKernel;
 import com.yifulu.market.cases.shared.CommandValidation;
 import com.yifulu.market.cases.shared.EventJournal;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
@@ -81,6 +82,11 @@ public class BulkCatalogImportCases {
     private record PreparedWholesale(WholesaleOffer offer, int stock, int rowIndex) {}
 
     private record PreparedClearance(ClearanceLot lot, int rowIndex) {}
+
+    private record BatchImportPrefetch(
+            Map<String, Category> categories,
+            Map<String, MixedBatchPolicy> mixedPolicies,
+            CommandValidation.ProductImageBatchContext imageBatch) {}
 
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
@@ -175,6 +181,7 @@ public class BulkCatalogImportCases {
     private BulkListingImportResult dryRunWholesale(
             ReadRepository tx, Actor actor, Merchant merchant, List<WholesaleImportRowDTO> rows) {
         Set<String> existingSkus = tx.findExistingNormalizedWholesaleSkus(merchant.id(), collectCandidateSkus(rows));
+        BatchImportPrefetch prefetch = prefetchWholesaleBatch(tx, actor, merchant.id(), rows);
         Set<String> seenInBatch = new HashSet<>();
         var results = new ArrayList<BulkListingImportRowResultDTO>(rows.size());
         int validCount = 0;
@@ -186,7 +193,7 @@ public class BulkCatalogImportCases {
             String rawTitle = safeTrim(row.title());
             try {
                 WholesaleOffer offer = validateAndBuildWholesale(
-                        tx, actor, merchant, row, "preview-" + rowIndex, existingSkus, seenInBatch);
+                        merchant, row, "preview-" + rowIndex, existingSkus, seenInBatch, prefetch);
                 seenInBatch.add(normalizeCode(offer.skuCode()));
                 validCount++;
                 results.add(new BulkListingImportRowResultDTO(
@@ -212,6 +219,7 @@ public class BulkCatalogImportCases {
             ReadRepository tx, Actor actor, Merchant merchant, List<ClearanceImportRowDTO> rows) {
         Set<String> existingAssets = tx.findExistingNormalizedClearanceAssetRefs(
                 merchant.id(), collectCandidateAssetRefs(rows));
+        BatchImportPrefetch prefetch = prefetchClearanceBatch(tx, actor, merchant.id(), rows);
         Set<String> seenInBatch = new HashSet<>();
         var results = new ArrayList<BulkListingImportRowResultDTO>(rows.size());
         int validCount = 0;
@@ -223,7 +231,7 @@ public class BulkCatalogImportCases {
             String rawTitle = safeTrim(row.title());
             try {
                 ClearanceLot lot = validateAndBuildClearance(
-                        tx, actor, merchant, row, "preview-" + rowIndex, existingAssets, seenInBatch);
+                        merchant, row, "preview-" + rowIndex, existingAssets, seenInBatch, prefetch);
                 for (ClearanceLot.AssetLine asset : lot.assets()) {
                     seenInBatch.add(normalizeCode(asset.assetRef()));
                 }
@@ -272,6 +280,7 @@ public class BulkCatalogImportCases {
             String batchId,
             List<WholesaleImportRowDTO> rows) {
         Set<String> existingSkus = tx.findExistingNormalizedWholesaleSkus(merchant.id(), collectCandidateSkus(rows));
+        BatchImportPrefetch prefetch = prefetchWholesaleBatch(tx, actor, merchant.id(), rows);
         Set<String> seenInBatch = new HashSet<>();
         var prepared = new ArrayList<PreparedWholesale>(rows.size());
 
@@ -279,22 +288,24 @@ public class BulkCatalogImportCases {
             int rowIndex = i + 1;
             WholesaleImportRowDTO row = rows.get(i);
             WholesaleOffer offer = validateAndBuildWholesale(
-                    tx, actor, merchant, row, runtime.id("off"), existingSkus, seenInBatch);
+                    merchant, row, runtime.id("off"), existingSkus, seenInBatch, prefetch);
             seenInBatch.add(normalizeCode(offer.skuCode()));
             prepared.add(new PreparedWholesale(offer, row.stock(), rowIndex));
         }
 
         var createdIds = new ArrayList<String>(prepared.size());
+        var createdOffers = new ArrayList<WholesaleOffer>(prepared.size());
         var results = new ArrayList<BulkListingImportRowResultDTO>(prepared.size());
         for (PreparedWholesale item : prepared) {
             WholesaleOffer offer = item.offer();
             tx.save(new InventoryItem(offer.id(), 0, offer.merchantId(), item.stock(), 0, 0, true), -1);
             tx.save(offer, -1);
-            eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_SUBMITTED, offer);
+            createdOffers.add(offer);
             createdIds.add(offer.id());
             results.add(new BulkListingImportRowResultDTO(
                     item.rowIndex(), true, offer.id(), offer.skuCode(), offer.title(), "", ""));
         }
+        eventJournal.emitAll(tx, actor, OutboxEventType.WHOLESALE_OFFER_SUBMITTED, createdOffers);
         return new BulkListingImportResult(
                 batchId,
                 merchant.id(),
@@ -315,6 +326,7 @@ public class BulkCatalogImportCases {
             List<ClearanceImportRowDTO> rows) {
         Set<String> existingAssets = tx.findExistingNormalizedClearanceAssetRefs(
                 merchant.id(), collectCandidateAssetRefs(rows));
+        BatchImportPrefetch prefetch = prefetchClearanceBatch(tx, actor, merchant.id(), rows);
         Set<String> seenInBatch = new HashSet<>();
         var prepared = new ArrayList<PreparedClearance>(rows.size());
 
@@ -322,7 +334,7 @@ public class BulkCatalogImportCases {
             int rowIndex = i + 1;
             ClearanceImportRowDTO row = rows.get(i);
             ClearanceLot lot = validateAndBuildClearance(
-                    tx, actor, merchant, row, runtime.id("lot"), existingAssets, seenInBatch);
+                    merchant, row, runtime.id("lot"), existingAssets, seenInBatch, prefetch);
             for (ClearanceLot.AssetLine asset : lot.assets()) {
                 seenInBatch.add(normalizeCode(asset.assetRef()));
             }
@@ -330,17 +342,19 @@ public class BulkCatalogImportCases {
         }
 
         var createdIds = new ArrayList<String>(prepared.size());
+        var createdLots = new ArrayList<ClearanceLot>(prepared.size());
         var results = new ArrayList<BulkListingImportRowResultDTO>(prepared.size());
         for (PreparedClearance item : prepared) {
             ClearanceLot lot = item.lot();
             tx.save(new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false), -1);
             tx.save(lot, -1);
-            eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_SUBMITTED, lot);
+            createdLots.add(lot);
             createdIds.add(lot.id());
             String primaryRef = lot.assets().get(0).assetRef();
             results.add(new BulkListingImportRowResultDTO(
                     item.rowIndex(), true, lot.id(), primaryRef, lot.title(), "", ""));
         }
+        eventJournal.emitAll(tx, actor, OutboxEventType.CLEARANCE_LISTING_SUBMITTED, createdLots);
         return new BulkListingImportResult(
                 batchId,
                 merchant.id(),
@@ -353,14 +367,70 @@ public class BulkCatalogImportCases {
                 List.copyOf(results));
     }
 
+    private BatchImportPrefetch prefetchWholesaleBatch(
+            ReadRepository tx, Actor actor, String merchantId, List<WholesaleImportRowDTO> rows) {
+        var categoryCodes = new LinkedHashSet<String>();
+        var mixedGroupIds = new LinkedHashSet<String>();
+        var imageIds = new LinkedHashSet<String>();
+        for (WholesaleImportRowDTO row : rows) {
+            if (row == null) {
+                continue;
+            }
+            if (row.category() != null && !row.category().isBlank()) {
+                categoryCodes.add(row.category().strip());
+            }
+            if (row.mixedGroupId() != null && !row.mixedGroupId().isBlank()) {
+                mixedGroupIds.add(row.mixedGroupId().strip());
+            }
+            if (row.images() != null) {
+                for (String img : row.images()) {
+                    if (img != null && !img.isBlank()) {
+                        imageIds.add(img.strip());
+                    }
+                }
+            }
+        }
+        Map<String, Category> categories = CommandValidation.prefetchCategoryHierarchy(tx, categoryCodes);
+        Map<String, MixedBatchPolicy> mixedPolicies = mixedGroupIds.isEmpty()
+                ? Map.of()
+                : tx.findAll(MixedBatchPolicy.class, mixedGroupIds);
+        CommandValidation.ProductImageBatchContext imageBatch = runtime.validation()
+                .openProductImageBatch(tx, actor, merchantId, imageIds);
+        return new BatchImportPrefetch(categories, mixedPolicies, imageBatch);
+    }
+
+    private BatchImportPrefetch prefetchClearanceBatch(
+            ReadRepository tx, Actor actor, String merchantId, List<ClearanceImportRowDTO> rows) {
+        var categoryCodes = new LinkedHashSet<String>();
+        var imageIds = new LinkedHashSet<String>();
+        for (ClearanceImportRowDTO row : rows) {
+            if (row == null) {
+                continue;
+            }
+            if (row.category() != null && !row.category().isBlank()) {
+                categoryCodes.add(row.category().strip());
+            }
+            if (row.disclosure() != null && row.disclosure().images() != null) {
+                for (String img : row.disclosure().images()) {
+                    if (img != null && !img.isBlank()) {
+                        imageIds.add(img.strip());
+                    }
+                }
+            }
+        }
+        Map<String, Category> categories = CommandValidation.prefetchCategoryHierarchy(tx, categoryCodes);
+        CommandValidation.ProductImageBatchContext imageBatch = runtime.validation()
+                .openProductImageBatch(tx, actor, merchantId, imageIds);
+        return new BatchImportPrefetch(categories, Map.of(), imageBatch);
+    }
+
     private WholesaleOffer validateAndBuildWholesale(
-            ReadRepository tx,
-            Actor actor,
             Merchant merchant,
             WholesaleImportRowDTO row,
             String offerId,
             Set<String> existingSkus,
-            Set<String> seenInBatch) {
+            Set<String> seenInBatch,
+            BatchImportPrefetch prefetch) {
         require(row != null, CatalogErrorCode.INVALID_BULK_IMPORT);
         String skuCode = Checks.text(row.skuCode(), "SKU", 80);
         String normalizedSku = normalizeCode(skuCode);
@@ -377,18 +447,21 @@ public class BulkCatalogImportCases {
         Checks.qty(row.purchaseStep());
 
         merchant.sell(category);
-        runtime.validation().requireCategory(tx, category, MarketScene.WHOLESALE.name());
+        runtime.validation().requireCategory(prefetch.categories(), category, MarketScene.WHOLESALE.name());
         require(row.stock() >= 0 && row.stock() <= 1_000_000, TradeErrorCode.INVALID_STOCK);
 
         List<WholesaleOffer.Tier> tiers = mapTiers(row.tiers());
         Set<DeliveryMethod> methods = mapDeliveryMethods(row.deliveryMethods());
         Checks.amount(row.deliveryFeeCents());
         String description = Checks.text(row.description(), "DESCRIPTION", 3000);
-        List<String> images = validateImageIds(tx, actor, merchant.id(), row.images());
+        List<String> images = validateImageIds(prefetch.imageBatch(), row.images());
         Map<String, String> specs = sanitizeSpecs(row.specs());
         String mixedGroupId = row.mixedGroupId() == null ? "" : row.mixedGroupId().strip();
         if (!mixedGroupId.isEmpty()) {
-            var policy = tx.get(MixedBatchPolicy.class, mixedGroupId);
+            var policy = prefetch.mixedPolicies().get(mixedGroupId);
+            if (policy == null) {
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
+            }
             require(policy.merchantId().equals(merchant.id()), WholesaleErrorCode.MIXED_GROUP_MISMATCH);
             if (policy.thresholdTypeEnum().isQuantity()) {
                 require(policy.quantityUnit().equals(unit), WholesaleErrorCode.MIXED_UNIT_MISMATCH);
@@ -420,20 +493,19 @@ public class BulkCatalogImportCases {
     }
 
     private ClearanceLot validateAndBuildClearance(
-            ReadRepository tx,
-            Actor actor,
             Merchant merchant,
             ClearanceImportRowDTO row,
             String lotId,
             Set<String> existingAssets,
-            Set<String> seenInBatch) {
+            Set<String> seenInBatch,
+            BatchImportPrefetch prefetch) {
         require(row != null, CatalogErrorCode.INVALID_BULK_IMPORT);
         String title = Checks.text(row.title(), "TITLE", 160);
         String category = Checks.text(row.category(), "CATEGORY", 80);
         ClearanceSaleMode saleMode = ClearanceSaleMode.parse(row.saleMode());
 
         merchant.sell(category);
-        runtime.validation().requireCategory(tx, category, MarketScene.CLEARANCE.name());
+        runtime.validation().requireCategory(prefetch.categories(), category, MarketScene.CLEARANCE.name());
 
         List<ClearanceLot.AssetLine> assets = mapAssetLines(row.assets());
         for (ClearanceLot.AssetLine asset : assets) {
@@ -447,7 +519,7 @@ public class BulkCatalogImportCases {
         require(row.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
         require(runtime.now().isBefore(row.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
 
-        Disclosure disclosure = buildDisclosure(tx, actor, merchant.id(), row.disclosure());
+        Disclosure disclosure = buildDisclosure(prefetch.imageBatch(), row.disclosure());
         Set<DeliveryMethod> methods = mapDeliveryMethods(row.deliveryMethods());
         Checks.amount(row.deliveryFeeCents());
 
@@ -494,9 +566,9 @@ public class BulkCatalogImportCases {
     }
 
     private Disclosure buildDisclosure(
-            ReadRepository tx, Actor actor, String merchantId, DisclosureRequestDTO raw) {
+            CommandValidation.ProductImageBatchContext imageBatch, DisclosureRequestDTO raw) {
         require(raw != null, CatalogErrorCode.INVALID_CONDITION);
-        List<String> images = validateImageIds(tx, actor, merchantId, raw.images());
+        List<String> images = validateImageIds(imageBatch, raw.images());
         List<FlawHotspot> hotspots = raw.flawHotspots() == null
                 ? List.of()
                 : raw.flawHotspots().stream()
@@ -533,14 +605,15 @@ public class BulkCatalogImportCases {
         return mapped;
     }
 
-    private List<String> validateImageIds(ReadRepository tx, Actor actor, String merchantId, List<String> rawImages) {
+    private List<String> validateImageIds(
+            CommandValidation.ProductImageBatchContext imageBatch, List<String> rawImages) {
         require(rawImages != null && !rawImages.isEmpty() && rawImages.size() <= 12,
                 SharedDomainErrorCode.IMAGES_REQUIRED);
         var cleaned = new ArrayList<String>(rawImages.size());
         for (String img : rawImages) {
             cleaned.add(Checks.text(img, "IMAGE_ID", 100));
         }
-        runtime.validation().productImages(tx, actor, merchantId, cleaned);
+        imageBatch.validate(cleaned);
         return cleaned;
     }
 

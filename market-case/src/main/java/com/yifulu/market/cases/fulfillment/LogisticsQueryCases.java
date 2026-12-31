@@ -215,13 +215,34 @@ public class LogisticsQueryCases {
                     receipt.version());
             return null;
         });
-        var finalResult = runtime.uow().transact(tx -> {
-            authorization.lockActiveUser(tx, fulfillmentOperator);
-            waybillRequest(tx, fulfillmentOperator, command);
-            return issued;
+        runtime.uow().readOnly(tx -> {
+            authorizeWaybillDisclosure(tx, fulfillmentOperator, command);
+            return null;
         });
         commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(false));
-        return finalResult;
+        return issued;
+    }
+
+    private void authorizeWaybillDisclosure(
+            com.yifulu.market.domain.shared.ReadRepository tx,
+            Actor fulfillmentOperator,
+            WaybillIssueRequestDTO command) {
+        authorization.user(tx, fulfillmentOperator);
+        String supplierId = command.supplierId() == null ? "" : command.supplierId().strip();
+        String dispatchId = command.dispatchId() == null ? "" : command.dispatchId().strip();
+        if (!supplierId.isEmpty() || !dispatchId.isEmpty()) {
+            String supId = Checks.text(supplierId, "SUPPLIER", 80);
+            String dispId = Checks.text(dispatchId, "DISPATCH", 80);
+            authorization.supplier(tx, fulfillmentOperator, supId);
+            var dispatch = tx.get(FulfillmentDispatch.class, dispId);
+            require(dispatch.supplierId().equals(supId), CommonErrorCode.NOT_FOUND);
+            return;
+        }
+        String merchantId = Checks.text(command.merchantId(), "MERCHANT", 80);
+        String orderId = Checks.text(command.orderId(), "ORDER", 80);
+        authorization.merchant(tx, fulfillmentOperator, merchantId, PermissionCatalog.MERCHANT_ORDER_SHIP);
+        var order = tx.get(TradeOrder.class, orderId);
+        require(order.merchantId().equals(merchantId), CommonErrorCode.NOT_FOUND);
     }
 
     private WaybillContext waybillRequest(Repository tx, Actor fulfillmentOperator,

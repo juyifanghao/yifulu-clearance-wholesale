@@ -9,6 +9,7 @@ import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.CommandValidation;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -39,6 +40,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -102,9 +104,26 @@ public class BuyerApprovalSheetService {
             }
 
             Instant now = runtime.now();
+            var listingIds = sorted.stream().map(SelectionRequestDTO::listingId).toList();
+            Map<String, WholesaleOffer> loadedOffers = tx.findAll(WholesaleOffer.class, listingIds);
+            var missingIds = new ArrayList<String>();
+            for (String listingId : listingIds) {
+                if (!loadedOffers.containsKey(listingId)) {
+                    missingIds.add(listingId);
+                }
+            }
+            Map<String, ClearanceLot> loadedLots = missingIds.isEmpty()
+                    ? Map.of()
+                    : tx.findAll(ClearanceLot.class, missingIds);
             var targets = new ArrayList<Aggregate>(sorted.size());
             for (SelectionRequestDTO selection : sorted) {
-                Aggregate target = ListingLifecycleCases.resolveListingTarget(tx, selection.listingId());
+                Aggregate target = loadedOffers.get(selection.listingId());
+                if (target == null) {
+                    target = loadedLots.get(selection.listingId());
+                }
+                if (target == null) {
+                    throw new BusinessException(CommonErrorCode.NOT_FOUND);
+                }
                 if (target instanceof ClearanceLot lot) {
                     lot.purchasable();
                 } else {
@@ -168,13 +187,22 @@ public class BuyerApprovalSheetService {
                 var offers = new ArrayList<WholesaleOffer>(sorted.size());
                 var qtyByOfferId = new TreeMap<String, Integer>();
                 var offersByMixedGroup = new TreeMap<String, List<WholesaleOffer>>();
+                var offerCategories = new LinkedHashSet<String>();
+                for (Aggregate target : targets) {
+                    WholesaleOffer offer = (WholesaleOffer) target;
+                    if (offer.category() != null && !offer.category().isBlank()) {
+                        offerCategories.add(offer.category().strip());
+                    }
+                }
+                Map<String, Category> prefetchedCategories = CommandValidation.prefetchCategoryHierarchy(
+                        tx, offerCategories);
                 for (int i = 0; i < sorted.size(); i++) {
                     SelectionRequestDTO sel = sorted.get(i);
                     require(sel.quotationId() == null || sel.quotationId().isBlank(),
                             QuotationErrorCode.WHOLESALE_QUOTATION_NOT_SUPPORTED);
                     WholesaleOffer offer = (WholesaleOffer) targets.get(i);
                     merchant.sell(offer.category());
-                    validation.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
+                    validation.requireCategory(prefetchedCategories, offer.category(), MarketScene.WHOLESALE.name());
                     require(offer.deliveryMethods().contains(deliveryMethod), TradeErrorCode.DELIVERY_NOT_SUPPORTED);
                     offers.add(offer);
                     qtyByOfferId.put(offer.id(), sel.quantity());
@@ -184,10 +212,16 @@ public class BuyerApprovalSheetService {
                 }
                 validatePickupPointIfNeeded(tx, merchantId, deliveryMethod, pickupPointId, null);
 
+                Map<String, MixedBatchPolicy> loadedPolicies = offersByMixedGroup.isEmpty()
+                        ? Map.of()
+                        : tx.findAll(MixedBatchPolicy.class, offersByMixedGroup.keySet());
                 Map<String, MixedBatchPolicy> policiesByGroup = new HashMap<>();
                 var mixedNotes = new ArrayList<String>();
                 for (var entry : offersByMixedGroup.entrySet()) {
-                    MixedBatchPolicy policy = tx.get(MixedBatchPolicy.class, entry.getKey());
+                    MixedBatchPolicy policy = loadedPolicies.get(entry.getKey());
+                    if (policy == null) {
+                        throw new BusinessException(CommonErrorCode.NOT_FOUND);
+                    }
                     policy.validate(entry.getValue(), qtyByOfferId);
                     policiesByGroup.put(policy.id(), policy);
                     boolean waived = policy.waivesSkuMinimumFor(entry.getValue().size());
