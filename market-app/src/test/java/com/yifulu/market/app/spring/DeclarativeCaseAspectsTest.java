@@ -19,20 +19,33 @@ import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
+import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
+import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.tx.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
+import io.github.resilience4j.core.IntervalFunction;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -204,6 +217,48 @@ class DeclarativeCaseAspectsTest {
                     });
         }
 
+        @RetryOnDeadlock(maxAttempts = 3, backoffMs = 10L)
+        @Transactional
+        public String failWithJitteredBackoffThenSucceed(int failCount, RuntimeException deadlockError) {
+            int n = attempts.incrementAndGet();
+            txActiveSeen.add(TransactionSynchronizationManager.isActualTransactionActive());
+            if (n <= failCount) {
+                throw deadlockError;
+            }
+            return "jittered-attempt-" + n;
+        }
+
+        @RetryOnDeadlock(maxAttempts = 3, backoffMs = 0L)
+        public String nestedOuterRetryCallsInnerRetry(ProbeService selfProxy, RuntimeException deadlockError) {
+            return selfProxy.failWithDeadlockThenSucceed(5, deadlockError);
+        }
+
+        @RetryOnDeadlock(maxAttempts = 3, backoffMs = 0L)
+        public String transactWithDeadlock(
+                MyBatisRelationalUnitOfWork uow, int failCount, AtomicInteger workExecutions) {
+            assertTrue(MyBatisRelationalUnitOfWork.isExternalDeadlockRetryActive(),
+                    "在 @RetryOnDeadlock 切面内必须激活单层外部重试作用域");
+            return uow.transact(tx -> {
+                int n = workExecutions.incrementAndGet();
+                if (n <= failCount) {
+                    throw new RuntimeException(new SQLException("Deadlock found", "40001", 1213));
+                }
+                return "uow-ok-" + n;
+            });
+        }
+
+        @RetryOnDeadlock(maxAttempts = 5, backoffMs = 0L)
+        public String transactWithFiveAttempts(
+                MyBatisRelationalUnitOfWork uow, int failCount, AtomicInteger workExecutions) {
+            return uow.transact(tx -> {
+                int n = workExecutions.incrementAndGet();
+                if (n <= failCount) {
+                    throw new RuntimeException(new SQLException("Deadlock found", "40001", 1213));
+                }
+                return "uow-five-ok-" + n;
+            });
+        }
+
         @IdempotentCommand(command = "WrongCommandName")
         public Appointment executeMismatchedCommand(Actor actor, String idempotencyKey, CommandKernel kernel) {
             return kernel.write(
@@ -319,6 +374,14 @@ class DeclarativeCaseAspectsTest {
                     () -> service.failWithDeadlockThenSucceed(2, alreadyExhausted));
             assertEquals(1, service.attemptCount());
 
+            txMgr.reset();
+            service.reset();
+            var cleanupFailed = new DatabaseRetryableConflict(new SQLException("Deadlock", "40001", 1213));
+            cleanupFailed.recordTransactionExit(1, 1);
+            assertThrows(DatabaseRetryableConflict.class,
+                    () -> service.failWithDeadlockThenSucceed(2, cleanupFailed));
+            assertEquals(1, service.attemptCount());
+
             // 5. 非死锁业务异常 / 唯一约束冲突 (23000) 绝不重试
             txMgr.reset();
             service.reset();
@@ -413,5 +476,151 @@ class DeclarativeCaseAspectsTest {
             assertTrue(mismatch.getMessage().contains("@IdempotentCommand command mismatch"));
             assertTrue(IdempotentCommandContext.current().isEmpty());
         }
+    }
+
+    @Test
+    void resilience4jExponentialRandomBackoffAndMicrometerMetricsAndSingleLayerUowCoordination() {
+        // 1. 验证 Resilience4j 指数随机抖动退避函数：backoffMs=0 零延迟；backoffMs=15 按 2.0 倍增 + ±50% 抖动
+        IntervalFunction zeroInterval = RetryOnDeadlockAdvisor.buildIntervalFunction(0L);
+        assertEquals(0L, zeroInterval.apply(1));
+        assertEquals(0L, zeroInterval.apply(2));
+
+        IntervalFunction jittered = RetryOnDeadlockAdvisor.buildIntervalFunction(15L);
+        Set<Long> attempt1Samples = new HashSet<>();
+        Set<Long> attempt2Samples = new HashSet<>();
+        for (int i = 0; i < 64; i++) {
+            long d1 = jittered.apply(1);
+            long d2 = jittered.apply(2);
+            long d3 = jittered.apply(3);
+            assertTrue(d1 >= 7L && d1 <= 23L, "Attempt 1 jittered delay out of range [7, 23]: " + d1);
+            assertTrue(d2 >= 15L && d2 <= 45L, "Attempt 2 jittered delay out of range [15, 45]: " + d2);
+            assertTrue(d3 >= 30L && d3 <= 90L, "Attempt 3 jittered delay out of range [30, 90]: " + d3);
+            attempt1Samples.add(d1);
+            attempt2Samples.add(d2);
+        }
+        assertTrue(attempt1Samples.size() > 1, "Attempt 1 必须存在随机抖动而非固定线性退避");
+        assertTrue(attempt2Samples.size() > 1, "Attempt 2 必须存在随机抖动而非固定线性退避");
+
+        // 2. 验证 Micrometer TaggedRetryMetrics 绑定与真实带抖动退避重试、嵌套无放大、UoW 单层收口
+        var meterRegistry = new SimpleMeterRegistry();
+        try (var ctx = new AnnotationConfigApplicationContext()) {
+            ctx.registerBean(MeterRegistry.class, () -> meterRegistry);
+            ctx.register(MarketAspectConfig.class, AspectTestConfig.class);
+            ctx.refresh();
+
+            var service = ctx.getBean(ProbeService.class);
+            RuntimeException deadlock = new IllegalStateException(
+                    "MySQL deadlock", new SQLException("Deadlock found", "40001", 1213));
+
+            // 2a. 默认预注册策略 deadlock-retry-3-15ms 在容器启动后即已绑定到 Micrometer
+            FunctionCounter defaultSuccessCounter = meterRegistry.find("resilience4j.retry.calls")
+                    .tag("name", RetryOnDeadlockAdvisor.retryName(3, 15L))
+                    .tag("kind", "successful_with_retry")
+                    .functionCounter();
+            assertTrue(defaultSuccessCounter != null, "默认死锁重试策略指标应在启动时即注册到 MeterRegistry");
+
+            // 2b. 带真实指数随机抖动退避的重试（backoffMs=10ms）成功并记录 Micrometer 指标
+            assertEquals("jittered-attempt-2", service.failWithJitteredBackoffThenSucceed(1, deadlock));
+            FunctionCounter jitteredSuccessWithRetry = meterRegistry.find("resilience4j.retry.calls")
+                    .tag("name", RetryOnDeadlockAdvisor.retryName(3, 10L))
+                    .tag("kind", "successful_with_retry")
+                    .functionCounter();
+            assertTrue(jitteredSuccessWithRetry != null && jitteredSuccessWithRetry.count() == 1.0,
+                    "successful_with_retry 计数必须为 1");
+
+            // 2c. 嵌套 @RetryOnDeadlock -> @RetryOnDeadlock 绝不双层放大（3 次而非 3x3=9 次）
+            service.reset();
+            assertThrows(IllegalStateException.class, () -> service.nestedOuterRetryCallsInnerRetry(service, deadlock));
+            assertEquals(3, service.attemptCount(), "嵌套 @RetryOnDeadlock 绝不可放大为 9 次");
+            assertFalse(MyBatisRelationalUnitOfWork.isExternalDeadlockRetryActive(), "退出后作用域必须清理干净");
+
+            // 2d. @RetryOnDeadlock 外层切面 + 真实 MyBatisRelationalUnitOfWork.transact 彻底单层收口（绝无双层放大）
+            MyBatisRelationalUnitOfWork uow = newStubUnitOfWork();
+            AtomicInteger exhaustedWorkCalls = new AtomicInteger();
+            DatabaseRetryableConflict exhausted = assertThrows(
+                    DatabaseRetryableConflict.class,
+                    () -> service.transactWithDeadlock(uow, 10, exhaustedWorkCalls));
+            assertEquals(3, exhaustedWorkCalls.get(), "@RetryOnDeadlock(3) + UoW.transact 总执行次数必须严格为 3（绝非 3x3=9）");
+            assertEquals(1, exhausted.attempts(), "外层切面接管时 UoW 单次尝试仅执行 1 次");
+            assertFalse(MyBatisRelationalUnitOfWork.isExternalDeadlockRetryActive());
+
+            // 2e. @RetryOnDeadlock(maxAttempts=5) + UoW.transact：由外层单层 Resilience4j Retry 统一跑满 5 次并成功
+            AtomicInteger fiveAttemptCalls = new AtomicInteger();
+            assertEquals("uow-five-ok-5", service.transactWithFiveAttempts(uow, 4, fiveAttemptCalls));
+            assertEquals(5, fiveAttemptCalls.get(), "外层 @RetryOnDeadlock(5) 应单层驱动 UoW 精确重试至第 5 次成功");
+            assertFalse(MyBatisRelationalUnitOfWork.isExternalDeadlockRetryActive());
+
+            FunctionCounter uowFailedWithRetry = meterRegistry.find("resilience4j.retry.calls")
+                    .tag("name", RetryOnDeadlockAdvisor.retryName(3, 0L))
+                    .tag("kind", "failed_with_retry")
+                    .functionCounter();
+            assertTrue(uowFailedWithRetry != null && uowFailedWithRetry.count() >= 2.0,
+                    "耗尽重试后 Micrometer failed_with_retry 必须准确递增");
+        }
+    }
+
+    private static MyBatisRelationalUnitOfWork newStubUnitOfWork() {
+        String aesKeyHex = "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f";
+        String hmacKeyHex = "aa55aa55aa55aa55aa55aa55aa55aa5500112233445566778899aabbccddeeff";
+        FieldCipher cipher = FieldCipher.fromKeyringSpec("k1:" + aesKeyHex, "k1");
+        BlindIndexHasher hasher = BlindIndexHasher.create(HexFormat.of().parseHex(hmacKeyHex), cipher);
+        DataSource dataSource = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        return switch (method.getName()) {
+                            case "equals" -> proxy == args[0];
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "toString" -> "DeclarativeAspectStubDataSource";
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    }
+                    if ("getConnection".equals(method.getName())) {
+                        return newStubConnection();
+                    }
+                    throw new UnsupportedOperationException("DataSource." + method.getName());
+                });
+        return new MyBatisRelationalUnitOfWork(
+                dataSource, new FieldCryptoSupport(cipher, hasher), cipher, true, Clock.systemUTC(), null);
+    }
+
+    private static Connection newStubConnection() {
+        boolean[] autoCommit = {true};
+        boolean[] readOnly = {false};
+        int[] isolation = {Connection.TRANSACTION_REPEATABLE_READ};
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        return switch (method.getName()) {
+                            case "equals" -> proxy == args[0];
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "toString" -> "DeclarativeAspectStubConnection";
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    }
+                    return switch (method.getName()) {
+                        case "getAutoCommit" -> autoCommit[0];
+                        case "setAutoCommit" -> {
+                            autoCommit[0] = (Boolean) args[0];
+                            yield null;
+                        }
+                        case "isReadOnly" -> readOnly[0];
+                        case "setReadOnly" -> {
+                            readOnly[0] = (Boolean) args[0];
+                            yield null;
+                        }
+                        case "getTransactionIsolation" -> isolation[0];
+                        case "setTransactionIsolation" -> {
+                            isolation[0] = (Integer) args[0];
+                            yield null;
+                        }
+                        case "commit", "rollback", "close" -> null;
+                        case "isClosed" -> false;
+                        default -> throw new UnsupportedOperationException("Connection." + method.getName());
+                    };
+                });
     }
 }
