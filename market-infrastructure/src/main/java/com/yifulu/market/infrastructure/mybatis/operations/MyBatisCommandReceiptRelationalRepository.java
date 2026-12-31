@@ -7,8 +7,6 @@ import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -22,8 +20,6 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * <p>V1 透明基线明文存储 {@code result_json}，保留主键并发防重、严格大小写隔离校验与公开构造器还原守卫。
  */
 public final class MyBatisCommandReceiptRelationalRepository implements CommandReceiptRelationalRepository {
-    private static final Constructor<CommandReceipt> RECEIPT_CONSTRUCTOR = resolveReceiptConstructor();
-
     private final SpringMyBatisTx tx;
 
     public MyBatisCommandReceiptRelationalRepository(SqlSessionFactory sessionFactory) {
@@ -209,7 +205,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
     }
 
     public static CommandReceipt toDomain(CommandReceiptRow row) {
-        return rehydrateReceipt(
+        return new CommandReceipt(
                 row.id(),
                 row.version(),
                 row.ownerId(),
@@ -218,44 +214,5 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
                 row.resultType(),
                 row.resultJson(),
                 OperationsSqlErrors.fromUtcDateTime(row.createdAt()));
-    }
-
-    private static CommandReceipt rehydrateReceipt(
-            String id,
-            long version,
-            String ownerId,
-            String command,
-            String fingerprint,
-            String resultType,
-            String resultJson,
-            Instant createdAt) {
-        try {
-            return RECEIPT_CONSTRUCTOR.newInstance(
-                    id, version, ownerId, command, fingerprint, resultType, resultJson, createdAt);
-        } catch (ReflectiveOperationException ex) {
-            Throwable cause = ex instanceof InvocationTargetException ite && ite.getCause() != null
-                    ? ite.getCause()
-                    : ex;
-            if (cause instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            throw new IllegalStateException("从持久化行还原 CommandReceipt 聚合失败", cause);
-        }
-    }
-
-    private static Constructor<CommandReceipt> resolveReceiptConstructor() {
-        try {
-            return CommandReceipt.class.getConstructor(
-                    String.class,
-                    long.class,
-                    String.class,
-                    String.class,
-                    String.class,
-                    String.class,
-                    String.class,
-                    Instant.class);
-        } catch (NoSuchMethodException ex) {
-            throw new IllegalStateException("CommandReceipt 公开规范构造器签名不匹配", ex);
-        }
     }
 }

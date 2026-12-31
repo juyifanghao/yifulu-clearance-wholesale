@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.types.BusinessException;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -124,6 +125,56 @@ class StrictJacksonJsonCodecUnitTest {
 
         assertTrue(codec.strictObjectMapper().getFactory().isEnabled(
                 com.fasterxml.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION.mappedFeature()));
+    }
+
+    @Test
+    void encodesAndDecodesDeliveryWithAlphabeticalOrderStrictErrorsAndSnapshotTolerance() {
+        var delivery = new Delivery(
+                DeliveryMethod.PICKUP,
+                "张三",
+                "13800138000",
+                "杭州市余杭区1号",
+                "pp_1",
+                "一号网点",
+                "0571-88886666",
+                "09:00-18:00");
+        String expectedJson = "{\"address\":\"杭州市余杭区1号\",\"method\":\"PICKUP\",\"phone\":\"13800138000\","
+                + "\"pickupPointHours\":\"09:00-18:00\",\"pickupPointId\":\"pp_1\","
+                + "\"pickupPointName\":\"一号网点\",\"pickupPointPhone\":\"0571-88886666\",\"receiver\":\"张三\"}";
+        assertEquals(expectedJson, codec.encode(delivery));
+        assertEquals(delivery, codec.decode(expectedJson, Delivery.class));
+
+        assertCode(CodecErrorCode.JSON_EXPECTED_OBJECT.code(), () -> codec.decode("[]", Delivery.class));
+        assertCode("UNKNOWN_FIELD_extra",
+                () -> codec.decode(
+                        "{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"13800138000\",\"address\":\"r\",\"extra\":1}",
+                        Delivery.class));
+        assertCode(CodecErrorCode.DUPLICATE_JSON_FIELD.code(),
+                () -> codec.decode(
+                        "{\"method\":\"SHIP\",\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"13800138000\",\"address\":\"r\"}",
+                        Delivery.class));
+        assertCode(CodecErrorCode.JSON_EXPECTED_STRING.code(),
+                () -> codec.decode(
+                        "{\"method\":\"SHIP\",\"receiver\":123,\"phone\":\"13800138000\",\"address\":\"r\"}",
+                        Delivery.class));
+        assertCode("INVALID_DELIVERY",
+                () -> codec.decode(
+                        "{\"method\":\"DRONE\",\"receiver\":\"a\",\"phone\":\"13800138000\",\"address\":\"r\"}",
+                        Delivery.class));
+        assertCode("INVALID_DELIVERY",
+                () -> codec.decode("{\"receiver\":\"a\",\"phone\":\"13800138000\",\"address\":\"r\"}",
+                        Delivery.class));
+        assertCode("INVALID_PHONE",
+                () -> codec.decode(
+                        "{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"138****8000\",\"address\":\"r\"}",
+                        Delivery.class));
+        assertCode("INVALID_PHONE",
+                () -> codec.decode("{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"***\",\"address\":\"r\"}",
+                        Delivery.class));
+
+        String retiredFieldSnapshot = expectedJson.substring(0, expectedJson.length() - 1) + ",\"retired\":true}";
+        assertCode("UNKNOWN_FIELD_retired", () -> codec.decode(retiredFieldSnapshot, Delivery.class));
+        assertEquals(delivery, codec.decodeSnapshot(retiredFieldSnapshot, Delivery.class));
     }
 
     private static List<Object> buildNestedList(int depth) {

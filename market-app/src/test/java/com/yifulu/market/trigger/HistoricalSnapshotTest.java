@@ -2,7 +2,9 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
+import com.yifulu.market.types.Codec;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -66,6 +68,98 @@ class HistoricalSnapshotTest {
         for (String payload : List.of("ZPL^XA\n^XZ", "{  \"label\": \"simulator\" }")) {
             assertEquals(payload,
                     ReadModelMapper.from(new WaybillResult("HTTP_JSON", "w", "SF", "track", payload)).printPayload());
+        }
+    }
+
+    @Test
+    void disclosureCacheRetainsHotAndRecentEntriesPastCapacityWithoutFullClear() {
+        var counting = new CountingCodec(codec, "");
+        String hotRaw = "{\"title\":\"hot-item\",\"specs\":{\"k\":\"hot\"}}";
+        String firstHot = HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", hotRaw);
+        for (int i = 0; i < 8; i++) {
+            assertEquals(firstHot, HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", hotRaw));
+        }
+        assertEquals(1, counting.encodeCount.get());
+
+        // Populate beyond the 512 bound: old ConcurrentHashMap.clear() wiped all 512 entries at once.
+        int totalEntries = 520;
+        List<String> raws = new ArrayList<>(totalEntries);
+        for (int i = 0; i < totalEntries; i++) {
+            String raw = "{\"title\":\"item-" + i + "\"}";
+            raws.add(raw);
+            HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", raw);
+        }
+        int encodesAfterFill = counting.encodeCount.get();
+        assertEquals(1 + totalEntries, encodesAfterFill);
+
+        // Hot entry must still be cached (zero re-encode).
+        assertEquals(firstHot, HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", hotRaw));
+        assertEquals(encodesAfterFill, counting.encodeCount.get(),
+                "Hot disclosure entry should remain cached after exceeding 512 entries");
+
+        // Re-reading recent entries must mostly hit cache (unlike full clear which misses all 450).
+        int missesBefore = counting.encodeCount.get();
+        for (int i = totalEntries - 450; i < totalEntries; i++) {
+            HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", raws.get(i));
+        }
+        int recentMisses = counting.encodeCount.get() - missesBefore;
+        assertTrue(recentMisses < 50,
+                () -> "Expected bounded LRU eviction with high hit rate, but got " + recentMisses + " misses / 450");
+    }
+
+    @Test
+    void disclosureCacheIsolatesMultipleCodecInstancesIndependently() {
+        var codecA = new CountingCodec(codec, "A:");
+        var codecB = new CountingCodec(codec, "B:");
+        String raw = "{\"title\":\"shared-raw\"}";
+
+        String a1 = HistoricalSnapshot.encodeDisclosure(codecA, "WHOLESALE", raw);
+        String a2 = HistoricalSnapshot.encodeDisclosure(codecA, "WHOLESALE", raw);
+        assertEquals(a1, a2);
+        assertTrue(a1.startsWith("A:"));
+        assertEquals(1, codecA.encodeCount.get());
+
+        String b1 = HistoricalSnapshot.encodeDisclosure(codecB, "WHOLESALE", raw);
+        String b2 = HistoricalSnapshot.encodeDisclosure(codecB, "WHOLESALE", raw);
+        assertEquals(b1, b2);
+        assertTrue(b1.startsWith("B:"));
+        assertEquals(1, codecB.encodeCount.get(), "Second Codec instance must hit its own cache");
+
+        // First Codec instance must remain cached and uncontaminated.
+        assertEquals(a1, HistoricalSnapshot.encodeDisclosure(codecA, "WHOLESALE", raw));
+        assertEquals(1, codecA.encodeCount.get());
+        assertNotEquals(a1, b1);
+    }
+
+    private static final class CountingCodec implements Codec {
+        private final Codec delegate;
+        private final String prefix;
+        final AtomicInteger encodeCount = new AtomicInteger();
+
+        private CountingCodec(Codec delegate, String prefix) {
+            this.delegate = delegate;
+            this.prefix = prefix;
+        }
+
+        @Override
+        public String encode(Object value) {
+            encodeCount.incrementAndGet();
+            return prefix + delegate.encode(value);
+        }
+
+        @Override
+        public Object parse(String json) {
+            return delegate.parse(json);
+        }
+
+        @Override
+        public <T> T decode(String json, Class<T> type) {
+            return delegate.decode(json, type);
+        }
+
+        @Override
+        public <T> T convert(Object value, Class<T> type) {
+            return delegate.convert(value, type);
         }
     }
 }
