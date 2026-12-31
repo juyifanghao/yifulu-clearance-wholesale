@@ -1,6 +1,6 @@
 # 聚方好货（`yifulu-clearance-wholesale`）技术债与架构瘦身总台账（`PONYTAIL-DEBT.md`）
 
-> **状态基线**：`main @ 618ad136`（2026-12-29，已合入 `#823`–`#835`；台账于 `#823` `6453765e` 建立）
+> **状态基线**：`main @ 94013507`（2026-12-31，已合入 `#823`–`#860`；台账于 `#823` `6453765e` 建立）
 > **治理准则（`/ponytail` + [AGENTS.md](AGENTS.md)）**：
 > 1. **最小完整改动**：删代码优于加代码；优先复用仓内现成实现与已安装依赖（`Redisson`、`wechatpay-java`、`Antd v6`、`parseDelimitedTable`、`utils/csv.ts`），**严禁为几十行逻辑引入新 Maven/npm 依赖**。
 > 2. **有界妥协显式化**：单机阶段够用但存在扩容上限的设计，统一在源码标注 `// shortcut: <上限>, <触发升级条件>`，交由 `/ponytail-debt` 机器扫描监管，杜绝无触发条件的静默腐烂（`no-trigger`）。
@@ -21,14 +21,14 @@
 
 ---
 
-### Wave 2：底层残余 Provider、双契约瘦身与分布式限流（可行项已全部完成 ✅，支付证书轮换留待 v1.1）
+### Wave 2：底层残余 Provider、双契约瘦身、分布式限流与微信动态证书轮换（已全部完成 ✅）
 
 | 状态 | 通道编号与分支名 | 目标问题与精确代码范围 | 实际落地结果 | 备注 / 升级触发 |
 |---|---|---|---|---|
 | **已完成（✅）** | **W2-A**<br>`refactor/mybatis-cursor-xml`<br>（`#830` `f7beea4b`） | 最后一个手写 SQL 生成器 `AggregateCursorSqlProvider.java` | 与 W1-C 合并于 `#830`（`f7beea4b`）：3 个 `*SqlProvider`（含 `AggregateCursorSqlProvider`）一次性迁入标准 XML 并物理删除，全仓 `*SqlProvider` 与注解 SQL 双归零 | `MyBatisExplainGate` 全表枚举校验 |
 | **已完成（✅）** | **W2-B**<br>`refactor/slim-dual-command-deserialization`<br>（`#834` `e29c9f9f`） | `StrictRecordJsonHttpMessageConverter.java` 中 9 条 `DUAL_CONTRACT_PUBLISHED_TYPES` 单请求 3 次解析/转换 | 正常请求改为 1 次 `codec.decode(rawUtf8, clazz)` + `CommandRequestMapper.validatePublishedDomainContract` 纯 Java 领域值对象构造校验（0 次 `parse`/`convert`）；仅 DTO 解码拒绝慢路径回退复核历史 `publishedType` 错误码优先级；已移除对应 `// shortcut:` 标记并新增 `StrictDualCommandFastPathTest`（保留 `Commands.java` 存量兼容构造器供 150+ 集成测试调用） | 已随 `#834` 合入 `main` |
 | **已完成（✅）** | **W2-B 关联并发修复**<br>（`#829` `e6887f3e`） | `WechatAccessTokenManager` singleflight 唤醒竞态 | 已修复 singleflight 强刷唤醒早于 `inFlight` 清理的并发竞态，避免并发刷新下的虚假阻塞或重复请求 | 已随 `#829` 合入 `main` |
-| **暂缓（⏳ v1.1）** | **W2-C**<br>`feat/wechatpay-sdk-convergence` | `WechatV3Gateway.java` 静态 PEM 公钥验签 | 保留有界妥协 `// shortcut:`；待 v1.1 多商户 `/v3/certificates` 自动轮换接入时收敛至官方 `wechatpay-java` 证书管理组件 | v1.1 支付通道加固阶段 |
+| **已完成（✅）** | **W2-C**<br>`refactor/wechat-auto-cert-and-argon2-crypto`<br>（`#858` `94013507`） | `WechatV3Gateway.java` 静态 PEM 公钥验签 | 已落地 `/v3/certificates` 动态平台证书池与自动轮换（Singleflight + 60s 冷却 + 12h TTL + 零 I/O 签名头预检 + `WECHAT_CERTIFICATES_HTTP_<status>` 隔离，兼容 `PUB_KEY_ID_*` 静态公钥）；原 `// shortcut:` 已清零 | 已随 `#858` 合入 `main` |
 | **已完成（✅）** | **W2-D**<br>`feat/redisson-rate-limiter`<br>（`#832` `26c94e23`） | `ApiRateLimiters` 单 JVM 内存限流多实例配额放大 | 已在 `MarketCacheConfig` 接入 Redisson Fail-Open Lua 分布式限流与防爆破后端（覆盖 16 个限流/失败桶，键名全量 SHA-256 哈希；`REDIS_ENABLED=true` 生效，单机默认回退内存实现） | 已随 `#832` 合入 `main` |
 
 ---
@@ -43,10 +43,18 @@
 
 ---
 
-### 存留的有意有界妥协（`// shortcut:` 台账，共 2 处）
+### Wave 4：纯 JDK 手写基础组件工业库收口（已完成 ✅，`#852`–`#860` 已合入）
+
+| 状态 | 通道与 PR | 替换的手写纯 JDK / 基础设施组件 | 实际落地结果 |
+|---|---|---|---|
+| **已完成（✅）** | **第一轮收口**<br>`#852`–`#854` | `ExplainJsonParser`、`StructuredJsonLogger`、`LocalBlobStore` JUL、`RestoreIntegrityVerifier`、`TrustedProxyResolver`、`LruRateLimiter` | 分别收口至 Jackson、`LogRedactor`、`DiagnosticLogPort`、`JSqlParser 5.4` + Jackson、`seancfoley:ipaddress 5.6.2`、`Bucket4j 8.24.0` + `Caffeine` |
+| **已完成（✅）** | **第二轮收口**<br>`#856`–`#860` | `FailOpenCircuitBreaker`、手写死锁退避、自建裸 `ExecutorService`、`HistoricalSnapshot`、`Delivery` `ThreadLocal` 构造开关及冗余反射、单一口令算法、静态证书限制 | 分别收口至 `Resilience4j 2.4.0`（三域独立熔断 + 单层随机抖动死锁重试）、`MarketAsyncConfig` Spring 托管优雅停机线程池（MDC + Micrometer）、`Caffeine` 弱键同步缓存、零反射 `Delivery` 编解码与构造、`spring-security-crypto` + `bcprov-jdk18on 1.87` `Argon2id` 无感口令升级、以及 `WechatV3Gateway` `/v3/certificates` 动态证书轮换 |
+
+---
+
+### 存留的有意有界妥协（`// shortcut:` 台账，共 1 处）
 
 1. **`JobLeaseCoordinator`**：基于数据库的 fencing 租约协调（适用 `<= 20` 个低频定时任务）；任务规模或调度频率显著增长后再评估迁往分布式调度/Redisson 锁。
-2. **`WechatV3Gateway`**：静态 PEM 平台公钥验签；待 v1.1 需要多商户平台证书 `/v3/certificates` 自动轮换时再切换至 `wechatpay-java` 动态证书管理器。
 
 ---
 
@@ -54,7 +62,7 @@
 
 以下模块虽为自研或非主流写法，但经代码审计确认**逻辑严密、边界清晰或与存量生产数据强绑定**，严禁为了“用框架而换框架”发起破坏性重写：
 
-1. **密码哈希与 PII 字段加密**（`Crypto.java` `PBKDF2WithHmacSHA256` 21 万轮、`FieldCipher.java` `AES-256-GCM`）：底层均为 JDK 标准密码学原语且线上已有加密数据，更换 `BCrypt` 会破坏生产存量口令兼容。
+1. **PII 字段加密与存量口令兼容层**（`FieldCipher.java` `AES-256-GCM`、`Crypto.java` 纯 JDK `PBKDF2WithHmacSHA256` 校验）：线上已有加密数据与存量口令，`#858` 在保留 `Crypto.java` 纯 JDK（兼容 `tools/restore_verify.py` 独立编译与存量 `pbkdf2-sha256$` 验密）的前提下，于 `PasswordHashers` 通过 `DelegatingPasswordEncoder` + `Argon2id` 实现了零停机无感升级，严禁破坏存量密文/口令兼容性。
 2. **核心工作单元与严格 JSON 编解码骨架**（`MyBatisRelationalUnitOfWork`、`DefaultCommandKernel`、`StrictJacksonJsonCodec`）：承载全仓 88 个写命令的幂等指纹确定性序列化与错误码契约，大拆大建风险极高且零用户价值；仅做 Wave 2 的 `DUAL_CONTRACT_PUBLISHED_TYPES` 局部减法。
 3. **平台看板单张 SVG 趋势图与原生打印单**（`PlatformComboChart.tsx` 163 行纯 SVG、`printSheets.ts` `@media print` A4 打印）：零第三方体积负担、仓库打印机兼容性最佳，严禁塞入 `echarts` 或 `html2canvas + jspdf`。
 4. **未获业务书面签收（D1–D9）的二/三期外部业务**（短信登录、微信 H5 支付、主流快递原生接口、税控数电票直连、Mode-B 持牌分账、跨店自动拆单）：在老板拍板与外部资质就位前，**一行预设空壳代码都不要写**。
