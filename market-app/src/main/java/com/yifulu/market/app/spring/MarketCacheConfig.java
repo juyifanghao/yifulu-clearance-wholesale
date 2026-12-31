@@ -17,6 +17,10 @@ import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.trigger.LruRateLimiter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -38,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.redisson.Redisson;
 import org.redisson.api.EvictionMode;
@@ -94,7 +98,16 @@ public class MarketCacheConfig implements CachingConfigurer {
     public static final int PORTAL_HOME_MAX_SIZE = 16;
     public static final String WECHAT_TOKEN_CACHE_NAME = "wechatAccessToken";
     public static final String RATE_LIMIT_CACHE_NAME = "rateLimiter";
+    public static final String REDIS_CATALOG_CACHE_BREAKER = "redis-catalog-cache";
+    public static final String REDIS_RATE_LIMITER_BREAKER = "redis-rate-limiter";
+    public static final String REDIS_WECHAT_TOKEN_BREAKER = "redis-wechat-token";
     static final String L1_INVALIDATION_TOPIC = "cache:l1-inval";
+
+    static final int CIRCUIT_SLIDING_WINDOW_SIZE = 10;
+    static final int CIRCUIT_MINIMUM_NUMBER_OF_CALLS = 3;
+    static final float CIRCUIT_FAILURE_RATE_THRESHOLD = 50.0f;
+    static final Duration CIRCUIT_WAIT_DURATION_IN_OPEN_STATE = Duration.ofSeconds(5);
+    static final int CIRCUIT_PERMITTED_CALLS_IN_HALF_OPEN = 1;
 
     private static final Duration CATEGORIES_L1_TTL = Duration.ofSeconds(30);
     private static final Duration SHOP_L1_TTL = Duration.ofSeconds(15);
@@ -105,13 +118,11 @@ public class MarketCacheConfig implements CachingConfigurer {
     private static final int REDISSON_THREADS = 4;
     private static final int REDISSON_NETTY_THREADS = 4;
     private static final int REDISSON_SUB_POOL_SIZE = 4;
-    private static final long CIRCUIT_COOLDOWN_NANOS = TimeUnit.SECONDS.toNanos(5);
     private static final long WARN_LOG_THROTTLE_NANOS = TimeUnit.SECONDS.toNanos(5);
     private static final Pattern SAFE_PREFIX_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{1,64}$");
 
     private final ObjectProvider<DiagnosticLogPort> logProvider;
     private final ObjectProvider<MeterRegistry> meterRegistryProvider;
-    private final FailOpenCircuitBreaker circuitBreaker = new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS);
     private final ConcurrentHashMap<String, AtomicLong> lastWarnLogNanosByKey = new ConcurrentHashMap<>();
 
     public MarketCacheConfig(
@@ -247,27 +258,120 @@ public class MarketCacheConfig implements CachingConfigurer {
     }
 
     @Bean
+    @ConditionalOnMissingBean(CircuitBreakerRegistry.class)
+    CircuitBreakerRegistry redisCircuitBreakerRegistry(
+            ObjectProvider<Clock> clockProvider,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        return createRedisCircuitBreakerRegistry(
+                clockProvider.getIfAvailable(Clock::systemUTC),
+                meterRegistryProvider.getIfAvailable());
+    }
+
+    static CircuitBreakerConfig defaultRedisCircuitBreakerConfig(Clock clock) {
+        Clock effectiveClock = clock != null ? clock : Clock.systemUTC();
+        return CircuitBreakerConfig.custom()
+                .clock(effectiveClock)
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+                .slidingWindowSize(CIRCUIT_SLIDING_WINDOW_SIZE)
+                .minimumNumberOfCalls(CIRCUIT_MINIMUM_NUMBER_OF_CALLS)
+                .failureRateThreshold(CIRCUIT_FAILURE_RATE_THRESHOLD)
+                .waitDurationInOpenState(CIRCUIT_WAIT_DURATION_IN_OPEN_STATE)
+                .permittedNumberOfCallsInHalfOpenState(CIRCUIT_PERMITTED_CALLS_IN_HALF_OPEN)
+                .automaticTransitionFromOpenToHalfOpenEnabled(false)
+                .ignoreExceptions(BusinessException.class, Cache.ValueRetrievalException.class)
+                .build();
+    }
+
+    static CircuitBreakerRegistry createRedisCircuitBreakerRegistry(Clock clock, MeterRegistry meterRegistry) {
+        CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(defaultRedisCircuitBreakerConfig(clock));
+        registry.circuitBreaker(REDIS_CATALOG_CACHE_BREAKER);
+        registry.circuitBreaker(REDIS_RATE_LIMITER_BREAKER);
+        registry.circuitBreaker(REDIS_WECHAT_TOKEN_BREAKER);
+        if (meterRegistry != null) {
+            TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(registry).bindTo(meterRegistry);
+        }
+        return registry;
+    }
+
+    static CircuitBreaker createRedisCircuitBreaker(String name, Clock clock) {
+        return CircuitBreaker.of(name, defaultRedisCircuitBreakerConfig(clock));
+    }
+
+    static IllegalStateException circuitOpenException(CircuitBreaker breaker) {
+        return new IllegalStateException(
+                "Redis fail-open circuit breaker [" + breaker.getName() + "] is " + breaker.getState());
+    }
+
+    /**
+     * 在已通过 {@link CircuitBreaker#tryAcquirePermission()} 获得许可后，仅包裹纯 Redis I/O 调用并完成单次熔断记账：
+     * <ul>
+     *   <li>仅将纯 Redis 调用纳入 {@code onSuccess}/{@code onError}，避免后置 L1/PubSub/解码异常触发双重记账；</li>
+     *   <li>捕获 {@link Throwable}（含 Netty {@code OutOfDirectMemoryError} 等 {@link Error}）并配合 {@code finally}
+     *       兜底归还许可，彻底杜绝 {@code HALF_OPEN} 唯一探针遇 {@code Error} 逃逸导致熔断器永久锁死；</li>
+     *   <li>业务异常（{@link BusinessException} / {@link Cache.ValueRetrievalException}）仅归还许可而不计失败。</li>
+     * </ul>
+     */
+    private static <T> T executePermittedRedisCall(CircuitBreaker breaker, Supplier<T> redisCall) {
+        long start = System.nanoTime();
+        boolean recorded = false;
+        try {
+            T result = redisCall.get();
+            breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+            recorded = true;
+            return result;
+        } catch (BusinessException | Cache.ValueRetrievalException ex) {
+            breaker.releasePermission();
+            recorded = true;
+            throw ex;
+        } catch (Throwable ex) {
+            breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, ex);
+            recorded = true;
+            throw ex;
+        } finally {
+            if (!recorded) {
+                breaker.releasePermission();
+            }
+        }
+    }
+
+    private static void runPermittedRedisCall(CircuitBreaker breaker, Runnable redisCall) {
+        executePermittedRedisCall(breaker, () -> {
+            redisCall.run();
+            return null;
+        });
+    }
+
+    @Bean
     @ConditionalOnBean(RedissonClient.class)
     @ConditionalOnMissingBean(CacheManager.class)
-    CacheManager redissonCacheManager(RedissonClient redissonClient) {
-        return createRedissonCacheManager(redissonClient, this::recordDegraded, circuitBreaker);
+    CacheManager redissonCacheManager(
+            RedissonClient redissonClient, CircuitBreakerRegistry circuitBreakerRegistry) {
+        return createRedissonCacheManager(
+                redissonClient,
+                this::recordDegraded,
+                circuitBreakerRegistry.circuitBreaker(REDIS_CATALOG_CACHE_BREAKER));
     }
 
     public static RedissonSpringCacheManager createRedissonCacheManager(RedissonClient redissonClient) {
-        return createRedissonCacheManager(redissonClient, (op, cache, ex) -> {
-        }, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+        return createRedissonCacheManager(
+                redissonClient,
+                (op, cache, ex) -> {
+                },
+                createRedisCircuitBreaker(REDIS_CATALOG_CACHE_BREAKER, Clock.systemUTC()));
     }
 
     static RedissonSpringCacheManager createRedissonCacheManager(
             RedissonClient redissonClient, DegradedObserver degradedObserver) {
         return createRedissonCacheManager(
-                redissonClient, degradedObserver, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+                redissonClient,
+                degradedObserver,
+                createRedisCircuitBreaker(REDIS_CATALOG_CACHE_BREAKER, Clock.systemUTC()));
     }
 
     static RedissonSpringCacheManager createRedissonCacheManager(
             RedissonClient redissonClient,
             DegradedObserver degradedObserver,
-            FailOpenCircuitBreaker breaker) {
+            CircuitBreaker breaker) {
         Map<String, CacheConfig> configs = new LinkedHashMap<>();
         // CATEGORIES (<=32) 与 PORTAL_HOME (<=16) 键空间天然极小，使用纯 TTL 配置（maxSize=0）消除 L2 读命中 ZADD 写放大；
         // SHOP / CATALOG_DETAIL / CATALOG_LIST 保留有界 LRU，并由前方短 TTL Caffeine L1 吸收 99%+ 热点读流量。
@@ -279,8 +383,10 @@ public class MarketCacheConfig implements CachingConfigurer {
         configs.put(MarketCacheNames.PORTAL_HOME, ttlOnlyCacheConfig(Duration.ofSeconds(30)));
         Map<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>> l1Caches = createLocalL1Caches();
         var invalidationBus = new L1InvalidationBus(redissonClient, l1Caches);
+        invalidationBus.attachCircuitRecoveryListener(breaker);
         var manager = new RedissonSpringCacheManager(redissonClient, configs) {
             private final ConcurrentHashMap<String, Cache> wrappedCaches = new ConcurrentHashMap<>();
+            private final ConcurrentHashMap<String, Cache> localFallbackCaches = new ConcurrentHashMap<>();
             private final ConcurrentHashMap<String, Cache> noOpCaches = new ConcurrentHashMap<>();
 
             @Override
@@ -292,24 +398,33 @@ public class MarketCacheConfig implements CachingConfigurer {
                 if (existing != null) {
                     return existing;
                 }
-                if (breaker.isOpen()) {
-                    degradedObserver.onDegraded("resolve", name, FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
-                    return noOpCaches.computeIfAbsent(name, NoOpCache::new);
+                if (!breaker.tryAcquirePermission()) {
+                    degradedObserver.onDegraded("resolve", name, circuitOpenException(breaker));
+                    return resolveFallbackCache(name);
                 }
+                final Cache delegate;
                 try {
-                    Cache delegate = super.getCache(name);
-                    if (delegate == null) {
-                        return null;
-                    }
-                    return wrappedCaches.computeIfAbsent(
-                            name,
-                            ignored -> new CircuitBreakingCache(
-                                    delegate, breaker, degradedObserver, l1Caches.get(name), invalidationBus));
+                    delegate = executePermittedRedisCall(breaker, () -> super.getCache(name));
                 } catch (RuntimeException ex) {
-                    breaker.recordFailure();
                     degradedObserver.onDegraded("resolve", name, ex);
-                    return noOpCaches.computeIfAbsent(name, NoOpCache::new);
+                    return resolveFallbackCache(name);
                 }
+                if (delegate == null) {
+                    return null;
+                }
+                return wrappedCaches.computeIfAbsent(
+                        name,
+                        ignored -> new CircuitBreakingCache(
+                                delegate, breaker, degradedObserver, l1Caches.get(name), invalidationBus));
+            }
+
+            private Cache resolveFallbackCache(String name) {
+                var l1 = l1Caches.get(name);
+                if (l1 != null) {
+                    return localFallbackCaches.computeIfAbsent(
+                            name, ignored -> new LocalOnlyFallbackCache(name, l1));
+                }
+                return noOpCaches.computeIfAbsent(name, NoOpCache::new);
             }
         };
         // 4 个公开目录查询方法均不返回 null（不存在抛 NOT_FOUND 异常），禁用空值缓存避免语义误导。
@@ -338,109 +453,80 @@ public class MarketCacheConfig implements CachingConfigurer {
     @ConditionalOnBean(RedissonClient.class)
     @ConditionalOnMissingBean(WechatAccessTokenManager.TokenStore.class)
     WechatAccessTokenManager.TokenStore redissonWechatTokenStore(
-            RedissonClient redissonClient, ObjectProvider<Clock> clockProvider) {
+            RedissonClient redissonClient,
+            ObjectProvider<Clock> clockProvider,
+            CircuitBreakerRegistry circuitBreakerRegistry) {
         return createRedissonWechatTokenStore(
-                redissonClient, clockProvider.getIfAvailable(Clock::systemUTC), this::recordDegraded, circuitBreaker);
+                redissonClient,
+                clockProvider.getIfAvailable(Clock::systemUTC),
+                this::recordDegraded,
+                circuitBreakerRegistry.circuitBreaker(REDIS_WECHAT_TOKEN_BREAKER));
     }
 
     public static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
             RedissonClient redissonClient, Clock clock) {
-        return createRedissonWechatTokenStore(redissonClient, clock, (op, cache, ex) -> {
-        }, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+        return createRedissonWechatTokenStore(
+                redissonClient,
+                clock,
+                (op, cache, ex) -> {
+                },
+                createRedisCircuitBreaker(REDIS_WECHAT_TOKEN_BREAKER, clock));
     }
 
     public static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
             RedissonClient redissonClient, Clock clock, DegradedObserver degradedObserver) {
         return createRedissonWechatTokenStore(
-                redissonClient, clock, degradedObserver, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+                redissonClient,
+                clock,
+                degradedObserver,
+                createRedisCircuitBreaker(REDIS_WECHAT_TOKEN_BREAKER, clock));
     }
 
     static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
             RedissonClient redissonClient,
             Clock clock,
             DegradedObserver degradedObserver,
-            FailOpenCircuitBreaker breaker) {
+            CircuitBreaker breaker) {
         return new RedissonWechatTokenStore(redissonClient, clock, degradedObserver, breaker);
     }
 
     @Bean
     @ConditionalOnBean(RedissonClient.class)
     @ConditionalOnMissingBean(LruRateLimiter.RateLimitBackend.class)
-    LruRateLimiter.RateLimitBackend redissonRateLimitBackend(RedissonClient redissonClient) {
-        return createRedissonRateLimitBackend(redissonClient, this::recordDegraded, circuitBreaker);
+    LruRateLimiter.RateLimitBackend redissonRateLimitBackend(
+            RedissonClient redissonClient, CircuitBreakerRegistry circuitBreakerRegistry) {
+        return createRedissonRateLimitBackend(
+                redissonClient,
+                this::recordDegraded,
+                circuitBreakerRegistry.circuitBreaker(REDIS_RATE_LIMITER_BREAKER));
     }
 
     public static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(RedissonClient redissonClient) {
-        return createRedissonRateLimitBackend(redissonClient, (op, cache, ex) -> {
-        }, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+        return createRedissonRateLimitBackend(
+                redissonClient,
+                (op, cache, ex) -> {
+                },
+                createRedisCircuitBreaker(REDIS_RATE_LIMITER_BREAKER, Clock.systemUTC()));
     }
 
     public static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(
             RedissonClient redissonClient, DegradedObserver degradedObserver) {
         return createRedissonRateLimitBackend(
-                redissonClient, degradedObserver, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+                redissonClient,
+                degradedObserver,
+                createRedisCircuitBreaker(REDIS_RATE_LIMITER_BREAKER, Clock.systemUTC()));
     }
 
     static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(
             RedissonClient redissonClient,
             DegradedObserver degradedObserver,
-            FailOpenCircuitBreaker breaker) {
+            CircuitBreaker breaker) {
         return new RedissonRateLimitBackend(redissonClient, degradedObserver, breaker);
     }
 
     @FunctionalInterface
     public interface DegradedObserver {
         void onDegraded(String operation, String cacheName, RuntimeException ex);
-    }
-
-    /** 极简 Redis Fail-Open 短冷却熔断器：故障后 5 秒内直接本地降级，防止每个请求重复等待超时放大尾延迟。 */
-    static final class FailOpenCircuitBreaker {
-        static final RuntimeException CIRCUIT_OPEN_EXCEPTION = new IllegalStateException(
-                "Redis fail-open circuit breaker is open");
-
-        private final long cooldownNanos;
-        private final LongSupplier nanoTimeSupplier;
-        private final AtomicLong degradedUntilNanos = new AtomicLong(0L);
-        private final AtomicBoolean pendingRecoveryClear = new AtomicBoolean(false);
-
-        FailOpenCircuitBreaker(long cooldownNanos) {
-            this(cooldownNanos, System::nanoTime);
-        }
-
-        FailOpenCircuitBreaker(long cooldownNanos, LongSupplier nanoTimeSupplier) {
-            this.cooldownNanos = Math.max(0L, cooldownNanos);
-            this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
-        }
-
-        boolean isOpen() {
-            if (cooldownNanos == 0L) {
-                return false;
-            }
-            long until = degradedUntilNanos.get();
-            if (until == 0L) {
-                return false;
-            }
-            return until - nanoTimeSupplier.getAsLong() > 0L;
-        }
-
-        void recordFailure() {
-            if (cooldownNanos > 0L) {
-                long until = nanoTimeSupplier.getAsLong() + cooldownNanos;
-                degradedUntilNanos.set(until == 0L ? 1L : until);
-                pendingRecoveryClear.set(true);
-            }
-        }
-
-        void recordSuccess() {
-            if (degradedUntilNanos.get() != 0L) {
-                degradedUntilNanos.set(0L);
-            }
-        }
-
-        /** 熔断冷却结束后首次探测进入恢复期前返回 {@code true}，通知外层安全清空本地 L1（避免在 Caffeine compute 内递归清空）。 */
-        boolean consumeRecoveryClearIfClosed() {
-            return !isOpen() && pendingRecoveryClear.compareAndSet(true, false);
-        }
     }
 
     /**
@@ -456,12 +542,38 @@ public class MarketCacheConfig implements CachingConfigurer {
         private final Map<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>> l1Caches;
         private final String instanceId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         private final AtomicBoolean subscribeAttempted = new AtomicBoolean(false);
+        private final AtomicBoolean recoveryListenerAttached = new AtomicBoolean(false);
+        private final AtomicBoolean pendingRecoveryClear = new AtomicBoolean(false);
 
         L1InvalidationBus(
                 RedissonClient redissonClient,
                 Map<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>> l1Caches) {
             this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
             this.l1Caches = Objects.requireNonNull(l1Caches, "l1Caches");
+        }
+
+        void attachCircuitRecoveryListener(CircuitBreaker breaker) {
+            if (breaker == null || !recoveryListenerAttached.compareAndSet(false, true)) {
+                return;
+            }
+            breaker.getEventPublisher().onStateTransition(event -> {
+                CircuitBreaker.State from = event.getStateTransition().getFromState();
+                CircuitBreaker.State to = event.getStateTransition().getToState();
+                if (to == CircuitBreaker.State.CLOSED
+                        && (from == CircuitBreaker.State.HALF_OPEN
+                                || from == CircuitBreaker.State.OPEN
+                                || from == CircuitBreaker.State.FORCED_OPEN)) {
+                    pendingRecoveryClear.set(true);
+                }
+            });
+        }
+
+        boolean flushLocalIfRecovered() {
+            if (pendingRecoveryClear.compareAndSet(true, false)) {
+                clearAllLocal();
+                return true;
+            }
+            return false;
         }
 
         void ensureSubscribed() {
@@ -559,29 +671,122 @@ public class MarketCacheConfig implements CachingConfigurer {
         }
     }
 
+    /**
+     * Redis 熔断开启或冷启动解析失败期间的已知目录缓存本地 Caffeine L1 降级视图：
+     * 保留本地 L1 读/写/失效与 {@code get(key, Callable)} Singleflight 防击穿能力，避免流量完全穿透至数据库。
+     */
+    static final class LocalOnlyFallbackCache implements Cache {
+        private final String name;
+        private final com.github.benmanes.caffeine.cache.Cache<Object, Object> localL1;
+
+        LocalOnlyFallbackCache(
+                String name, com.github.benmanes.caffeine.cache.Cache<Object, Object> localL1) {
+            this.name = Objects.requireNonNull(name, "name");
+            this.localL1 = Objects.requireNonNull(localL1, "localL1");
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public Object getNativeCache() {
+            return localL1;
+        }
+
+        @Override
+        public ValueWrapper get(Object key) {
+            Object hit = localL1.getIfPresent(key);
+            return hit != null ? new SimpleValueWrapper(hit) : null;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T get(Object key, Class<T> type) {
+            Object hit = localL1.getIfPresent(key);
+            if (hit == null) {
+                return null;
+            }
+            if (type != null && !type.isInstance(hit)) {
+                throw new IllegalStateException(
+                        "Cached value is not of required type [" + type.getName() + "]: " + hit);
+            }
+            return (T) hit;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T get(Object key, Callable<T> valueLoader) {
+            Object hit = localL1.getIfPresent(key);
+            if (hit != null) {
+                return (T) hit;
+            }
+            return (T) localL1.get(key, k -> {
+                try {
+                    return valueLoader.call();
+                } catch (Exception ex) {
+                    throw new ValueRetrievalException(k, valueLoader, ex);
+                }
+            });
+        }
+
+        @Override
+        public void put(Object key, Object value) {
+            if (value != null) {
+                localL1.put(key, value);
+            } else {
+                localL1.invalidate(key);
+            }
+        }
+
+        @Override
+        public ValueWrapper putIfAbsent(Object key, Object value) {
+            if (value == null) {
+                Object existing = localL1.getIfPresent(key);
+                return existing != null ? new SimpleValueWrapper(existing) : null;
+            }
+            Object existing = localL1.asMap().putIfAbsent(key, value);
+            return existing != null ? new SimpleValueWrapper(existing) : null;
+        }
+
+        @Override
+        public void evict(Object key) {
+            localL1.invalidate(key);
+        }
+
+        @Override
+        public void clear() {
+            localL1.invalidateAll();
+        }
+    }
+
     static final class CircuitBreakingCache implements Cache {
         private final Cache delegate;
-        private final FailOpenCircuitBreaker breaker;
+        private final CircuitBreaker breaker;
         private final DegradedObserver degradedObserver;
         private final com.github.benmanes.caffeine.cache.Cache<Object, Object> localL1;
         private final L1InvalidationBus invalidationBus;
 
         CircuitBreakingCache(
-                Cache delegate, FailOpenCircuitBreaker breaker, DegradedObserver degradedObserver) {
+                Cache delegate, CircuitBreaker breaker, DegradedObserver degradedObserver) {
             this(delegate, breaker, degradedObserver, null, null);
         }
 
         CircuitBreakingCache(
                 Cache delegate,
-                FailOpenCircuitBreaker breaker,
+                CircuitBreaker breaker,
                 DegradedObserver degradedObserver,
                 com.github.benmanes.caffeine.cache.Cache<Object, Object> localL1,
                 L1InvalidationBus invalidationBus) {
-            this.delegate = delegate;
-            this.breaker = breaker;
-            this.degradedObserver = degradedObserver;
+            this.delegate = Objects.requireNonNull(delegate, "delegate");
+            this.breaker = Objects.requireNonNull(breaker, "breaker");
+            this.degradedObserver = Objects.requireNonNull(degradedObserver, "degradedObserver");
             this.localL1 = localL1;
             this.invalidationBus = invalidationBus;
+            if (invalidationBus != null) {
+                invalidationBus.attachCircuitRecoveryListener(breaker);
+            }
         }
 
         @Override
@@ -603,21 +808,16 @@ public class MarketCacheConfig implements CachingConfigurer {
                     return new SimpleValueWrapper(hit);
                 }
             }
-            if (breaker.isOpen()) {
-                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!breaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("get", getName(), circuitOpenException(breaker));
                 return null;
             }
-            try {
-                ValueWrapper value = delegate.get(key);
-                onRedisSuccess();
-                if (localL1 != null && value != null && value.get() != null) {
-                    localL1.put(key, value.get());
-                }
-                return value;
-            } catch (RuntimeException ex) {
-                breaker.recordFailure();
-                throw ex;
+            ValueWrapper value = executePermittedRedisCall(breaker, () -> delegate.get(key));
+            afterRedisSuccess(true);
+            if (localL1 != null && value != null && value.get() != null) {
+                localL1.put(key, value.get());
             }
+            return value;
         }
 
         @Override
@@ -634,21 +834,16 @@ public class MarketCacheConfig implements CachingConfigurer {
                     return (T) hit;
                 }
             }
-            if (breaker.isOpen()) {
-                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!breaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("get", getName(), circuitOpenException(breaker));
                 return null;
             }
-            try {
-                T value = delegate.get(key, type);
-                onRedisSuccess();
-                if (localL1 != null && value != null) {
-                    localL1.put(key, value);
-                }
-                return value;
-            } catch (RuntimeException ex) {
-                breaker.recordFailure();
-                throw ex;
+            T value = executePermittedRedisCall(breaker, () -> delegate.get(key, type));
+            afterRedisSuccess(true);
+            if (localL1 != null && value != null) {
+                localL1.put(key, value);
             }
+            return value;
         }
 
         @Override
@@ -660,47 +855,79 @@ public class MarketCacheConfig implements CachingConfigurer {
                 if (hit != null) {
                     return (T) hit;
                 }
-                return (T) localL1.get(key, k -> loadWithL2Fallback(k, valueLoader));
+                T loaded = null;
+                try {
+                    loaded = (T) localL1.get(key, k -> loadWithL2Fallback(k, valueLoader));
+                    return loaded;
+                } finally {
+                    if (flushLocalOnCircuitRecovery() && loaded != null) {
+                        localL1.put(key, loaded);
+                    }
+                }
             }
-            if (breaker.isOpen()) {
-                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!breaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("get", getName(), circuitOpenException(breaker));
                 try {
                     return valueLoader.call();
                 } catch (Exception ex) {
                     throw new ValueRetrievalException(key, valueLoader, ex);
                 }
             }
-            try {
-                T value = delegate.get(key, valueLoader);
-                onRedisSuccess();
-                return value;
-            } catch (ValueRetrievalException | BusinessException ex) {
-                throw ex;
-            } catch (RuntimeException ex) {
-                breaker.recordFailure();
-                throw ex;
-            }
+            T value = executePermittedRedisCall(breaker, () -> delegate.get(key, valueLoader));
+            afterRedisSuccess(true);
+            return value;
         }
 
         @Override
         public void put(Object key, Object value) {
+            if (localL1 != null) {
+                if (value != null) {
+                    localL1.put(key, value);
+                } else {
+                    localL1.invalidate(key);
+                }
+            }
+            if (!breaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("put", getName(), circuitOpenException(breaker));
+                return;
+            }
+            runPermittedRedisCall(breaker, () -> delegate.put(key, value));
+            if (afterRedisSuccess(true) && localL1 != null && value != null) {
+                localL1.put(key, value);
+            }
+            if (invalidationBus != null) {
+                invalidationBus.publishEvict(getName(), key);
+            }
+        }
+
+        @Override
+        public ValueWrapper putIfAbsent(Object key, Object value) {
+            flushLocalOnCircuitRecovery();
+            if (!breaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("putIfAbsent", getName(), circuitOpenException(breaker));
+                return putIfAbsentLocalFallback(key, value);
+            }
+            final ValueWrapper existing;
+            try {
+                existing = executePermittedRedisCall(breaker, () -> delegate.putIfAbsent(key, value));
+            } catch (RuntimeException ex) {
+                degradedObserver.onDegraded("putIfAbsent", getName(), ex);
+                return putIfAbsentLocalFallback(key, value);
+            }
+            afterRedisSuccess(true);
+            if (existing != null) {
+                if (localL1 != null && existing.get() != null) {
+                    localL1.put(key, existing.get());
+                }
+                return existing;
+            }
             if (localL1 != null && value != null) {
                 localL1.put(key, value);
             }
-            if (breaker.isOpen()) {
-                degradedObserver.onDegraded("put", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
-                return;
+            if (invalidationBus != null) {
+                invalidationBus.publishEvict(getName(), key);
             }
-            try {
-                delegate.put(key, value);
-                onRedisSuccess();
-                if (invalidationBus != null) {
-                    invalidationBus.publishEvict(getName(), key);
-                }
-            } catch (RuntimeException ex) {
-                breaker.recordFailure();
-                throw ex;
-            }
+            return null;
         }
 
         @Override
@@ -708,19 +935,14 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (localL1 != null) {
                 localL1.invalidate(key);
             }
-            if (breaker.isOpen()) {
-                degradedObserver.onDegraded("evict", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!breaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("evict", getName(), circuitOpenException(breaker));
                 return;
             }
-            try {
-                delegate.evict(key);
-                onRedisSuccess();
-                if (invalidationBus != null) {
-                    invalidationBus.publishEvict(getName(), key);
-                }
-            } catch (RuntimeException ex) {
-                breaker.recordFailure();
-                throw ex;
+            runPermittedRedisCall(breaker, () -> delegate.evict(key));
+            afterRedisSuccess(true);
+            if (invalidationBus != null) {
+                invalidationBus.publishEvict(getName(), key);
             }
         }
 
@@ -729,36 +951,47 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (localL1 != null) {
                 localL1.invalidateAll();
             }
-            if (breaker.isOpen()) {
-                degradedObserver.onDegraded("clear", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!breaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("clear", getName(), circuitOpenException(breaker));
                 return;
             }
-            try {
-                delegate.clear();
-                onRedisSuccess();
-                if (invalidationBus != null) {
-                    invalidationBus.publishClear(getName());
-                }
-            } catch (RuntimeException ex) {
-                breaker.recordFailure();
-                throw ex;
+            runPermittedRedisCall(breaker, delegate::clear);
+            afterRedisSuccess(true);
+            if (invalidationBus != null) {
+                invalidationBus.publishClear(getName());
             }
         }
 
+        private ValueWrapper putIfAbsentLocalFallback(Object key, Object value) {
+            if (localL1 == null) {
+                return null;
+            }
+            if (value == null) {
+                Object existing = localL1.getIfPresent(key);
+                return existing != null ? new SimpleValueWrapper(existing) : null;
+            }
+            Object existing = localL1.asMap().putIfAbsent(key, value);
+            return existing != null ? new SimpleValueWrapper(existing) : null;
+        }
+
         private <T> Object loadWithL2Fallback(Object key, Callable<T> valueLoader) {
-            if (!breaker.isOpen()) {
+            if (breaker.tryAcquirePermission()) {
+                ValueWrapper l2Hit = null;
+                boolean l2Succeeded = false;
                 try {
-                    ValueWrapper l2Hit = delegate.get(key);
-                    onRedisSuccess();
+                    l2Hit = executePermittedRedisCall(breaker, () -> delegate.get(key));
+                    l2Succeeded = true;
+                } catch (RuntimeException ex) {
+                    degradedObserver.onDegraded("get", getName(), ex);
+                }
+                if (l2Succeeded) {
+                    afterRedisSuccess(false);
                     if (l2Hit != null && l2Hit.get() != null) {
                         return l2Hit.get();
                     }
-                } catch (RuntimeException ex) {
-                    breaker.recordFailure();
-                    degradedObserver.onDegraded("get", getName(), ex);
                 }
             } else {
-                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                degradedObserver.onDegraded("get", getName(), circuitOpenException(breaker));
             }
             final T loaded;
             try {
@@ -766,29 +999,33 @@ public class MarketCacheConfig implements CachingConfigurer {
             } catch (Exception ex) {
                 throw new ValueRetrievalException(key, valueLoader, ex);
             }
-            if (loaded != null && !breaker.isOpen()) {
+            if (loaded != null && breaker.tryAcquirePermission()) {
+                boolean l2PutSucceeded = false;
                 try {
-                    delegate.put(key, loaded);
-                    onRedisSuccess();
+                    runPermittedRedisCall(breaker, () -> delegate.put(key, loaded));
+                    l2PutSucceeded = true;
                 } catch (RuntimeException ex) {
-                    breaker.recordFailure();
                     degradedObserver.onDegraded("put", getName(), ex);
+                }
+                if (l2PutSucceeded) {
+                    afterRedisSuccess(false);
                 }
             }
             return loaded;
         }
 
-        private void flushLocalOnCircuitRecovery() {
-            if (invalidationBus != null && breaker.consumeRecoveryClearIfClosed()) {
-                invalidationBus.clearAllLocal();
-            }
+        private boolean flushLocalOnCircuitRecovery() {
+            return invalidationBus != null && invalidationBus.flushLocalIfRecovered();
         }
 
-        private void onRedisSuccess() {
-            breaker.recordSuccess();
+        private boolean afterRedisSuccess(boolean flushNow) {
             if (invalidationBus != null) {
                 invalidationBus.ensureSubscribed();
+                if (flushNow) {
+                    return invalidationBus.flushLocalIfRecovered();
+                }
             }
+            return false;
         }
     }
 
@@ -834,12 +1071,12 @@ public class MarketCacheConfig implements CachingConfigurer {
 
         private final RedissonClient redissonClient;
         private final DegradedObserver degradedObserver;
-        private final FailOpenCircuitBreaker circuitBreaker;
+        private final CircuitBreaker circuitBreaker;
 
         RedissonRateLimitBackend(
                 RedissonClient redissonClient,
                 DegradedObserver degradedObserver,
-                FailOpenCircuitBreaker circuitBreaker) {
+                CircuitBreaker circuitBreaker) {
             this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
             this.degradedObserver = Objects.requireNonNull(degradedObserver, "degradedObserver");
             this.circuitBreaker = Objects.requireNonNull(circuitBreaker, "circuitBreaker");
@@ -851,29 +1088,33 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (maxPerMinute <= 0) {
                 return false;
             }
-            if (circuitBreaker.isOpen()) {
-                degradedObserver.onDegraded("acquire", RATE_LIMIT_CACHE_NAME,
-                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
-                throw FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION;
+            if (!circuitBreaker.tryAcquirePermission()) {
+                RuntimeException openEx = circuitOpenException(circuitBreaker);
+                degradedObserver.onDegraded("acquire", RATE_LIMIT_CACHE_NAME, openEx);
+                throw openEx;
             }
             String key = "rl:m:" + bucketNamespace + ":" + epochMinute + ":" + sha256Hex(boundedKey);
+            final Long count;
             try {
-                Long count = evalWithShaFallback(
-                        redissonClient.getScript(StringCodec.INSTANCE),
-                        MINUTE_WINDOW_SHA1,
-                        MINUTE_WINDOW_SCRIPT,
-                        List.<Object>of(key),
-                        Long.toString(MINUTE_WINDOW_TTL_MS));
-                if (count == null) {
-                    throw new IllegalStateException("Redis minute-window script returned null");
-                }
-                circuitBreaker.recordSuccess();
-                return count <= maxPerMinute;
+                count = executePermittedRedisCall(circuitBreaker, () -> {
+                    Long value = evalWithShaFallback(
+                            redissonClient.getScript(StringCodec.INSTANCE),
+                            MINUTE_WINDOW_SHA1,
+                            MINUTE_WINDOW_SCRIPT,
+                            List.<Object>of(key),
+                            Long.toString(MINUTE_WINDOW_TTL_MS));
+                    if (value == null) {
+                        throw new IllegalStateException("Redis minute-window script returned null");
+                    }
+                    return value;
+                });
+            } catch (BusinessException ex) {
+                throw ex;
             } catch (RuntimeException ex) {
-                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("acquire", RATE_LIMIT_CACHE_NAME, ex);
                 throw ex;
             }
+            return count <= maxPerMinute;
         }
 
         @Override
@@ -882,33 +1123,36 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (maxFailures <= 0) {
                 throw new BusinessException(CommonErrorCode.RATE_LIMITED);
             }
-            if (circuitBreaker.isOpen()) {
-                degradedObserver.onDegraded("reserve", RATE_LIMIT_CACHE_NAME,
-                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
-                throw FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION;
+            if (!circuitBreaker.tryAcquirePermission()) {
+                RuntimeException openEx = circuitOpenException(circuitBreaker);
+                degradedObserver.onDegraded("reserve", RATE_LIMIT_CACHE_NAME, openEx);
+                throw openEx;
             }
             String key = "rl:f:" + bucketNamespace + ":" + sha256Hex(boundedKey);
             long cutoffMs = nowMs - windowMs;
             long ttlMs = windowMs + SLIDING_TTL_PADDING_MS;
             String slotToken = nowMs + ":" + UUID.randomUUID();
-            Long reserved;
+            final Long reserved;
             try {
-                reserved = evalWithShaFallback(
-                        redissonClient.getScript(StringCodec.INSTANCE),
-                        SLIDING_RESERVE_SHA1,
-                        SLIDING_RESERVE_SCRIPT,
-                        List.<Object>of(key),
-                        Long.toString(cutoffMs),
-                        Long.toString(nowMs),
-                        Integer.toString(maxFailures),
-                        slotToken,
-                        Long.toString(ttlMs));
-                if (reserved == null) {
-                    throw new IllegalStateException("Redis sliding-window reserve script returned null");
-                }
-                circuitBreaker.recordSuccess();
+                reserved = executePermittedRedisCall(circuitBreaker, () -> {
+                    Long value = evalWithShaFallback(
+                            redissonClient.getScript(StringCodec.INSTANCE),
+                            SLIDING_RESERVE_SHA1,
+                            SLIDING_RESERVE_SCRIPT,
+                            List.<Object>of(key),
+                            Long.toString(cutoffMs),
+                            Long.toString(nowMs),
+                            Integer.toString(maxFailures),
+                            slotToken,
+                            Long.toString(ttlMs));
+                    if (value == null) {
+                        throw new IllegalStateException("Redis sliding-window reserve script returned null");
+                    }
+                    return value;
+                });
+            } catch (BusinessException ex) {
+                throw ex;
             } catch (RuntimeException ex) {
-                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("reserve", RATE_LIMIT_CACHE_NAME, ex);
                 throw ex;
             }
@@ -919,21 +1163,22 @@ public class MarketCacheConfig implements CachingConfigurer {
         }
 
         private void releaseSlotQuietly(String key, String slotToken) {
-            if (circuitBreaker.isOpen()) {
-                degradedObserver.onDegraded("release", RATE_LIMIT_CACHE_NAME,
-                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!circuitBreaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("release", RATE_LIMIT_CACHE_NAME, circuitOpenException(circuitBreaker));
                 return;
             }
             try {
-                evalWithShaFallback(
-                        redissonClient.getScript(StringCodec.INSTANCE),
-                        SLIDING_RELEASE_SHA1,
-                        SLIDING_RELEASE_SCRIPT,
-                        List.<Object>of(key),
-                        slotToken);
-                circuitBreaker.recordSuccess();
+                runPermittedRedisCall(
+                        circuitBreaker,
+                        () -> evalWithShaFallback(
+                                redissonClient.getScript(StringCodec.INSTANCE),
+                                SLIDING_RELEASE_SHA1,
+                                SLIDING_RELEASE_SCRIPT,
+                                List.<Object>of(key),
+                                slotToken));
+            } catch (BusinessException ignored) {
+                // BusinessException is never a Redis outage.
             } catch (RuntimeException ex) {
-                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("release", RATE_LIMIT_CACHE_NAME, ex);
             }
         }
@@ -994,7 +1239,7 @@ public class MarketCacheConfig implements CachingConfigurer {
         private final RedissonClient redissonClient;
         private final Clock clock;
         private final DegradedObserver degradedObserver;
-        private final FailOpenCircuitBreaker circuitBreaker;
+        private final CircuitBreaker circuitBreaker;
         private final ConcurrentHashMap<String, LocalReadEntry> localReadCache = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<String, WechatAccessTokenManager.CachedToken> localFallback = new ConcurrentHashMap<>();
 
@@ -1002,7 +1247,7 @@ public class MarketCacheConfig implements CachingConfigurer {
                 RedissonClient redissonClient,
                 Clock clock,
                 DegradedObserver degradedObserver,
-                FailOpenCircuitBreaker circuitBreaker) {
+                CircuitBreaker circuitBreaker) {
             this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
             this.clock = Objects.requireNonNull(clock, "clock");
             this.degradedObserver = Objects.requireNonNull(degradedObserver, "degradedObserver");
@@ -1034,35 +1279,40 @@ public class MarketCacheConfig implements CachingConfigurer {
         }
 
         private Optional<WechatAccessTokenManager.CachedToken> readFromRedis(String cacheKey, Instant now) {
-            if (circuitBreaker.isOpen()) {
-                degradedObserver.onDegraded("get", WECHAT_TOKEN_CACHE_NAME,
-                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!circuitBreaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("get", WECHAT_TOKEN_CACHE_NAME, circuitOpenException(circuitBreaker));
                 return readLocalFallback(cacheKey);
             }
+            final RBucket<String> bucket;
+            final String raw;
             try {
-                RBucket<String> bucket = redissonClient.getBucket(cacheKey, StringCodec.INSTANCE);
-                String raw = bucket.get();
-                circuitBreaker.recordSuccess();
-                if (raw == null) {
-                    localReadCache.remove(cacheKey);
-                    localFallback.remove(cacheKey);
-                    return Optional.empty();
-                }
-                Optional<WechatAccessTokenManager.CachedToken> decoded = decodeToken(raw);
-                if (decoded.isEmpty() || !now.isBefore(decoded.get().expiresAt())) {
-                    localReadCache.remove(cacheKey);
-                    localFallback.remove(cacheKey);
-                    evictQuietly(bucket);
-                    return Optional.empty();
-                }
-                WechatAccessTokenManager.CachedToken token = decoded.get();
-                cacheLocally(cacheKey, token, now);
-                return Optional.of(token);
+                @SuppressWarnings("unchecked")
+                RBucket<String>[] bucketRef = new RBucket[1];
+                raw = executePermittedRedisCall(circuitBreaker, () -> {
+                    RBucket<String> resolved = redissonClient.getBucket(cacheKey, StringCodec.INSTANCE);
+                    bucketRef[0] = resolved;
+                    return resolved.get();
+                });
+                bucket = bucketRef[0];
             } catch (RuntimeException ex) {
-                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("get", WECHAT_TOKEN_CACHE_NAME, ex);
                 return readLocalFallback(cacheKey);
             }
+            if (raw == null) {
+                localReadCache.remove(cacheKey);
+                localFallback.remove(cacheKey);
+                return Optional.empty();
+            }
+            Optional<WechatAccessTokenManager.CachedToken> decoded = decodeToken(raw);
+            if (decoded.isEmpty() || !now.isBefore(decoded.get().expiresAt())) {
+                localReadCache.remove(cacheKey);
+                localFallback.remove(cacheKey);
+                evictQuietly(bucket);
+                return Optional.empty();
+            }
+            WechatAccessTokenManager.CachedToken token = decoded.get();
+            cacheLocally(cacheKey, token, now);
+            return Optional.of(token);
         }
 
         @Override
@@ -1079,17 +1329,16 @@ public class MarketCacheConfig implements CachingConfigurer {
                 return;
             }
             cacheLocally(cacheKey, token, now);
-            if (circuitBreaker.isOpen()) {
-                degradedObserver.onDegraded("put", WECHAT_TOKEN_CACHE_NAME,
-                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!circuitBreaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("put", WECHAT_TOKEN_CACHE_NAME, circuitOpenException(circuitBreaker));
                 return;
             }
             String payload = token.expiresAt().toEpochMilli() + "\n" + token.accessToken();
             try {
-                redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).set(payload, ttl);
-                circuitBreaker.recordSuccess();
+                runPermittedRedisCall(
+                        circuitBreaker,
+                        () -> redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).set(payload, ttl));
             } catch (RuntimeException ex) {
-                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("put", WECHAT_TOKEN_CACHE_NAME, ex);
             }
         }
@@ -1101,16 +1350,15 @@ public class MarketCacheConfig implements CachingConfigurer {
             }
             localReadCache.remove(cacheKey);
             localFallback.remove(cacheKey);
-            if (circuitBreaker.isOpen()) {
-                degradedObserver.onDegraded("evict", WECHAT_TOKEN_CACHE_NAME,
-                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            if (!circuitBreaker.tryAcquirePermission()) {
+                degradedObserver.onDegraded("evict", WECHAT_TOKEN_CACHE_NAME, circuitOpenException(circuitBreaker));
                 return;
             }
             try {
-                redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).delete();
-                circuitBreaker.recordSuccess();
+                runPermittedRedisCall(
+                        circuitBreaker,
+                        () -> redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).delete());
             } catch (RuntimeException ex) {
-                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("evict", WECHAT_TOKEN_CACHE_NAME, ex);
             }
         }

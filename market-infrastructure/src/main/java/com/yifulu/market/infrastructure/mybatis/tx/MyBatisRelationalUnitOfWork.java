@@ -39,6 +39,9 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
@@ -54,10 +57,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *
  * <p>与原生 Spring {@code @Mapper} / {@code @Transactional} 共享同一个事务 JDBC 连接，同时严格保持：
  * <ul>
- *   <li>{@link #transact(Function)}：使用 {@code PROPAGATION_REQUIRED + ISOLATION_READ_COMMITTED}，外层保留
- *       MySQL 1213 死锁受控退避重试（最多 3 次、退避 {@code 15ms * attempt}、仅在 {@code cleanupFailures == 0} 时重试），
- *       1205 锁等待超时与耗尽 1213 翻译为 {@link DatabaseRetryableConflict}，SQLState {@code 23*} 翻译为
- *       {@code DATABASE_CONSTRAINT_CONFLICT}，不确定提交失败翻译为受控 {@link IllegalStateException}；</li>
+ *   <li>{@link #transact(Function)}：使用 {@code PROPAGATION_REQUIRED + ISOLATION_READ_COMMITTED}。当处于外层
+ *       {@code @Transactional} 或已由 {@code @RetryOnDeadlock}（Resilience4j {@code Retry}）接管死锁重试时，仅执行单次尝试，
+ *       彻底消除双层重试放大；仅对未标注 {@code @RetryOnDeadlock} 的直接调用保留 3 次带随机抖动的指数退避兜底重试
+ *       （仅在 {@code cleanupFailures == 0} 且 MySQL 1213 时重试）。1205 锁等待超时与耗尽 1213 翻译为
+ *       {@link DatabaseRetryableConflict}，SQLState {@code 23*} 翻译为 {@code DATABASE_CONSTRAINT_CONFLICT}，
+ *       不确定提交失败翻译为受控 {@link IllegalStateException}；</li>
  *   <li>{@link #readOnly(Function)} / {@link #readCatalog(Function)}：使用
  *       {@code PROPAGATION_REQUIRED + ISOLATION_REPEATABLE_READ + readOnly=true}，退出时强制回滚释放 MVCC 快照；</li>
  *   <li>强制通过 {@link MyBatisConfigurationGuard#verify(SqlSessionFactory)}（锁死 {@code LocalCacheScope.STATEMENT}
@@ -66,8 +71,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     private static final int MAX_DEADLOCK_RETRIES = 3;
+    private static final long STANDALONE_DEADLOCK_BACKOFF_INITIAL_MS = 15L;
     private static final int MYSQL_DEADLOCK_CODE = 1213;
     private static final int MYSQL_LOCK_WAIT_TIMEOUT_CODE = 1205;
+    private static final ThreadLocal<Integer> EXTERNAL_DEADLOCK_RETRY_DEPTH = new ThreadLocal<>();
 
     private final DataSource dataSource;
     private final SpringMyBatisTx tx;
@@ -241,57 +248,103 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         return buyerFavoriteStore;
     }
 
+    /**
+     * 声明当前线程已由外层 {@code @RetryOnDeadlock} 切面（Resilience4j {@code Retry}）接管死锁重试，
+     * 使 {@link #transact(Function)} 仅执行单次尝试并在发生 1213 死锁时直接抛出 {@link DatabaseRetryableConflict}
+     * （{@code attempts = 1}），彻底避免双层重试放大。
+     */
+    public static ExternalRetryScope enterExternalDeadlockRetry() {
+        Integer depth = EXTERNAL_DEADLOCK_RETRY_DEPTH.get();
+        EXTERNAL_DEADLOCK_RETRY_DEPTH.set(depth == null ? 1 : depth + 1);
+        return new ExternalRetryScope();
+    }
+
+    public static boolean isExternalDeadlockRetryActive() {
+        Integer depth = EXTERNAL_DEADLOCK_RETRY_DEPTH.get();
+        return depth != null && depth > 0;
+    }
+
+    public static final class ExternalRetryScope implements AutoCloseable {
+        private boolean closed;
+
+        private ExternalRetryScope() {
+        }
+
+        @Override
+        public void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            Integer depth = EXTERNAL_DEADLOCK_RETRY_DEPTH.get();
+            if (depth == null || depth <= 1) {
+                EXTERNAL_DEADLOCK_RETRY_DEPTH.remove();
+            } else {
+                EXTERNAL_DEADLOCK_RETRY_DEPTH.set(depth - 1);
+            }
+        }
+    }
+
     @Override
     public <T> T transact(Function<Repository, T> work) {
         Objects.requireNonNull(work, "work");
         boolean joinedOuterTx = TransactionSynchronizationManager.isActualTransactionActive();
+        if (joinedOuterTx || isExternalDeadlockRetryActive()) {
+            return executeWriteAttempt(work, 1);
+        }
         for (int attempt = 1;; attempt++) {
-            boolean retryDeadlock = false;
-            Throwable[] workFailure = {null};
-            boolean[] workSucceeded = {false};
             try {
-                return tx.writeTxTemplate().execute(status -> {
-                    try {
-                        T result = work.apply(newRepository(tx.sqlSession(), true));
-                        workSucceeded[0] = true;
-                        return result;
-                    } catch (RuntimeException | Error ex) {
-                        workFailure[0] = ex;
-                        throw ex;
-                    }
-                });
-            } catch (RuntimeException txFailure) {
-                RuntimeException failure;
-                if (workSucceeded[0]) {
-                    retryDeadlock = isDeadlockConflict(txFailure);
-                    failure = translateCommitFailure(txFailure, attempt);
-                } else if (workFailure[0] != null) {
-                    Throwable primary = workFailure[0];
-                    if (primary instanceof Error error) {
-                        if (txFailure != primary) {
-                            error.addSuppressed(txFailure);
-                        }
-                        throw error;
-                    }
-                    RuntimeException translated = translateIfNeeded(primary, attempt);
-                    retryDeadlock = isDeadlockConflict(primary) || isDeadlockConflict(translated);
-                    failure = translated != null
-                            ? translated
-                            : (primary instanceof RuntimeException runtime ? runtime : txFailure);
-                    if (txFailure != primary) {
-                        failure.addSuppressed(txFailure);
-                    }
-                } else {
-                    RuntimeException translated = translateIfNeeded(txFailure, attempt);
-                    retryDeadlock = isDeadlockConflict(txFailure) || isDeadlockConflict(translated);
-                    failure = translated != null ? translated : txFailure;
-                }
-                int cleanupFailures = recordTransactionExit(failure, attempt);
-                if (joinedOuterTx || !retryDeadlock || cleanupFailures != 0 || attempt >= MAX_DEADLOCK_RETRIES
-                        || !backoffDeadlock(attempt)) {
+                return executeWriteAttempt(work, attempt);
+            } catch (RuntimeException failure) {
+                boolean retryDeadlock = failure instanceof DatabaseRetryableConflict conflict
+                        && conflict.cleanupFailures() == 0
+                        && conflict.vendorCode() == MYSQL_DEADLOCK_CODE;
+                if (!retryDeadlock || attempt >= MAX_DEADLOCK_RETRIES || !backoffDeadlockWithJitter(attempt)) {
                     throw failure;
                 }
             }
+        }
+    }
+
+    private <T> T executeWriteAttempt(Function<Repository, T> work, int attempt) {
+        Throwable[] workFailure = {null};
+        boolean[] workSucceeded = {false};
+        try {
+            return tx.writeTxTemplate().execute(status -> {
+                try {
+                    T result = work.apply(newRepository(tx.sqlSession(), true));
+                    workSucceeded[0] = true;
+                    return result;
+                } catch (RuntimeException | Error ex) {
+                    workFailure[0] = ex;
+                    throw ex;
+                }
+            });
+        } catch (RuntimeException txFailure) {
+            RuntimeException failure;
+            if (workSucceeded[0]) {
+                failure = translateCommitFailure(txFailure, attempt);
+            } else if (workFailure[0] != null) {
+                Throwable primary = workFailure[0];
+                if (primary instanceof Error error) {
+                    if (txFailure != primary) {
+                        error.addSuppressed(txFailure);
+                    }
+                    throw error;
+                }
+                RuntimeException translated = translateIfNeeded(primary, attempt);
+                failure = translated != null
+                        ? translated
+                        : (primary instanceof RuntimeException runtime ? runtime : txFailure);
+                if (txFailure != primary) {
+                    failure.addSuppressed(txFailure);
+                }
+            } else {
+                RuntimeException translated = translateIfNeeded(txFailure, attempt);
+                failure = translated != null ? translated : txFailure;
+            }
+            recordTransactionExit(failure, attempt);
+            throw failure;
         }
     }
 
@@ -427,11 +480,6 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         return null;
     }
 
-    private static boolean isDeadlockConflict(Throwable failure) {
-        SQLException sqlException = findSqlException(failure);
-        return sqlException != null && sqlException.getErrorCode() == MYSQL_DEADLOCK_CODE;
-    }
-
     private static int recordTransactionExit(RuntimeException failure, int attempt) {
         int cleanupFailures = 0;
         var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
@@ -444,16 +492,15 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         return cleanupFailures;
     }
 
-    private static boolean backoffDeadlock(int attempt) {
+    private static boolean backoffDeadlockWithJitter(int attempt) {
         if (Thread.currentThread().isInterrupted()) {
             return false;
         }
-        try {
-            Thread.sleep(15L * attempt);
-            return true;
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
+        long baseMs = STANDALONE_DEADLOCK_BACKOFF_INITIAL_MS << Math.min(attempt - 1, 4);
+        long minMs = Math.max(1L, baseMs / 2L);
+        long maxMs = Math.max(minMs, baseMs + baseMs / 2L);
+        long jitteredMs = ThreadLocalRandom.current().nextLong(minMs, maxMs + 1L);
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(jitteredMs));
+        return !Thread.currentThread().isInterrupted();
     }
 }
