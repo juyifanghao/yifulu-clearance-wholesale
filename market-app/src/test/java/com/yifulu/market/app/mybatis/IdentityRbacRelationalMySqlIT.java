@@ -436,17 +436,16 @@ class IdentityRbacRelationalMySqlIT {
         assertTrue(disabledSnap.userPresent());
         assertEquals(Boolean.FALSE, disabledSnap.userEnabled());
 
-        String orphanUserTokenHash = sha256HexPlaceholder("ef", 8);
-        sessionStore
-                .insert(new Session(orphanUserTokenHash, 0L, "u_ghost_missing", ANCHOR_NOW.plusSeconds(3600), false));
-        UserSessionStore.AuthSnapshot orphanSnap = sessionStore.findAuthSnapshotById(orphanUserTokenHash).orElseThrow();
-        assertFalse(orphanSnap.userPresent());
-        assertNull(orphanSnap.userEnabled());
+        String missingTokenHash = sha256HexPlaceholder("ef", 8);
+        assertTrue(sessionStore.findAuthSnapshotById(missingTokenHash).isEmpty(), "不存在的会话应返回 empty");
 
         Session shortPaddedSession = new Session("sess_short_pad", 0L, "u_bg_202", ANCHOR_NOW.plusSeconds(3600), false);
         sessionStore.insert(shortPaddedSession);
         assertEquals("sess_short_pad", sessionStore.findById("  sess_short_pad  ").orElseThrow().id());
         assertTrue(sessionStore.revokeById(otherUserTokenHash));
+        UserSessionStore.AuthSnapshot revokedSnap = sessionStore.findAuthSnapshotById(otherUserTokenHash)
+                .orElseThrow();
+        assertTrue(revokedSnap.revoked(), "已吊销会话单句快照必须实时返回 revoked=true");
         Session revokedOther = sessionStore.findById(otherUserTokenHash).orElseThrow();
         assertEquals(1L, revokedOther.version());
         assertTrue(revokedOther.revoked());

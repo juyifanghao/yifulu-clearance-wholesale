@@ -127,13 +127,13 @@ class RelationalFoundationMySqlIT {
                                 UserSessionMapper.class));
                 verifyMapperReadWriteCryptoAndOptimisticLock(businessSessionFactory, dataSource, cryptoSupport, anchor);
 
-                // 5) 对真实生产 Mapper（PickupPointMapper + UserSessionMapper 全部 9 条 SQL）运行真实 MySQL EXPLAIN 补偿门禁
+                // 5) 对真实生产 Mapper（PickupPointMapper + UserSessionMapper 全部 10 条 SQL）运行真实 MySQL EXPLAIN 补偿门禁
                 SqlSessionFactory explainSessionFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
                         dataSource, List.of(PickupPointMapper.class, UserSessionMapper.class));
                 Map<String, Object> sampleParams = buildExplainSampleParameters(anchor);
                 MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                         explainSessionFactory, dataSource, sampleParams);
-                assertEquals(9, report.statements().size(), "全部 9 条生产 Mapper SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN");
+                assertEquals(10, report.statements().size(), "全部 10 条生产 Mapper SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN");
                 assertExpectedIndexHits(report);
 
                 // 6) 领域边界持久化回归：微信发货全状态、红票待核验可空金额、64 位 keyId 下满长度中文密文落库
@@ -638,6 +638,7 @@ class RelationalFoundationMySqlIT {
                 "updatedAt", anchor.now(),
                 "expectedVersion", 0L));
         params.put(sessPrefix + "selectById", Map.of("id", anchor.revokedSessionId()));
+        params.put(sessPrefix + "selectAuthSnapshotById", Map.of("id", anchor.revokedSessionId()));
         params.put(sessPrefix + "revokeById", Map.of(
                 "id", anchor.revokedSessionId(),
                 "updatedAt", anchor.now()));
@@ -664,6 +665,8 @@ class RelationalFoundationMySqlIT {
                 report.requireStatement(ppPrefix + "updatePickupPointOptimistic").tablePlans().get(0).key());
         assertEquals("PRIMARY",
                 report.requireStatement(sessPrefix + "selectById").tablePlans().get(0).key());
+        assertEquals("PRIMARY",
+                report.requireStatement(sessPrefix + "selectAuthSnapshotById").tablePlans().get(0).key());
         assertEquals("PRIMARY",
                 report.requireStatement(sessPrefix + "revokeById").tablePlans().get(0).key());
         assertEquals("ix_user_session_user_active",
