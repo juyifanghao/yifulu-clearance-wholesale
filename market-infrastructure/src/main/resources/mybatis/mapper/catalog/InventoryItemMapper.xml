@@ -59,6 +59,46 @@
           AND version = #{expectedVersion}
     </update>
 
+    <update id="updateItemsOptimisticBatch">
+        UPDATE inventory_item
+        SET on_hand = CASE id
+            <foreach collection="items" item="item">
+                WHEN #{item.id} THEN #{item.onHand}
+            </foreach>
+            ELSE on_hand END,
+            reserved = CASE id
+            <foreach collection="items" item="item">
+                WHEN #{item.id} THEN #{item.reserved}
+            </foreach>
+            ELSE reserved END,
+            sold = CASE id
+            <foreach collection="items" item="item">
+                WHEN #{item.id} THEN #{item.sold}
+            </foreach>
+            ELSE sold END,
+            replenishable = CASE id
+            <foreach collection="items" item="item">
+                WHEN #{item.id} THEN #{item.replenishable}
+            </foreach>
+            ELSE replenishable END,
+            refund_restock_quota = CASE id
+            <foreach collection="items" item="item">
+                WHEN #{item.id} THEN #{item.refundRestockQuota}
+            </foreach>
+            ELSE refund_restock_quota END,
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE id IN
+        <foreach collection="items" item="item" open="(" separator="," close=")">
+            #{item.id}
+        </foreach>
+          AND version = CASE id
+            <foreach collection="items" item="item">
+                WHEN #{item.id} THEN #{item.expectedVersion}
+            </foreach>
+            ELSE -1 END
+    </update>
+
     <select id="selectLowStockByMerchant"
             resultType="com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow">
         SELECT

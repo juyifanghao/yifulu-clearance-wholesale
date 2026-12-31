@@ -50,16 +50,16 @@ class ExplainFixtureStatementParityTest {
         SqlSessionFactory allFactory = MyBatisMapperRegistry.buildSpringSessionFactory(stubDs);
         MyBatisConfigurationGuard.verify(allFactory);
 
-        // 2) Core Query/Cursor/Batch/PII Mappers (77 explainable statements)
+        // 2) Core Query/Cursor/Batch/PII Mappers (83 explainable statements)
         SqlSessionFactory coreFactory = MyBatisMapperRegistry.buildCoreOnlySessionFactory(stubDs);
         Map<String, MappedStatement> coreStmts = explainableStatements(coreFactory);
         Map<String, Object> coreParams = RelationalEngineExplainFixtures.buildSampleParameters(
                 "m_1", "ord_1", "off_1", "u_1", NOW_UTC.minusHours(1), NOW_UTC.plusHours(1));
-        assertEquals(77, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 77 explainable SQLs");
+        assertEquals(83, coreStmts.size(), "Core query/cursor/batch/PII mappers must have exactly 83 explainable SQLs");
         assertExactKeysAndBoundSql(coreStmts, coreParams);
         assertBuyerDashboardSqlForcesOwnerIndexes(coreStmts, coreParams);
 
-        // 3) Catalog & Inventory Mappers (29 explainable statements after bulk-import covering-index dedup)
+        // 3) Catalog & Inventory Mappers (30 explainable statements after batch optimistic inventory update)
         SqlSessionFactory catalogFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                 stubDs, CatalogInventoryMappers.all());
         Map<String, MappedStatement> catalogStmts = explainableStatements(catalogFactory);
@@ -68,10 +68,10 @@ class ExplainFixtureStatementParityTest {
                 "inv_lot_001", "inv_lot_002", "inv_ws_001", "lot_001", "offer_001",
                 "mp_001", "lst_ws_001", "res_0001", "res_0002", NOW, NOW_UTC);
         Map<String, Object> catalogParams = CatalogInventoryMysqlFixture.buildExplainSampleParameters(catalogAnchor);
-        assertEquals(29, catalogStmts.size(), "Catalog/Inventory mappers must have exactly 29 explainable SQLs");
+        assertEquals(30, catalogStmts.size(), "Catalog/Inventory mappers must have exactly 30 explainable SQLs");
         assertExactKeysAndBoundSql(catalogStmts, catalogParams);
 
-        // 4) Trade & Cart Mappers (Cart diff upgrade adds updateItem + deleteItem, removes deleteItemsByCartId)
+        // 4) Trade & Cart Mappers
         SqlSessionFactory tradeFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                 stubDs, TradeMyBatisSupport.allMappers());
         Map<String, MappedStatement> tradeStmts = explainableStatements(tradeFactory);
@@ -83,13 +83,13 @@ class ExplainFixtureStatementParityTest {
                 tradeAnchor, TradeMysqlTestSupport.createCryptoSupport(), NOW);
         assertExactKeysAndBoundSql(tradeStmts, tradeParams);
 
-        // 5) Merchant & Supplier Mappers (22 explainable statements; SupplierMapper replaced bulk delete with deleteMember)
+        // 5) Merchant & Supplier Mappers (23 explainable statements after Merchant selectByIdForUpdate)
         SqlSessionFactory merchantFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                 stubDs, MerchantMyBatisMappers.allMappers());
-        assertEquals(22, explainableStatements(merchantFactory).size(),
-                "Merchant/Supplier mappers must have exactly 22 explainable SQLs");
+        assertEquals(23, explainableStatements(merchantFactory).size(),
+                "Merchant/Supplier mappers must have exactly 23 explainable SQLs");
 
-        // 6) Fulfillment, AfterSales & Invoice Mappers (108 explainable statements after 3 child diff upgrades)
+        // 6) Fulfillment, AfterSales & Invoice Mappers (108 explainable statements after batch child DML)
         SqlSessionFactory fulfillmentFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                 stubDs, FulfillmentMyBatisMappers.allMappers());
         assertEquals(108, explainableStatements(fulfillmentFactory).size(),

@@ -594,6 +594,12 @@ class DashboardAndCartCharacterizationTest {
                     public Optional<Long> countActionablePendingAppointments(String m, Instant a) {
                         return tx.countActionablePendingAppointments(m, a);
                     }
+                    public Optional<PlatformInvoiceQueueSummary> summarizePlatformInvoiceQueues() {
+                        return tx.summarizePlatformInvoiceQueues();
+                    }
+                    public Optional<Long> countUnresolvedReconciliationMismatches() {
+                        return tx.countUnresolvedReconciliationMismatches();
+                    }
                 }));
             }
         };

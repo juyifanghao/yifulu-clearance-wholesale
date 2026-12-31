@@ -10,6 +10,9 @@ public interface QuotationMapper {
     /** 按主键 ID 点查议价单（命中 PRIMARY）。 */
     QuotationRow selectById(@Param("id") String id);
 
+    /** 按主键 ID 悲观行锁查询议价单（命中 PRIMARY）。 */
+    QuotationRow selectByIdForUpdate(@Param("id") String id);
+
     /** 按主键与商家 ID 联合点查，显式防止跨商家越权（命中 PRIMARY）。 */
     QuotationRow selectByIdAndMerchantId(
             @Param("id") String id,

@@ -17,6 +17,14 @@
         WHERE id = #{id}
     </select>
 
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
+        SELECT
+        <include refid="QuotationColumns"/>
+        FROM quotation
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
     <select id="selectByIdAndMerchantId"
             resultType="com.yifulu.market.infrastructure.mybatis.trade.QuotationRow">
         SELECT

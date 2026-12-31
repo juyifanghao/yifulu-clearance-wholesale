@@ -64,7 +64,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             PaymentVoucherRow row = session.getMapper(PaymentVoucherMapper.class).selectByIdForUpdate(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();

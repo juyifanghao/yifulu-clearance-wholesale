@@ -103,17 +103,8 @@ public interface FulfillmentDispatchMapper {
             @Param("createdAt") LocalDateTime createdAt,
             @Param("updatedAt") LocalDateTime updatedAt);
 
-    /** 写入单条代发派单商品明细行。 */
-    int insertDispatchLine(
-            @Param("dispatchId") String dispatchId,
-            @Param("lineId") String lineId,
-            @Param("listingId") String listingId,
-            @Param("title") String title,
-            @Param("supplierSkuCode") String supplierSkuCode,
-            @Param("quantity") int quantity,
-            @Param("supplierCostCents") Long supplierCostCents,
-            @Param("shippedQty") int shippedQty,
-            @Param("refundedQty") int refundedQty);
+    /** 批量写入代发派单商品明细行。 */
+    int insertDispatchLines(@Param("lines") List<FulfillmentDispatchLineRow> lines);
 
     /** 基于主键、所属商家与显式版本号执行乐观锁更新（命中 PRIMARY）。 */
     int updateDispatchOptimistic(
@@ -125,18 +116,13 @@ public interface FulfillmentDispatchMapper {
             @Param("state") String state,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 按复合主键增量更新单条代发派单明细行（命中 PRIMARY (dispatch_id, line_id)）。 */
-    int updateDispatchLine(
+    /** 按复合主键批量增量更新代发派单明细行（命中 PRIMARY (dispatch_id, line_id)）。 */
+    int updateDispatchLinesBatch(
             @Param("dispatchId") String dispatchId,
-            @Param("lineId") String lineId,
-            @Param("listingId") String listingId,
-            @Param("title") String title,
-            @Param("supplierSkuCode") String supplierSkuCode,
-            @Param("quantity") int quantity,
-            @Param("supplierCostCents") Long supplierCostCents,
-            @Param("shippedQty") int shippedQty,
-            @Param("refundedQty") int refundedQty);
+            @Param("lines") List<FulfillmentDispatchLineRow> lines);
 
-    /** 按复合主键删除单条被移除的代发派单明细行（命中 PRIMARY (dispatch_id, line_id)）。 */
-    int deleteDispatchLine(@Param("dispatchId") String dispatchId, @Param("lineId") String lineId);
+    /** 按复合主键批量删除被移除的代发派单明细行（命中 PRIMARY (dispatch_id, line_id)）。 */
+    int deleteDispatchLinesByIds(
+            @Param("dispatchId") String dispatchId,
+            @Param("lineIds") List<String> lineIds);
 }

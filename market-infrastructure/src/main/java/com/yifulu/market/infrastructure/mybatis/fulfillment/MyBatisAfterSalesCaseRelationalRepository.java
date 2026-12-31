@@ -27,6 +27,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * 售后工单（{@link AfterSalesCase}）受控 MyBatis 关系型仓储适配器（凭证与时间线已内聚为 JSON 列）。
  */
 public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSalesCaseRelationalRepository {
+    private static final int BATCH_SIZE = 200;
     private static final TypeReference<List<AfterSalesCase.TimelineEntry>> TIMELINE_LIST_TYPE = new TypeReference<>() {
     };
     private static final TypeReference<Map<String, Long>> LONG_MAP_TYPE = new TypeReference<>() {
@@ -53,7 +54,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectById(normalizedId);
-            return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, false));
+            return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row));
         });
     }
 
@@ -63,10 +64,12 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
             return Optional.empty();
         }
         String normalizedId = caseId.strip();
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectByIdForUpdate(normalizedId);
-            return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, true));
+            return row == null
+                    ? Optional.empty()
+                    : Optional.of(toDomain(row, mapper.selectLinesByCaseIdForUpdate(row.id())));
         });
     }
 
@@ -80,7 +83,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
-            return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, false));
+            return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row));
         });
     }
 
@@ -94,7 +97,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
-            return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, false));
+            return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row));
         });
     }
 
@@ -316,12 +319,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         return new KeysetPage(items, FulfillmentSqlErrors.fromUtcDateTime(last.createdAt()), last.id(), true);
     }
 
-    private static AfterSalesCase hydrateSingle(
-            AfterSalesCaseMapper mapper, AfterSalesCaseRow row, boolean forUpdate) {
-        List<AfterSalesLineRow> lines = forUpdate
-                ? mapper.selectLinesByCaseIdForUpdate(row.id())
-                : mapper.selectLinesByCaseId(row.id());
-        return toDomain(row, lines);
+    private static AfterSalesCase hydrateSingle(AfterSalesCaseMapper mapper, AfterSalesCaseRow row) {
+        return toDomain(row, mapper.selectLinesByCaseId(row.id()));
     }
 
     private static List<AfterSalesCase> hydrateBatch(AfterSalesCaseMapper mapper, List<AfterSalesCaseRow> rows) {
@@ -346,17 +345,9 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
     }
 
     private static void insertLines(AfterSalesCaseMapper mapper, AfterSalesCase afterSalesCase) {
-        for (AfterSalesLineRow row : toLineRows(afterSalesCase)) {
-            mapper.insertLine(
-                    row.caseId(),
-                    row.lineId(),
-                    row.quantity(),
-                    row.amountCents(),
-                    row.unshippedQty(),
-                    row.postReceiptQty(),
-                    row.inTransitQty(),
-                    row.targetShipmentId(),
-                    row.settledUnshippedQty());
+        List<AfterSalesLineRow> rows = toLineRows(afterSalesCase);
+        for (int start = 0; start < rows.size(); start += BATCH_SIZE) {
+            mapper.insertLines(rows.subList(start, Math.min(start + BATCH_SIZE, rows.size())));
         }
     }
 
@@ -371,36 +362,32 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         for (AfterSalesLineRow row : desiredRows) {
             desiredByLine.put(row.lineId(), row);
         }
+        var toDelete = new ArrayList<String>();
         for (AfterSalesLineRow existing : existingRows) {
             if (!desiredByLine.containsKey(existing.lineId())) {
-                mapper.deleteLine(afterSalesCase.id(), existing.lineId());
+                toDelete.add(existing.lineId());
             }
         }
+        var toInsert = new ArrayList<AfterSalesLineRow>();
+        var toUpdate = new ArrayList<AfterSalesLineRow>();
         for (AfterSalesLineRow desired : desiredRows) {
             AfterSalesLineRow existing = existingByLine.get(desired.lineId());
             if (existing == null) {
-                mapper.insertLine(
-                        desired.caseId(),
-                        desired.lineId(),
-                        desired.quantity(),
-                        desired.amountCents(),
-                        desired.unshippedQty(),
-                        desired.postReceiptQty(),
-                        desired.inTransitQty(),
-                        desired.targetShipmentId(),
-                        desired.settledUnshippedQty());
+                toInsert.add(desired);
             } else if (!existing.equals(desired)) {
-                mapper.updateLine(
-                        desired.caseId(),
-                        desired.lineId(),
-                        desired.quantity(),
-                        desired.amountCents(),
-                        desired.unshippedQty(),
-                        desired.postReceiptQty(),
-                        desired.inTransitQty(),
-                        desired.targetShipmentId(),
-                        desired.settledUnshippedQty());
+                toUpdate.add(desired);
             }
+        }
+        for (int start = 0; start < toDelete.size(); start += BATCH_SIZE) {
+            mapper.deleteLinesByIds(
+                    afterSalesCase.id(), toDelete.subList(start, Math.min(start + BATCH_SIZE, toDelete.size())));
+        }
+        for (int start = 0; start < toUpdate.size(); start += BATCH_SIZE) {
+            mapper.updateLinesBatch(
+                    afterSalesCase.id(), toUpdate.subList(start, Math.min(start + BATCH_SIZE, toUpdate.size())));
+        }
+        for (int start = 0; start < toInsert.size(); start += BATCH_SIZE) {
+            mapper.insertLines(toInsert.subList(start, Math.min(start + BATCH_SIZE, toInsert.size())));
         }
     }
 

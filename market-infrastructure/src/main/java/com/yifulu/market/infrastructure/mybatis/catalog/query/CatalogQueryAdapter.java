@@ -23,11 +23,14 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import org.apache.ibatis.session.SqlSession;
 
@@ -38,6 +41,8 @@ import org.apache.ibatis.session.SqlSession;
  * 按订单下推分页与有序批量水合，完整保持原有索引下推与 UTC 毫秒游标语义。
  */
 public final class CatalogQueryAdapter {
+    private static final int MAX_MATCHED_MERCHANTS = 200;
+
     private final AggregateAdapterRegistry registry;
     private final IdentityMerchantAggregateAdapter identityMerchant;
 
@@ -68,14 +73,17 @@ public final class CatalogQueryAdapter {
         }
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
         CatalogKeywordSearch.SearchPlan plan = CatalogKeywordSearch.parse(catalogQuery.keyword());
-        List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms = resolveKeywordTerms(mapper, plan);
+        ResolvedKeywordPlan resolved = resolveKeywordPlan(mapper, plan, catalogQuery.merchantId());
+        if (resolved.shortCircuitEmpty()) {
+            return List.of();
+        }
         List<String> strictResult = runCatalogIdSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, false);
+                mapper, catalogQuery, wantClearance, wantWholesale, resolved, false);
         if (!strictResult.isEmpty() || !plan.supportsFallbackOr()) {
             return strictResult;
         }
         return runCatalogIdSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, true);
+                mapper, catalogQuery, wantClearance, wantWholesale, resolved, true);
     }
 
     private List<String> runCatalogIdSearch(
@@ -83,7 +91,30 @@ public final class CatalogQueryAdapter {
             CatalogQuery catalogQuery,
             boolean wantClearance,
             boolean wantWholesale,
-            List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms,
+            ResolvedKeywordPlan resolved,
+            boolean matchAnyTerm) {
+        List<SearchBranch> branches = resolved.buildBranches(catalogQuery.merchantId(), matchAnyTerm);
+        int limit = catalogQuery.limit();
+        if (branches.size() == 1) {
+            return executeIdBranch(mapper, catalogQuery, wantClearance, wantWholesale, branches.get(0), matchAnyTerm);
+        }
+        var merged = new TreeSet<String>();
+        for (SearchBranch branch : branches) {
+            merged.addAll(
+                    executeIdBranch(mapper, catalogQuery, wantClearance, wantWholesale, branch, matchAnyTerm));
+        }
+        if (merged.isEmpty()) {
+            return List.of();
+        }
+        return merged.stream().limit(limit).toList();
+    }
+
+    private List<String> executeIdBranch(
+            CatalogQueryMapper mapper,
+            CatalogQuery catalogQuery,
+            boolean wantClearance,
+            boolean wantWholesale,
+            SearchBranch branch,
             boolean matchAnyTerm) {
         String afterId = catalogQuery.afterId() == null ? "" : catalogQuery.afterId();
         boolean inStockOnly = catalogQuery.inStockOnly();
@@ -95,9 +126,10 @@ public final class CatalogQueryAdapter {
                 ? mapper.searchClearanceCatalogIds(
                         toUtcDateTime(catalogQuery.activeAt()),
                         catalogQuery.category(),
-                        catalogQuery.merchantId(),
+                        branch.merchantId(),
+                        branch.merchantIds(),
                         catalogQuery.saleMode(),
-                        keywordTerms,
+                        branch.keywordTerms(),
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -107,9 +139,10 @@ public final class CatalogQueryAdapter {
         List<String> wholesaleIds = wantWholesale
                 ? mapper.searchWholesaleCatalogIds(
                         catalogQuery.category(),
-                        catalogQuery.merchantId(),
+                        branch.merchantId(),
+                        branch.merchantIds(),
                         catalogQuery.spuId(),
-                        keywordTerms,
+                        branch.keywordTerms(),
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -151,14 +184,17 @@ public final class CatalogQueryAdapter {
         }
         CatalogQueryMapper mapper = session.getMapper(CatalogQueryMapper.class);
         CatalogKeywordSearch.SearchPlan plan = CatalogKeywordSearch.parse(catalogQuery.keyword());
-        List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms = resolveKeywordTerms(mapper, plan);
+        ResolvedKeywordPlan resolved = resolveKeywordPlan(mapper, plan, catalogQuery.merchantId());
+        if (resolved.shortCircuitEmpty()) {
+            return List.of();
+        }
         List<CatalogCandidate> strictResult = runCatalogPriceSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, false);
+                mapper, catalogQuery, wantClearance, wantWholesale, resolved, false);
         if (!strictResult.isEmpty() || !plan.supportsFallbackOr()) {
             return strictResult;
         }
         return runCatalogPriceSearch(
-                mapper, catalogQuery, wantClearance, wantWholesale, keywordTerms, true);
+                mapper, catalogQuery, wantClearance, wantWholesale, resolved, true);
     }
 
     private List<CatalogCandidate> runCatalogPriceSearch(
@@ -166,7 +202,43 @@ public final class CatalogQueryAdapter {
             CatalogQuery catalogQuery,
             boolean wantClearance,
             boolean wantWholesale,
-            List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms,
+            ResolvedKeywordPlan resolved,
+            boolean matchAnyTerm) {
+        List<SearchBranch> branches = resolved.buildBranches(catalogQuery.merchantId(), matchAnyTerm);
+        int limit = catalogQuery.limit();
+        if (branches.size() == 1) {
+            return executePriceBranch(
+                    mapper, catalogQuery, wantClearance, wantWholesale, branches.get(0), matchAnyTerm);
+        }
+        boolean ascending = catalogQuery.sortBy().isAscendingPrice();
+        Comparator<CatalogCandidate> order = ascending
+                ? Comparator.comparingLong(CatalogCandidate::sortPriceCents)
+                        .thenComparing(CatalogCandidate::id)
+                : Comparator.comparingLong(CatalogCandidate::sortPriceCents)
+                        .reversed()
+                        .thenComparing(CatalogCandidate::id, Comparator.reverseOrder());
+        var deduped = new LinkedHashMap<String, CatalogCandidate>();
+        for (SearchBranch branch : branches) {
+            List<CatalogCandidate> branchRows = executePriceBranch(
+                    mapper, catalogQuery, wantClearance, wantWholesale, branch, matchAnyTerm);
+            for (CatalogCandidate candidate : branchRows) {
+                deduped.putIfAbsent(candidate.id(), candidate);
+            }
+        }
+        if (deduped.isEmpty()) {
+            return List.of();
+        }
+        var merged = new ArrayList<CatalogCandidate>(deduped.values());
+        merged.sort(order);
+        return merged.size() <= limit ? List.copyOf(merged) : List.copyOf(merged.subList(0, limit));
+    }
+
+    private List<CatalogCandidate> executePriceBranch(
+            CatalogQueryMapper mapper,
+            CatalogQuery catalogQuery,
+            boolean wantClearance,
+            boolean wantWholesale,
+            SearchBranch branch,
             boolean matchAnyTerm) {
         CatalogSort sortBy = catalogQuery.sortBy();
         boolean inStockOnly = catalogQuery.inStockOnly();
@@ -183,9 +255,10 @@ public final class CatalogQueryAdapter {
                 ? mapper.searchClearanceCatalogByPrice(
                         toUtcDateTime(catalogQuery.activeAt()),
                         catalogQuery.category(),
-                        catalogQuery.merchantId(),
+                        branch.merchantId(),
+                        branch.merchantIds(),
                         catalogQuery.saleMode(),
-                        keywordTerms,
+                        branch.keywordTerms(),
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -198,9 +271,10 @@ public final class CatalogQueryAdapter {
         List<CatalogPriceIdRow> wholesaleRows = wantWholesale
                 ? mapper.searchWholesaleCatalogByPrice(
                         catalogQuery.category(),
-                        catalogQuery.merchantId(),
+                        branch.merchantId(),
+                        branch.merchantIds(),
                         catalogQuery.spuId(),
-                        keywordTerms,
+                        branch.keywordTerms(),
                         matchAnyTerm,
                         inStockOnly,
                         singleUnitOnly,
@@ -239,38 +313,216 @@ public final class CatalogQueryAdapter {
         return merged.size() <= limit ? List.copyOf(merged) : List.copyOf(merged.subList(0, limit));
     }
 
-    private static List<List<CatalogKeywordSearch.SubGroupClause>> resolveKeywordTerms(
-            CatalogQueryMapper mapper, CatalogKeywordSearch.SearchPlan plan) {
+    private static ResolvedKeywordPlan resolveKeywordPlan(
+            CatalogQueryMapper mapper, CatalogKeywordSearch.SearchPlan plan, String merchantId) {
         if (plan.isEmpty()) {
-            return null;
+            return ResolvedKeywordPlan.empty();
         }
         List<List<CatalogKeywordSearch.SubGroupClause>> rawTerms = plan.toSubGroupClauses();
-        var resolvedTerms = new ArrayList<List<CatalogKeywordSearch.SubGroupClause>>(rawTerms.size());
-        for (List<CatalogKeywordSearch.SubGroupClause> subGroups : rawTerms) {
-            var resolvedGroups = new ArrayList<CatalogKeywordSearch.SubGroupClause>(subGroups.size());
-            for (CatalogKeywordSearch.SubGroupClause sg : subGroups) {
-                resolvedGroups.add(sg.withMatchedMerchantIds(resolveMatchedMerchantIds(mapper, sg)));
+        if (merchantId != null) {
+            MerchantSearchNamesRow names = mapper.selectActiveMerchantNamesById(merchantId);
+            if (names == null) {
+                return ResolvedKeywordPlan.shortCircuit();
             }
-            resolvedTerms.add(List.copyOf(resolvedGroups));
+            String legalLower = names.legalName() == null ? "" : names.legalName().toLowerCase(Locale.ROOT);
+            String shopLower = names.shopName() == null ? "" : names.shopName().toLowerCase(Locale.ROOT);
+            var matchedSubGroups = new ArrayList<List<Set<String>>>(rawTerms.size());
+            var matchedMerchants = new LinkedHashSet<String>();
+            List<CatalogKeywordSearch.TermGroup> planTerms = plan.terms();
+            for (int t = 0; t < planTerms.size(); t++) {
+                List<List<String>> subGroups = planTerms.get(t).subGroups();
+                var row = new ArrayList<Set<String>>(subGroups.size());
+                for (List<String> variants : subGroups) {
+                    if (matchesMerchantNames(variants, legalLower, shopLower)) {
+                        row.add(Set.of(merchantId));
+                        matchedMerchants.add(merchantId);
+                    } else {
+                        row.add(Set.of());
+                    }
+                }
+                matchedSubGroups.add(List.copyOf(row));
+            }
+            return new ResolvedKeywordPlan(false, rawTerms, List.copyOf(matchedSubGroups),
+                    List.copyOf(matchedMerchants));
         }
-        return List.copyOf(resolvedTerms);
+        var matchedSubGroups = new ArrayList<List<Set<String>>>(rawTerms.size());
+        var allMatchedMerchants = new LinkedHashSet<String>();
+        for (List<CatalogKeywordSearch.SubGroupClause> subGroups : rawTerms) {
+            var row = new ArrayList<Set<String>>(subGroups.size());
+            for (CatalogKeywordSearch.SubGroupClause sg : subGroups) {
+                Set<String> matched = resolveMatchedMerchantIds(mapper, sg);
+                row.add(matched);
+                for (String mid : matched) {
+                    if (allMatchedMerchants.size() < MAX_MATCHED_MERCHANTS) {
+                        allMatchedMerchants.add(mid);
+                    }
+                }
+            }
+            matchedSubGroups.add(List.copyOf(row));
+        }
+        return new ResolvedKeywordPlan(
+                false, rawTerms, List.copyOf(matchedSubGroups), List.copyOf(allMatchedMerchants));
     }
 
-    private static List<String> resolveMatchedMerchantIds(
+    private static boolean matchesMerchantNames(
+            List<String> variants, String legalLower, String shopLower) {
+        for (String variant : variants) {
+            String lower = variant.toLowerCase(Locale.ROOT);
+            if (legalLower.contains(lower) || shopLower.contains(lower)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> resolveMatchedMerchantIds(
             CatalogQueryMapper mapper, CatalogKeywordSearch.SubGroupClause sg) {
         var matched = new LinkedHashSet<String>();
         if (sg.mergedFulltextQuery() != null) {
-            matched.addAll(mapper.findActiveMerchantIdsByShopNameFulltext(sg.mergedFulltextQuery(), null));
-            matched.addAll(mapper.findActiveMerchantIdsByLegalNameFulltext(sg.mergedFulltextQuery(), null));
+            addCapped(matched, mapper.findActiveMerchantIdsByShopNameFulltext(sg.mergedFulltextQuery(), null));
+            addCapped(matched, mapper.findActiveMerchantIdsByLegalNameFulltext(sg.mergedFulltextQuery(), null));
         }
         for (CatalogKeywordSearch.VariantPattern gv : sg.guardedVariants()) {
-            matched.addAll(mapper.findActiveMerchantIdsByShopNameFulltext(gv.fulltextExpr(), gv.likePattern()));
-            matched.addAll(mapper.findActiveMerchantIdsByLegalNameFulltext(gv.fulltextExpr(), gv.likePattern()));
+            addCapped(matched, mapper.findActiveMerchantIdsByShopNameFulltext(gv.fulltextExpr(), gv.likePattern()));
+            addCapped(matched, mapper.findActiveMerchantIdsByLegalNameFulltext(gv.fulltextExpr(), gv.likePattern()));
         }
         for (String pat : sg.fallbackLikePatterns()) {
-            matched.addAll(mapper.findActiveMerchantIdsByNameLikeFallback(pat));
+            addCapped(matched, mapper.findActiveMerchantIdsByNameLikeFallback(pat));
         }
-        return matched.isEmpty() ? List.of() : List.copyOf(matched);
+        return matched.isEmpty() ? Set.of() : Set.copyOf(matched);
+    }
+
+    private static void addCapped(Set<String> sink, List<String> candidates) {
+        if (candidates == null || candidates.isEmpty() || sink.size() >= MAX_MATCHED_MERCHANTS) {
+            return;
+        }
+        for (String id : candidates) {
+            sink.add(id);
+            if (sink.size() >= MAX_MATCHED_MERCHANTS) {
+                return;
+            }
+        }
+    }
+
+    private record SearchBranch(
+            String merchantId,
+            List<String> merchantIds,
+            List<List<CatalogKeywordSearch.SubGroupClause>> keywordTerms) {}
+
+    private record ResolvedKeywordPlan(
+            boolean shortCircuitEmpty,
+            List<List<CatalogKeywordSearch.SubGroupClause>> rawTerms,
+            List<List<Set<String>>> matchedMerchantsBySubGroup,
+            List<String> allMatchedMerchants) {
+
+        private static ResolvedKeywordPlan empty() {
+            return new ResolvedKeywordPlan(false, null, List.of(), List.of());
+        }
+
+        private static ResolvedKeywordPlan shortCircuit() {
+            return new ResolvedKeywordPlan(true, null, List.of(), List.of());
+        }
+
+        private List<SearchBranch> buildBranches(String singleMerchantId, boolean matchAnyTerm) {
+            if (rawTerms == null || rawTerms.isEmpty()) {
+                return List.of(new SearchBranch(singleMerchantId, null, null));
+            }
+            if (singleMerchantId != null) {
+                if (allMatchedMerchants.isEmpty()) {
+                    return List.of(new SearchBranch(singleMerchantId, null, rawTerms));
+                }
+                List<List<CatalogKeywordSearch.SubGroupClause>> residual = computeResidualTerms(singleMerchantId,
+                        matchAnyTerm, true);
+                List<List<CatalogKeywordSearch.SubGroupClause>> effectiveTerms = residual.isEmpty() ? null : residual;
+                return List.of(new SearchBranch(singleMerchantId, null, effectiveTerms));
+            }
+            if (allMatchedMerchants.isEmpty()) {
+                return List.of(new SearchBranch(null, null, rawTerms));
+            }
+            var branches = new ArrayList<SearchBranch>();
+            // 路 A：纯商品全文检索（不带 OR merchant_id IN，确保命中 V9 FULLTEXT 倒排索引）
+            branches.add(new SearchBranch(null, null, rawTerms));
+            // 路 B：按剩余商品检索子句分组的纯 merchant_id IN (...) 检索（命中商家索引）
+            var merchantGroups = new LinkedHashMap<List<List<CatalogKeywordSearch.SubGroupClause>>, List<String>>();
+            for (String mid : allMatchedMerchants) {
+                List<List<CatalogKeywordSearch.SubGroupClause>> residual = computeResidualTerms(mid, matchAnyTerm,
+                        false);
+                if (residual == null) {
+                    continue;
+                }
+                merchantGroups.computeIfAbsent(residual, ignored -> new ArrayList<>()).add(mid);
+            }
+            for (var entry : merchantGroups.entrySet()) {
+                List<List<CatalogKeywordSearch.SubGroupClause>> residualTerms = entry.getKey().isEmpty()
+                        ? null
+                        : entry.getKey();
+                branches.add(new SearchBranch(null, List.copyOf(entry.getValue()), residualTerms));
+            }
+            return List.copyOf(branches);
+        }
+
+        /**
+         * 计算给定商家在扣减“商家名已命中的子组”后的剩余商品过滤子句。
+         *
+         * <ul>
+         *   <li>返回空列表表示商家名已完全满足查询（无须商品关键词过滤）；</li>
+         *   <li>返回 {@code null}（仅跨店模式）表示该商家名未对该查询产生额外覆盖（已完全包含在路 A 中）。</li>
+         * </ul>
+         */
+        private List<List<CatalogKeywordSearch.SubGroupClause>> computeResidualTerms(
+                String merchantId, boolean matchAnyTerm, boolean singleMerchantMode) {
+            if (!matchAnyTerm) {
+                var remainingTerms = new ArrayList<List<CatalogKeywordSearch.SubGroupClause>>();
+                boolean anyDropped = false;
+                for (int t = 0; t < rawTerms.size(); t++) {
+                    List<CatalogKeywordSearch.SubGroupClause> groups = rawTerms.get(t);
+                    List<Set<String>> matchedRow = matchedMerchantsBySubGroup.get(t);
+                    var remainingGroups = new ArrayList<CatalogKeywordSearch.SubGroupClause>();
+                    for (int g = 0; g < groups.size(); g++) {
+                        if (matchedRow.get(g).contains(merchantId)) {
+                            anyDropped = true;
+                        } else {
+                            remainingGroups.add(groups.get(g));
+                        }
+                    }
+                    if (!remainingGroups.isEmpty()) {
+                        remainingTerms.add(List.copyOf(remainingGroups));
+                    }
+                }
+                if (!anyDropped) {
+                    return singleMerchantMode ? rawTerms : null;
+                }
+                return List.copyOf(remainingTerms);
+            }
+            // OR 降级模式：任一短语全部子组命中商家名即整单无条件命中；否则仅保留被商家名部分满足短语的剩余子组
+            var partialTerms = new ArrayList<List<CatalogKeywordSearch.SubGroupClause>>();
+            var allRemainingTerms = new ArrayList<List<CatalogKeywordSearch.SubGroupClause>>();
+            for (int t = 0; t < rawTerms.size(); t++) {
+                List<CatalogKeywordSearch.SubGroupClause> groups = rawTerms.get(t);
+                List<Set<String>> matchedRow = matchedMerchantsBySubGroup.get(t);
+                var remainingGroups = new ArrayList<CatalogKeywordSearch.SubGroupClause>();
+                boolean termHadDrop = false;
+                for (int g = 0; g < groups.size(); g++) {
+                    if (matchedRow.get(g).contains(merchantId)) {
+                        termHadDrop = true;
+                    } else {
+                        remainingGroups.add(groups.get(g));
+                    }
+                }
+                if (remainingGroups.isEmpty()) {
+                    return List.of();
+                }
+                List<CatalogKeywordSearch.SubGroupClause> frozen = List.copyOf(remainingGroups);
+                allRemainingTerms.add(frozen);
+                if (termHadDrop) {
+                    partialTerms.add(frozen);
+                }
+            }
+            if (singleMerchantMode) {
+                return List.copyOf(allRemainingTerms);
+            }
+            return partialTerms.isEmpty() ? null : List.copyOf(partialTerms);
+        }
     }
 
     @SuppressWarnings("unchecked")

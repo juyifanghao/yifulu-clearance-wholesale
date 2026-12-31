@@ -11,6 +11,7 @@ import com.yifulu.market.infrastructure.mybatis.tx.FulfillmentInvoiceAggregateAd
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -39,8 +40,9 @@ public final class ReconciliationQueryAdapter {
 
     public Optional<List<String>> findSucceededPaymentIdsInWindow(
             SqlSession session, String merchantId, Instant periodStart, Instant periodEnd) {
+        String scopedMerchant = normalizeNullableBlank(merchantId);
         List<String> ids = session.getMapper(ReconciliationQueryMapper.class).selectSucceededPaymentIdsInWindow(
-                merchantId,
+                scopedMerchant,
                 CatalogQueryAdapter.toUtcDateTime(periodStart),
                 CatalogQueryAdapter.toUtcDateTime(periodEnd));
         return Optional.of(List.copyOf(ids));
@@ -53,18 +55,62 @@ public final class ReconciliationQueryAdapter {
             Instant periodEnd,
             Set<String> exceptionOrderIds) {
         ReconciliationQueryMapper mapper = session.getMapper(ReconciliationQueryMapper.class);
+        String scopedMerchant = normalizeNullableBlank(merchantId);
         LocalDateTime startUtc = CatalogQueryAdapter.toUtcDateTime(periodStart);
         LocalDateTime endUtc = CatalogQueryAdapter.toUtcDateTime(periodEnd);
         var refundIds = new TreeSet<String>();
-        refundIds.addAll(mapper.selectSucceededRefundIdsInWindow(merchantId, startUtc, endUtc));
+        refundIds.addAll(mapper.selectSucceededRefundIdsInWindow(scopedMerchant, startUtc, endUtc));
         if (exceptionOrderIds != null && !exceptionOrderIds.isEmpty()) {
             List<String> orderList = List.copyOf(exceptionOrderIds);
             for (int start = 0; start < orderList.size(); start += BATCH_CHUNK_SIZE) {
                 List<String> chunk = orderList.subList(start, Math.min(start + BATCH_CHUNK_SIZE, orderList.size()));
-                refundIds.addAll(mapper.selectSucceededRefundIdsByOrders(merchantId, endUtc, chunk));
+                refundIds.addAll(mapper.selectSucceededRefundIdsByOrders(scopedMerchant, endUtc, chunk));
             }
         }
         return Optional.of(List.copyOf(refundIds));
+    }
+
+    public Optional<Set<String>> findExceptionalOrderIds(
+            SqlSession session, Collection<String> orderIds, boolean historical) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Optional.of(Set.of());
+        }
+        var uniqueIds = new LinkedHashSet<String>(orderIds.size());
+        for (String orderId : orderIds) {
+            if (orderId != null && !orderId.isBlank()) {
+                uniqueIds.add(orderId.strip());
+            }
+        }
+        if (uniqueIds.isEmpty()) {
+            return Optional.of(Set.of());
+        }
+        ReconciliationQueryMapper mapper = session.getMapper(ReconciliationQueryMapper.class);
+        List<String> idList = List.copyOf(uniqueIds);
+        var exceptional = new LinkedHashSet<String>();
+        for (int start = 0; start < idList.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> chunk = idList.subList(start, Math.min(start + BATCH_CHUNK_SIZE, idList.size()));
+            exceptional.addAll(mapper.selectExceptionalOrderIds(chunk, historical));
+        }
+        return Optional.of(Set.copyOf(exceptional));
+    }
+
+    public List<String> findDispatchIdsInWindow(
+            SqlSession session, String merchantId, String supplierId, Instant from, Instant to) {
+        LocalDateTime fromUtc = from == null ? null : CatalogQueryAdapter.toUtcDateTime(from);
+        LocalDateTime toUtc = to == null ? null : CatalogQueryAdapter.toUtcDateTime(to);
+        List<String> ids = session.getMapper(ReconciliationQueryMapper.class).selectDispatchIdsInWindow(
+                normalizeNullableBlank(merchantId),
+                normalizeNullableBlank(supplierId),
+                fromUtc,
+                toUtc);
+        return List.copyOf(ids);
+    }
+
+    private static String normalizeNullableBlank(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return raw.strip();
     }
 
     @SuppressWarnings("unchecked")

@@ -74,7 +74,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByIdForUpdate(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();

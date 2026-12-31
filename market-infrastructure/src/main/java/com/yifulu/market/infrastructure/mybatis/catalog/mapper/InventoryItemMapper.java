@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.mybatis.catalog.mapper;
 
+import com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemOptimisticUpdate;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
@@ -33,6 +34,9 @@ public interface InventoryItemMapper {
             @Param("replenishable") int replenishable,
             @Param("refundRestockQuota") int refundRestockQuota,
             @Param("expectedVersion") long expectedVersion);
+
+    /** 单句参数化 CASE WHEN 批量乐观锁更新库存（命中 PRIMARY，调用方须强断言 affected == items.size()）。 */
+    int updateItemsOptimisticBatch(@Param("items") List<InventoryItemOptimisticUpdate> items);
 
     /** 商家低库存检索，命中 ix_inventory_merchant_avail(merchant_id, on_hand, reserved, id)。 */
     List<InventoryItemRow> selectLowStockByMerchant(

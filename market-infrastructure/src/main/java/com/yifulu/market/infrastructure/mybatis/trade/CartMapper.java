@@ -10,6 +10,9 @@ public interface CartMapper {
     /** 按主键 ID 点查进货车主表（命中 PRIMARY）。 */
     CartRow selectCartById(@Param("id") String id);
 
+    /** 按主键 ID 悲观行锁查询进货车主表（命中 PRIMARY）。 */
+    CartRow selectCartByIdForUpdate(@Param("id") String id);
+
     /** 按买家 ID 点查进货车主表（命中 uk_cart_owner）。 */
     CartRow selectCartByOwnerId(@Param("ownerId") String ownerId);
 
@@ -28,9 +31,13 @@ public interface CartMapper {
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 按复合主键增量更新单条进货车商品行（命中 PRIMARY (cart_id, listing_id)）。 */
-    int updateItem(@Param("item") CartItemRow item);
+    /** 按复合主键批量增量更新进货车商品行（命中 PRIMARY (cart_id, listing_id)）。 */
+    int updateItemsBatch(
+            @Param("cartId") String cartId,
+            @Param("items") List<CartItemRow> items);
 
-    /** 按复合主键删除单条被移除的进货车商品行（命中 PRIMARY (cart_id, listing_id)）。 */
-    int deleteItem(@Param("cartId") String cartId, @Param("listingId") String listingId);
+    /** 按复合主键批量删除被移除的进货车商品行（命中 PRIMARY (cart_id, listing_id)）。 */
+    int deleteItemsByListingIds(
+            @Param("cartId") String cartId,
+            @Param("listingIds") List<String> listingIds);
 }

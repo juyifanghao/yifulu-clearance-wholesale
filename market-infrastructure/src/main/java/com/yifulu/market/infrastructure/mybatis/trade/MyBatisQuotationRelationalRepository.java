@@ -60,6 +60,16 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         });
     }
 
+    public Optional<Quotation> findByIdForUpdate(String quotationId) {
+        return TradeMyBatisSupport.inActiveWriteSession(tx, session -> {
+            if (TradeMyBatisSupport.isBlank(quotationId)) {
+                return Optional.empty();
+            }
+            QuotationRow row = session.getMapper(QuotationMapper.class).selectByIdForUpdate(quotationId);
+            return row == null ? Optional.empty() : Optional.of(toDomain(row));
+        });
+    }
+
     @Override
     public Optional<Quotation> findByIdAndMerchantId(String quotationId, String merchantId) {
         if (TradeMyBatisSupport.isBlank(quotationId) || TradeMyBatisSupport.isBlank(merchantId)) {

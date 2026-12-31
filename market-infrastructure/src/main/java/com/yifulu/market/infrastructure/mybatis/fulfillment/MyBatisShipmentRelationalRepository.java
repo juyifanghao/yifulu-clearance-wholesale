@@ -32,6 +32,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisShipmentRelationalRepository implements ShipmentRelationalRepository {
     static final String TABLE_NAME = "shipment";
     private static final String COL_PICKUP_CODE = "pickup_code_enc";
+    private static final int BATCH_SIZE = 200;
 
     private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
@@ -66,7 +67,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             return Optional.empty();
         }
         String normalizedId = shipmentId.strip();
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             ShipmentRow row = mapper.selectByIdForUpdate(normalizedId);
             if (row == null) {
@@ -400,13 +401,9 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
     }
 
     private static void insertLines(ShipmentMapper mapper, Shipment shipment) {
-        for (ShipmentLineRow row : toLineRows(shipment)) {
-            mapper.insertShipmentLine(
-                    row.shipmentId(),
-                    row.lineId(),
-                    row.quantity(),
-                    row.receivedQty(),
-                    row.inTransitRefundedQty());
+        List<ShipmentLineRow> rows = toLineRows(shipment);
+        for (int start = 0; start < rows.size(); start += BATCH_SIZE) {
+            mapper.insertShipmentLines(rows.subList(start, Math.min(start + BATCH_SIZE, rows.size())));
         }
     }
 
@@ -421,28 +418,32 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         for (ShipmentLineRow row : desiredRows) {
             desiredByLine.put(row.lineId(), row);
         }
+        var toDelete = new ArrayList<String>();
         for (ShipmentLineRow existing : existingRows) {
             if (!desiredByLine.containsKey(existing.lineId())) {
-                mapper.deleteShipmentLine(shipment.id(), existing.lineId());
+                toDelete.add(existing.lineId());
             }
         }
+        var toInsert = new ArrayList<ShipmentLineRow>();
+        var toUpdate = new ArrayList<ShipmentLineRow>();
         for (ShipmentLineRow desired : desiredRows) {
             ShipmentLineRow existing = existingByLine.get(desired.lineId());
             if (existing == null) {
-                mapper.insertShipmentLine(
-                        desired.shipmentId(),
-                        desired.lineId(),
-                        desired.quantity(),
-                        desired.receivedQty(),
-                        desired.inTransitRefundedQty());
+                toInsert.add(desired);
             } else if (!existing.equals(desired)) {
-                mapper.updateShipmentLine(
-                        desired.shipmentId(),
-                        desired.lineId(),
-                        desired.quantity(),
-                        desired.receivedQty(),
-                        desired.inTransitRefundedQty());
+                toUpdate.add(desired);
             }
+        }
+        for (int start = 0; start < toDelete.size(); start += BATCH_SIZE) {
+            mapper.deleteShipmentLinesByIds(
+                    shipment.id(), toDelete.subList(start, Math.min(start + BATCH_SIZE, toDelete.size())));
+        }
+        for (int start = 0; start < toUpdate.size(); start += BATCH_SIZE) {
+            mapper.updateShipmentLinesBatch(
+                    shipment.id(), toUpdate.subList(start, Math.min(start + BATCH_SIZE, toUpdate.size())));
+        }
+        for (int start = 0; start < toInsert.size(); start += BATCH_SIZE) {
+            mapper.insertShipmentLines(toInsert.subList(start, Math.min(start + BATCH_SIZE, toInsert.size())));
         }
     }
 

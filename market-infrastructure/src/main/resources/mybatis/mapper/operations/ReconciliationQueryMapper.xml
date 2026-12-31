@@ -7,8 +7,10 @@
     <select id="selectSucceededPaymentIdsInWindow" resultType="java.lang.String">
         SELECT id
         FROM payment_order
-        WHERE merchant_id = #{merchantId}
-          AND state = 'SUCCEEDED'
+        WHERE state = 'SUCCEEDED'
+        <if test="merchantId != null and merchantId != ''">
+          AND merchant_id = #{merchantId}
+        </if>
           AND paid_at BETWEEN #{periodStart} AND #{periodEnd}
         ORDER BY id ASC
     </select>
@@ -16,8 +18,10 @@
     <select id="selectSucceededRefundIdsInWindow" resultType="java.lang.String">
         SELECT id
         FROM refund_order
-        WHERE merchant_id = #{merchantId}
-          AND state = 'SUCCEEDED'
+        WHERE state = 'SUCCEEDED'
+        <if test="merchantId != null and merchantId != ''">
+          AND merchant_id = #{merchantId}
+        </if>
           AND COALESCE(provider_refunded_at, confirmed_at) BETWEEN #{periodStart} AND #{periodEnd}
         ORDER BY id ASC
     </select>
@@ -29,9 +33,58 @@
         <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
             #{orderId}
         </foreach>
+        <if test="merchantId != null and merchantId != ''">
           AND merchant_id = #{merchantId}
+        </if>
           AND state = 'SUCCEEDED'
           AND COALESCE(provider_refunded_at, confirmed_at) &lt;= #{periodEnd}
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectExceptionalOrderIds" resultType="java.lang.String">
+        SELECT id
+        FROM trade_order
+        WHERE id IN
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+          AND (
+              state = 'PAYMENT_EXCEPTION'
+              <if test="historical">
+                  OR payment_state = 'REFUNDED_EXCEPTION'
+              </if>
+          )
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectDispatchIdsInWindow" resultType="java.lang.String">
+        SELECT id
+        FROM fulfillment_dispatch
+        <where>
+            <choose>
+                <when test="merchantId != null and merchantId != '' and supplierId != null and supplierId != ''">
+                    merchant_id = #{merchantId}
+                    AND supplier_id = #{supplierId}
+                    AND state IN ('PENDING', 'PARTIALLY_SHIPPED', 'SHIPPED', 'CANCELLED')
+                </when>
+                <when test="merchantId != null and merchantId != ''">
+                    merchant_id = #{merchantId}
+                    AND state IN ('PENDING', 'PARTIALLY_SHIPPED', 'SHIPPED', 'CANCELLED')
+                </when>
+                <when test="supplierId != null and supplierId != ''">
+                    supplier_id = #{supplierId}
+                </when>
+                <otherwise>
+                    id &gt; ''
+                </otherwise>
+            </choose>
+            <if test="fromTime != null">
+                AND created_at &gt;= #{fromTime}
+            </if>
+            <if test="toTime != null">
+                AND created_at &lt; #{toTime}
+            </if>
+        </where>
         ORDER BY id ASC
     </select>
 

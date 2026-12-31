@@ -279,18 +279,29 @@ class CatalogShopAndPickupContractTest {
         assertEquals("+\"PE\"", tapeClause.guardedVariants().get(0).fulltextExpr());
         assertEquals("%TAPE%", tapeClause.guardedVariants().get(0).likePattern());
 
-        // 5) 命中店铺名/法人名商家 ID 后，主查询追加 OR merchant_id IN (...)（无需 LEFT JOIN storefront）
+        // 5) 命中店铺名/法人名商家 ID 后，拆分为纯全文路与独立 AND merchant_id IN (...) 商家路（严禁 OR 击穿 V9 FULLTEXT）
         var shopTerm = CatalogKeywordSearch.parse("星河 注塑杯").toSubGroupClauses();
-        var enrichedShopTerm = List.of(
-                List.of(shopTerm.get(0).get(0).withMatchedMerchantIds(List.of("mch_star"))),
-                shopTerm.get(1));
-        var shopParams = new HashMap<String, Object>(base);
-        shopParams.put("keywordTerms", enrichedShopTerm);
-        String woShopSql = boundSql(config, "searchWholesaleCatalogIds", shopParams).getSql();
-        assertFalse(woShopSql.contains("LEFT JOIN storefront"));
-        assertTrue(woShopSql.contains("OR wo.merchant_id IN"), woShopSql);
-        String clShopSql = boundSql(config, "searchClearanceCatalogIds", shopParams).getSql();
-        assertTrue(clShopSql.contains("OR cl.merchant_id IN"), clShopSql);
+        var pureFtParams = new HashMap<String, Object>(base);
+        pureFtParams.put("keywordTerms", shopTerm);
+        String woPureFtSql = boundSql(config, "searchWholesaleCatalogIds", pureFtParams).getSql();
+        assertFalse(woPureFtSql.contains("LEFT JOIN storefront"), woPureFtSql);
+        assertFalse(woPureFtSql.contains("OR wo.merchant_id IN"), woPureFtSql);
+        assertTrue(woPureFtSql.contains("MATCH(wo.title, wo.sku_code, wo.description) AGAINST(? IN BOOLEAN MODE)"),
+                woPureFtSql);
+        String clPureFtSql = boundSql(config, "searchClearanceCatalogIds", pureFtParams).getSql();
+        assertFalse(clPureFtSql.contains("OR cl.merchant_id IN"), clPureFtSql);
+
+        var merchantBranchParams = new HashMap<String, Object>(base);
+        merchantBranchParams.put("merchantIds", List.of("mch_star"));
+        merchantBranchParams.put("keywordTerms", List.of(shopTerm.get(1)));
+        String woShopSql = boundSql(config, "searchWholesaleCatalogIds", merchantBranchParams).getSql();
+        assertFalse(woShopSql.contains("LEFT JOIN storefront"), woShopSql);
+        assertTrue(woShopSql.contains("AND wo.merchant_id IN"), woShopSql);
+        String clShopSql = boundSql(config, "searchClearanceCatalogIds", merchantBranchParams).getSql();
+        assertTrue(clShopSql.contains("AND cl.merchant_id IN"), clShopSql);
+        String singleMerchantSql = boundSql(
+                config, "selectActiveMerchantNamesById", Map.of("merchantId", "mch_star")).getSql();
+        assertTrue(singleMerchantSql.contains("WHERE m.id = ?"), singleMerchantSql);
 
         // 6) 新增三条商家名检索语句契约（全文索引 + ix_merchant_state_updated 回退驱动）
         var ftMerchantParams = Map.<String, Object>of("ftQuery", "\"星河\"");

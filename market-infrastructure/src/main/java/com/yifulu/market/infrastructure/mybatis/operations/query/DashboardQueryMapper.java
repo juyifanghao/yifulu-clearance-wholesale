@@ -23,6 +23,18 @@ public interface DashboardQueryMapper {
             @Param("table") RelationalAggregateTable table,
             @Param("merchantId") String merchantId);
 
+    /** 按显式活跃状态白名单分组统计行数（避免扫描大表历史终态行，命中状态或商家+状态二级索引）。 */
+    List<StateCountRow> countByStatesFiltered(
+            @Param("table") RelationalAggregateTable table,
+            @Param("merchantId") String merchantId,
+            @Param("states") List<String> states);
+
+    /** 平台自营开票与红冲待办队列计数聚合（排除商家直开并下推 RED_FLUSHED 未核验判断，零 JVM scanAll）。 */
+    PlatformInvoiceQueueRow summarizePlatformInvoiceQueues();
+
+    /** 平台对账未解决差异域聚合（命中 ix_reconciliation_status_created，零 JVM scanAll 与 JSON 解码）。 */
+    List<Integer> selectUnresolvedReconciliationMismatchScopes();
+
     /** 看板平台维度：统计窗口内新建订单数（覆盖索引 ix_trade_order_state_created）。 */
     long countOrdersCreatedPlatform(
             @Param("windowStart") LocalDateTime windowStart,

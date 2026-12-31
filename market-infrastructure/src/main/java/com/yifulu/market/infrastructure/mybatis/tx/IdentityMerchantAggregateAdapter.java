@@ -12,7 +12,6 @@ import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.identity.ActiveSupplierAccessRow;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserAccountRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.identity.UserAccountMapper;
-import com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow;
 import com.yifulu.market.infrastructure.mybatis.identity.UserRoleMapper;
 import com.yifulu.market.infrastructure.mybatis.merchant.MyBatisMerchantRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.merchant.MyBatisPickupPointRelationalRepository;
@@ -95,6 +94,24 @@ public final class IdentityMerchantAggregateAdapter implements SubdomainAggregat
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public <T extends Aggregate> Optional<T> findForUpdate(SqlSession session, Class<T> type, String id) {
+        requireSupported(type);
+        if (id == null || id.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<? extends Aggregate> nativeLocked = switch (RelationalAggregateTable.of(type)) {
+            case USER_ACCOUNT -> users.findByIdForUpdate(id);
+            case MERCHANT -> merchants.findByIdForUpdate(id);
+            default -> null;
+        };
+        if (nativeLocked != null) {
+            return (Optional<T>) nativeLocked;
+        }
+        return SubdomainAggregateAdapter.super.findForUpdate(session, type, id);
+    }
+
+    @Override
     public <T extends Aggregate> Map<String, T> findAllByIds(
             SqlSession session, Class<T> type, Collection<String> ids) {
         requireSupported(type);
@@ -148,17 +165,15 @@ public final class IdentityMerchantAggregateAdapter implements SubdomainAggregat
         if (normalizedLogin == null || normalizedLogin.isBlank()) {
             return Optional.empty();
         }
-        UserAccountRow row = session.getMapper(UserAccountMapper.class)
-                .selectByLogin(normalizedLogin.strip().toLowerCase(Locale.ROOT));
-        return row == null ? Optional.empty() : Optional.of(row.id());
+        return Optional.ofNullable(session.getMapper(UserAccountMapper.class)
+                .selectIdByLogin(normalizedLogin.strip().toLowerCase(Locale.ROOT)));
     }
 
     Optional<String> findUserIdByOpenId(SqlSession session, String openId) {
         if (openId == null || openId.isBlank()) {
             return Optional.empty();
         }
-        UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByOpenId(openId.strip());
-        return row == null ? Optional.empty() : Optional.of(row.id());
+        return Optional.ofNullable(session.getMapper(UserAccountMapper.class).selectIdByOpenId(openId.strip()));
     }
 
     Optional<String> findUserIdByPhone(SqlSession session, String phone) {

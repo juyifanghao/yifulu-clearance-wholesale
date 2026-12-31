@@ -125,7 +125,7 @@ public class SupplierReconciliationQueryService {
         return buildReport(actor, merchantId, supplierId, from, to);
     }
 
-    @Transactional(readOnly = true)
+    /** CSV 拼装置于只读事务外执行，避免导出大报文期间长时间占用数据库连接与事务快照。 */
     public String reportCsv(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
         return formatTypedRows(buildReport(actor, merchantId, supplierId, from, to).rows());
     }
@@ -272,6 +272,10 @@ public class SupplierReconciliationQueryService {
     }
 
     private static List<FulfillmentDispatch> loadMatchedDispatches(ReadRepository tx, ReportFilter filter) {
+        var pushed = tx.findDispatchesInWindow(filter.merchantId(), filter.supplierId(), filter.from(), filter.to());
+        if (pushed.isPresent()) {
+            return pushed.get();
+        }
         var matched = new ArrayList<FulfillmentDispatch>();
         String cursor = null;
         do {

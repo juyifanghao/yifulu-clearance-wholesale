@@ -15,6 +15,7 @@ public interface CatalogQueryMapper {
             @Param("activeAt") LocalDateTime activeAt,
             @Param("category") String category,
             @Param("merchantId") String merchantId,
+            @Param("merchantIds") List<String> merchantIds,
             @Param("saleMode") String saleMode,
             @Param("keywordTerms") List<List<SubGroupClause>> keywordTerms,
             @Param("matchAnyTerm") boolean matchAnyTerm,
@@ -27,6 +28,7 @@ public interface CatalogQueryMapper {
     List<String> searchWholesaleCatalogIds(
             @Param("category") String category,
             @Param("merchantId") String merchantId,
+            @Param("merchantIds") List<String> merchantIds,
             @Param("spuId") String spuId,
             @Param("keywordTerms") List<List<SubGroupClause>> keywordTerms,
             @Param("matchAnyTerm") boolean matchAnyTerm,
@@ -42,6 +44,7 @@ public interface CatalogQueryMapper {
             @Param("activeAt") LocalDateTime activeAt,
             @Param("category") String category,
             @Param("merchantId") String merchantId,
+            @Param("merchantIds") List<String> merchantIds,
             @Param("saleMode") String saleMode,
             @Param("keywordTerms") List<List<SubGroupClause>> keywordTerms,
             @Param("matchAnyTerm") boolean matchAnyTerm,
@@ -57,6 +60,7 @@ public interface CatalogQueryMapper {
     List<CatalogPriceIdRow> searchWholesaleCatalogByPrice(
             @Param("category") String category,
             @Param("merchantId") String merchantId,
+            @Param("merchantIds") List<String> merchantIds,
             @Param("spuId") String spuId,
             @Param("keywordTerms") List<List<SubGroupClause>> keywordTerms,
             @Param("matchAnyTerm") boolean matchAnyTerm,
@@ -69,6 +73,9 @@ public interface CatalogQueryMapper {
             @Param("cursorPrice") long cursorPrice,
             @Param("cursorId") String cursorId,
             @Param("limit") int limit);
+
+    /** 店内检索单商家主键点查（O(1)），获取在营商家的法定名称与店铺公开名。 */
+    MerchantSearchNamesRow selectActiveMerchantNamesById(@Param("merchantId") String merchantId);
 
     /** 按店铺公开名 ngram 全文索引检索在营商家 ID。 */
     List<String> findActiveMerchantIdsByShopNameFulltext(

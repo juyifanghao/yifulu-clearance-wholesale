@@ -40,7 +40,7 @@ final class FulfillmentSqlErrors {
             Function<SqlSession, T> writer,
             Function<RuntimeException, RuntimeException> errorTranslator) {
         try {
-            return tx.inRepeatableReadTransaction(writer);
+            return tx.inWriteTransaction(writer);
         } catch (RuntimeException ex) {
             throw errorTranslator.apply(ex);
         }

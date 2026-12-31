@@ -19,6 +19,14 @@
         WHERE id = #{id}
     </select>
 
+    <select id="selectCartByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.trade.CartRow">
+        SELECT
+        <include refid="CartColumns"/>
+        FROM cart
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
     <select id="selectCartByOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.trade.CartRow">
         SELECT
         <include refid="CartColumns"/>
@@ -60,22 +68,52 @@
           AND version = #{expectedVersion}
     </update>
 
-    <update id="updateItem">
+    <update id="updateItemsBatch">
         UPDATE cart_item
-        SET merchant_id = #{item.merchantId},
-            quantity = #{item.quantity},
-            seen_version = #{item.seenVersion},
-            selected = #{item.selected},
-            sort_order = #{item.sortOrder},
-            updated_at = #{item.updatedAt}
-        WHERE cart_id = #{item.cartId}
-          AND listing_id = #{item.listingId}
+        SET merchant_id = CASE listing_id
+            <foreach collection="items" item="item">
+                WHEN #{item.listingId} THEN #{item.merchantId}
+            </foreach>
+            ELSE merchant_id END,
+            quantity = CASE listing_id
+            <foreach collection="items" item="item">
+                WHEN #{item.listingId} THEN #{item.quantity}
+            </foreach>
+            ELSE quantity END,
+            seen_version = CASE listing_id
+            <foreach collection="items" item="item">
+                WHEN #{item.listingId} THEN #{item.seenVersion}
+            </foreach>
+            ELSE seen_version END,
+            selected = CASE listing_id
+            <foreach collection="items" item="item">
+                WHEN #{item.listingId} THEN #{item.selected}
+            </foreach>
+            ELSE selected END,
+            sort_order = CASE listing_id
+            <foreach collection="items" item="item">
+                WHEN #{item.listingId} THEN #{item.sortOrder}
+            </foreach>
+            ELSE sort_order END,
+            updated_at = CASE listing_id
+            <foreach collection="items" item="item">
+                WHEN #{item.listingId} THEN #{item.updatedAt}
+            </foreach>
+            ELSE updated_at END
+        WHERE cart_id = #{cartId}
+          AND listing_id IN
+        <foreach collection="items" item="item" open="(" separator="," close=")">
+            #{item.listingId}
+        </foreach>
     </update>
 
-    <delete id="deleteItem">
+    <delete id="deleteItemsByListingIds">
         DELETE FROM cart_item
         WHERE cart_id = #{cartId}
-          AND listing_id = #{listingId}
+          AND listing_id IN
+        <foreach collection="listingIds" item="lid" open="(" separator="," close=")">
+            #{lid}
+        </foreach>
     </delete>
 
 </mapper>

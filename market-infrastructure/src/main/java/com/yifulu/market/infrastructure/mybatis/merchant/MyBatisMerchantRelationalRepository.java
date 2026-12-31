@@ -63,6 +63,16 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         });
     }
 
+    public Optional<Merchant> findByIdForUpdate(String merchantId) {
+        return tx.inActiveWriteSession(session -> {
+            if (merchantId == null || merchantId.isBlank()) {
+                return Optional.empty();
+            }
+            MerchantRow row = session.getMapper(MerchantMapper.class).selectByIdForUpdate(merchantId.strip());
+            return row == null ? Optional.empty() : Optional.of(toDomain(row));
+        });
+    }
+
     @Override
     public Optional<Merchant> findByOwnerUserId(String ownerUserId) {
         if (ownerUserId == null || ownerUserId.isBlank()) {
