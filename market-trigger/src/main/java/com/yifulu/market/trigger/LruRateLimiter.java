@@ -1,24 +1,36 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.types.CommonErrorCode;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
+import io.github.bucket4j.Bandwidth;
+import io.github.bucket4j.Bucket;
+import io.github.bucket4j.TimeMeter;
+import io.github.bucket4j.local.LocalBucket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 纯 JDK 有界真 LRU 限流器：默认按桶独立加锁，上限 10,000 键且单键长度强制收敛 <= 160 字符，
- * 先清理过期窗口再按访问顺序淘汰最久未用键；配置 {@link RateLimitBackend} 后优先走分布式后端并在后端异常时 Fail-Open 回退至本地桶。
+ * 有界限流器（Caffeine + Bucket4j 无锁贪婪补充令牌桶）：默认上限 10,000 键且单键长度强制收敛 <= 160 字符，
+ * 消除固定分钟窗边界双倍突发与单把全局锁争用；配置 {@link RateLimitBackend} 后优先走分布式后端并在后端异常时 Fail-Open 回退至本地桶。
  */
 public final class LruRateLimiter {
     public static final int DEFAULT_MAX_ENTRIES = 10_000;
     public static final int MAX_KEY_LENGTH = 160;
+
+    private static final Duration REFILL_PERIOD = Duration.ofMinutes(1);
+    private static final long SAFE_EPOCH_SECONDS_BOUND = 9_223_372_035L;
 
     /**
      * 分布式限流后端 SPI（纯 JDK）：返回 {@code false} 或抛出 {@link BusinessException} 表示命中限流，
@@ -32,23 +44,13 @@ public final class LruRateLimiter {
                 String bucketNamespace, String boundedKey, long nowMs, long windowMs, int maxFailures);
     }
 
-    private static final int MAX_EXPIRED_SCAN_PER_EVICT = 8;
+    private record BucketEntry(int maxPerMinute, LocalBucket bucket) {}
 
     private final Clock clock;
-    private final int maxEntries;
     private final String namespace;
     private final RateLimitBackend backend;
-    private final LinkedHashMap<String, Window> entries;
-
-    private static final class Window {
-        long minute;
-        int count;
-
-        Window(long minute, int count) {
-            this.minute = minute;
-            this.count = count;
-        }
-    }
+    private final TimeMeter timeMeter;
+    private final Cache<String, BucketEntry> buckets;
 
     public LruRateLimiter(Clock clock) {
         this(clock, DEFAULT_MAX_ENTRIES, null, null);
@@ -59,28 +61,29 @@ public final class LruRateLimiter {
     }
 
     public LruRateLimiter(Clock clock, int maxEntries, String namespace, RateLimitBackend backend) {
+        this.clock = Objects.requireNonNull(clock, "clock");
         if (maxEntries < 1) {
             throw new IllegalArgumentException("maxEntries must be >= 1");
         }
         if (backend != null && (namespace == null || namespace.isBlank())) {
             throw new IllegalArgumentException("namespace must not be blank when backend is configured");
         }
-        this.clock = clock;
-        this.maxEntries = maxEntries;
         this.namespace = namespace;
         this.backend = backend;
-        this.entries = new LinkedHashMap<>(Math.min(128, maxEntries), 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Window> eldest) {
-                return size() > LruRateLimiter.this.maxEntries;
-            }
-        };
+        this.timeMeter = clockTimeMeter(clock);
+        this.buckets = Caffeine.newBuilder()
+                .initialCapacity(Math.min(128, maxEntries))
+                .maximumSize(maxEntries)
+                .expireAfterAccess(REFILL_PERIOD)
+                .ticker(() -> clockNanos(clock))
+                .executor(Runnable::run)
+                .build();
     }
 
     public void acquire(String rawKey, int maxPerMinute) {
         String key = boundedKey(rawKey);
-        long minute = clock.instant().getEpochSecond() / 60L;
         if (backend != null) {
+            long minute = clock.instant().getEpochSecond() / 60L;
             try {
                 boolean allowed = backend.tryAcquireMinuteWindow(namespace, key, minute, maxPerMinute);
                 if (!allowed) {
@@ -90,41 +93,53 @@ public final class LruRateLimiter {
             } catch (BusinessException limited) {
                 throw limited;
             } catch (RuntimeException unavailable) {
-                // Fail-Open: 分布式后端异常时无缝回退至进程内有界 LRU 桶
+                // Fail-Open: 分布式后端异常时无缝回退至进程内有界令牌桶
             }
         }
-        acquireLocal(key, minute, maxPerMinute);
+        acquireLocal(key, maxPerMinute);
     }
 
-    private synchronized void acquireLocal(String key, long minute, int maxPerMinute) {
-        Window existing = entries.get(key);
-        if (existing != null) {
-            if (existing.minute == minute) {
-                existing.count++;
-            } else {
-                existing.minute = minute;
-                existing.count = 1;
-            }
-            if (existing.count > maxPerMinute) {
-                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
-            }
-            return;
+    private void acquireLocal(String key, int maxPerMinute) {
+        if (maxPerMinute <= 0) {
+            throw new BusinessException(CommonErrorCode.RATE_LIMITED);
         }
-        evictExpiredHeadIfFull(minute);
-        entries.put(key, new Window(minute, 1));
-        if (1 > maxPerMinute) {
+        BucketEntry entry = buckets.get(key, ignored -> new BucketEntry(maxPerMinute, createBucket(maxPerMinute)));
+        if (entry.maxPerMinute() != maxPerMinute) {
+            entry = buckets.asMap().compute(
+                    key,
+                    (ignored, current) -> (current != null && current.maxPerMinute() == maxPerMinute)
+                            ? current
+                            : new BucketEntry(maxPerMinute, createBucket(maxPerMinute)));
+        }
+        if (!entry.bucket().tryConsume(1)) {
             throw new BusinessException(CommonErrorCode.RATE_LIMITED);
         }
     }
 
-    public synchronized int maxStoredKeyLengthForTest() {
+    private LocalBucket createBucket(int maxPerMinute) {
+        Bandwidth limit = Bandwidth.builder()
+                .capacity(maxPerMinute)
+                .refillGreedy(maxPerMinute, REFILL_PERIOD)
+                .build();
+        return Bucket.builder()
+                .withCustomTimePrecision(timeMeter)
+                .addLimit(limit)
+                .build();
+    }
+
+    public int maxStoredKeyLengthForTest() {
         int max = 0;
-        for (String k : entries.keySet()) {
+        for (String k : buckets.asMap().keySet()) {
             if (k.length() > max) {
                 max = k.length();
             }
         }
         return max;
+    }
+
+    long estimatedSizeForTest() {
+        buckets.cleanUp();
+        return buckets.estimatedSize();
     }
 
     static String boundedKey(String rawKey) {
@@ -142,32 +157,38 @@ public final class LruRateLimiter {
         }
     }
 
-    private void evictExpiredHeadIfFull(long currentMinute) {
-        if (entries.size() < maxEntries) {
-            return;
-        }
-        var it = entries.entrySet().iterator();
-        int scanned = 0;
-        while (it.hasNext() && scanned < MAX_EXPIRED_SCAN_PER_EVICT) {
-            Map.Entry<String, Window> head = it.next();
-            if (head.getValue().minute >= currentMinute) {
-                break;
+    private static TimeMeter clockTimeMeter(Clock clock) {
+        return new TimeMeter() {
+            @Override
+            public long currentTimeNanos() {
+                return clockNanos(clock);
             }
-            it.remove();
-            scanned++;
+
+            @Override
+            public boolean isWallClockBased() {
+                return true;
+            }
+        };
+    }
+
+    private static long clockNanos(Clock clock) {
+        Instant now = clock.instant();
+        long seconds = now.getEpochSecond();
+        if (seconds >= -SAFE_EPOCH_SECONDS_BOUND && seconds <= SAFE_EPOCH_SECONDS_BOUND) {
+            return seconds * 1_000_000_000L + now.getNano();
         }
+        return TimeUnit.MILLISECONDS.toNanos(now.toEpochMilli());
     }
 
     /**
-     * 滑动窗口失败次数限流桶（支持并发原子预占槽位，仅在成功或非目标错误时释放本次预占槽位，绝不清空历史失败记录）。
+     * 滑动窗口失败次数限流桶（Caffeine 有界缓存 + 按键粒度原子预占槽位，仅在成功或非目标错误时释放本次预占槽位，绝不清空历史失败记录）。
      */
     public static final class SlidingFailureBucket {
         private final Clock clock;
         private final long windowMs;
-        private final int maxEntries;
         private final String namespace;
         private final RateLimitBackend backend;
-        private final LinkedHashMap<String, List<AttemptSlot>> buckets;
+        private final Cache<String, List<AttemptSlot>> buckets;
 
         private static final class AttemptSlot {
             final long timestampMs;
@@ -191,23 +212,23 @@ public final class LruRateLimiter {
 
         public SlidingFailureBucket(
                 Clock clock, long windowMs, int maxEntries, String namespace, RateLimitBackend backend) {
+            this.clock = Objects.requireNonNull(clock, "clock");
             if (windowMs < 1L || maxEntries < 1) {
                 throw new IllegalArgumentException("Invalid sliding bucket parameters");
             }
             if (backend != null && (namespace == null || namespace.isBlank())) {
                 throw new IllegalArgumentException("namespace must not be blank when backend is configured");
             }
-            this.clock = clock;
             this.windowMs = windowMs;
-            this.maxEntries = maxEntries;
             this.namespace = namespace;
             this.backend = backend;
-            this.buckets = new LinkedHashMap<>(Math.min(128, maxEntries), 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, List<AttemptSlot>> eldest) {
-                    return size() > SlidingFailureBucket.this.maxEntries;
-                }
-            };
+            this.buckets = Caffeine.newBuilder()
+                    .initialCapacity(Math.min(128, maxEntries))
+                    .maximumSize(maxEntries)
+                    .expireAfterAccess(Duration.ofMillis(windowMs))
+                    .ticker(() -> TimeUnit.MILLISECONDS.toNanos(clock.instant().toEpochMilli()))
+                    .executor(Runnable::run)
+                    .build();
         }
 
         public Permit reserve(String rawKey, int maxFailures) {
@@ -228,54 +249,49 @@ public final class LruRateLimiter {
             return reserveLocal(key, nowMs, maxFailures);
         }
 
-        private synchronized Permit reserveLocal(String key, long nowMs, int maxFailures) {
-            List<AttemptSlot> list = buckets.get(key);
-            if (list != null) {
-                list.removeIf(slot -> nowMs - slot.timestampMs >= windowMs);
-                if (list.size() >= maxFailures) {
-                    throw new BusinessException(CommonErrorCode.RATE_LIMITED);
-                }
-            } else {
-                if (maxFailures <= 0) {
-                    throw new BusinessException(CommonErrorCode.RATE_LIMITED);
-                }
-                evictExpiredHeadIfFull(nowMs);
-                list = new ArrayList<>(Math.min(maxFailures, 8));
-                buckets.put(key, list);
+        private Permit reserveLocal(String key, long nowMs, int maxFailures) {
+            if (maxFailures <= 0) {
+                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
             }
             var slot = new AttemptSlot(nowMs);
-            list.add(slot);
-            return () -> releaseSlot(key, slot);
-        }
-
-        private synchronized void releaseSlot(String key, AttemptSlot slot) {
-            List<AttemptSlot> list = buckets.get(key);
-            if (list == null) {
-                return;
-            }
-            list.remove(slot);
-            long nowMs = clock.instant().toEpochMilli();
-            list.removeIf(s -> nowMs - s.timestampMs >= windowMs);
-            if (list.isEmpty()) {
-                buckets.remove(key);
-            }
-        }
-
-        private void evictExpiredHeadIfFull(long nowMs) {
-            if (buckets.size() < maxEntries) {
-                return;
-            }
-            var it = buckets.entrySet().iterator();
-            int scanned = 0;
-            while (it.hasNext() && scanned < MAX_EXPIRED_SCAN_PER_EVICT) {
-                List<AttemptSlot> slots = it.next().getValue();
-                slots.removeIf(slot -> nowMs - slot.timestampMs >= windowMs);
-                if (!slots.isEmpty()) {
-                    break;
+            boolean[] rejected = {false};
+            buckets.asMap().compute(key, (ignored, existing) -> {
+                List<AttemptSlot> list = existing;
+                if (list != null) {
+                    list.removeIf(s -> nowMs - s.timestampMs >= windowMs);
+                    if (list.size() >= maxFailures) {
+                        rejected[0] = true;
+                        return list.isEmpty() ? null : list;
+                    }
+                } else {
+                    list = new ArrayList<>(Math.min(maxFailures, 8));
                 }
-                it.remove();
-                scanned++;
+                list.add(slot);
+                return list;
+            });
+            if (rejected[0]) {
+                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
             }
+            var released = new AtomicBoolean(false);
+            return () -> {
+                if (released.compareAndSet(false, true)) {
+                    releaseSlot(key, slot);
+                }
+            };
+        }
+
+        private void releaseSlot(String key, AttemptSlot slot) {
+            long nowMs = clock.instant().toEpochMilli();
+            buckets.asMap().computeIfPresent(key, (ignored, list) -> {
+                list.remove(slot);
+                list.removeIf(s -> nowMs - s.timestampMs >= windowMs);
+                return list.isEmpty() ? null : list;
+            });
+        }
+
+        long estimatedSizeForTest() {
+            buckets.cleanUp();
+            return buckets.estimatedSize();
         }
     }
 }

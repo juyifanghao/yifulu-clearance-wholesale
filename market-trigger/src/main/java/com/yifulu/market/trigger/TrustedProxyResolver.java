@@ -1,32 +1,45 @@
 package com.yifulu.market.trigger;
 
-import java.net.InetAddress;
-import java.net.UnknownHostException;
+import inet.ipaddr.AddressStringException;
+import inet.ipaddr.AddressStringParameters;
+import inet.ipaddr.IPAddress;
+import inet.ipaddr.IPAddressString;
+import inet.ipaddr.IPAddressStringParameters;
+import inet.ipaddr.IncompatibleAddressException;
+import inet.ipaddr.ipv4.IPv4AddressStringParameters;
+import inet.ipaddr.ipv6.IPv6Address;
+import inet.ipaddr.ipv6.IPv6AddressStringParameters;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 /**
- * 纯 JDK 可信反向代理客户端 IP 解析器。
- * 仅当直连对端地址命中 TRUSTED_PROXY_CIDRS 白名单时才从右向左解析 X-Forwarded-For / X-Real-IP；
- * 严格使用字节级数值字面量解析，绝不对任何主机名触发 DNS 查询。
+ * 可信反向代理客户端 IP 解析器（基于 {@code seancfoley:ipaddress} 严格离线数值字面量解析）。
+ * 仅当直连对端地址命中 {@code TRUSTED_PROXY_CIDRS} 白名单时才从右向左剥离 {@code X-Forwarded-For} / {@code X-Real-IP}；
+ * 严格禁用主机名与 {@code inet_aton} 宽松格式，且在解析前拒绝一切非 ASCII 字符，彻底杜绝 DNS 查询与全角/多语种数字绕过。
  */
 public final class TrustedProxyResolver {
     public static final String ENV_KEY = "TRUSTED_PROXY_CIDRS";
     public static final String DEFAULT_TRUSTED_CIDRS = "127.0.0.1/32,::1/128";
 
-    private final List<CidrRule> trustedCidrs;
+    private static final int MAX_IP_TOKEN_LENGTH = 80;
+    private static final IPAddressStringParameters LITERAL_NO_ZONE_PARAMS = buildParams(false);
+    private static final IPAddressStringParameters LITERAL_WITH_ZONE_PARAMS = buildParams(true);
+
+    private final List<IPAddress> trustedCidrs;
 
     public TrustedProxyResolver(String cidrCsv) {
         if (cidrCsv == null || cidrCsv.isBlank()) {
             this.trustedCidrs = List.of();
             return;
         }
-        var rules = new ArrayList<CidrRule>();
+        var rules = new ArrayList<IPAddress>();
         for (String entry : cidrCsv.split(",")) {
-            String trimmed = entry.strip();
+            if (containsNonAscii(entry)) {
+                throw new IllegalArgumentException("Non-ASCII character in TRUSTED_PROXY_CIDRS entry: " + entry);
+            }
+            String trimmed = trimHttpOws(entry);
             if (!trimmed.isEmpty()) {
                 rules.add(parseCidr(trimmed));
             }
@@ -43,7 +56,8 @@ public final class TrustedProxyResolver {
         if (lowerCaseHeaders == null || lowerCaseHeaders.isEmpty()) {
             return resolveClientIp(remoteAddr, null, null);
         }
-        return resolveClientIp(remoteAddr, lowerCaseHeaders.get("x-forwarded-for"), lowerCaseHeaders.get("x-real-ip"));
+        return resolveClientIp(
+                remoteAddr, lowerCaseHeaders.get("x-forwarded-for"), lowerCaseHeaders.get("x-real-ip"));
     }
 
     public String resolveClientIp(String remoteAddr, String xForwardedFor, String xRealIp) {
@@ -51,18 +65,18 @@ public final class TrustedProxyResolver {
             return "unknown";
         }
         String trimmedRemote = remoteAddr.strip();
-        byte[] remoteBytes = parseIpBytes(trimmedRemote, true);
-        String fallback = remoteBytes != null ? formatIp(remoteBytes) : trimmedRemote;
-        if (remoteBytes == null || !isTrusted(remoteBytes)) {
+        IPAddress remoteIp = parseIpAddress(remoteAddr, true);
+        String fallback = remoteIp != null ? formatIp(remoteIp) : trimmedRemote;
+        if (remoteIp == null || !isTrusted(remoteIp)) {
             return fallback;
         }
         if (xForwardedFor != null && !xForwardedFor.isBlank()) {
-            byte[] leftMostValid = null;
+            IPAddress leftMostValid = null;
             int end = xForwardedFor.length();
             while (true) {
                 int comma = xForwardedFor.lastIndexOf(',', end - 1);
-                String token = xForwardedFor.substring(comma + 1, end).strip();
-                byte[] candidate = parseIpBytes(token, false);
+                String rawToken = xForwardedFor.substring(comma + 1, end);
+                IPAddress candidate = parseIpAddress(rawToken, false);
                 if (candidate == null) {
                     return fallback;
                 }
@@ -78,7 +92,7 @@ public final class TrustedProxyResolver {
             return leftMostValid != null ? formatIp(leftMostValid) : fallback;
         }
         if (xRealIp != null && !xRealIp.isBlank()) {
-            byte[] candidate = parseIpBytes(xRealIp.strip(), false);
+            IPAddress candidate = parseIpAddress(xRealIp, false);
             return candidate != null ? formatIp(candidate) : fallback;
         }
         return fallback;
@@ -88,7 +102,7 @@ public final class TrustedProxyResolver {
         if (ipLiteral == null || ipLiteral.isBlank()) {
             return false;
         }
-        byte[] parsed = parseIpBytes(ipLiteral.strip(), false);
+        IPAddress parsed = parseIpAddress(ipLiteral, false);
         return parsed != null && isTrusted(parsed);
     }
 
@@ -96,64 +110,88 @@ public final class TrustedProxyResolver {
         if (raw == null || raw.isBlank()) {
             return Optional.empty();
         }
-        byte[] parsed = parseIpBytes(raw.strip(), allowZoneId);
+        IPAddress parsed = parseIpAddress(raw, allowZoneId);
         return parsed == null ? Optional.empty() : Optional.of(formatIp(parsed));
     }
 
-    private boolean isTrusted(byte[] ipBytes) {
-        for (CidrRule rule : trustedCidrs) {
-            if (rule.matches(ipBytes)) {
+    private boolean isTrusted(IPAddress candidate) {
+        for (IPAddress rule : trustedCidrs) {
+            if (rule.contains(candidate)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static CidrRule parseCidr(String spec) {
-        int slash = spec.indexOf('/');
-        String rawIpPart = slash >= 0 ? spec.substring(0, slash).strip() : spec;
-        if (slash >= 0 && spec.indexOf('/', slash + 1) >= 0) {
+    private static IPAddress parseCidr(String spec) {
+        if (spec == null || spec.isEmpty() || containsNonAscii(spec)) {
             throw new IllegalArgumentException("Invalid TRUSTED_PROXY_CIDRS entry: " + spec);
         }
+        int slash = spec.indexOf('/');
+        if (slash == 0 || (slash > 0 && spec.indexOf('/', slash + 1) >= 0)) {
+            throw new IllegalArgumentException("Invalid TRUSTED_PROXY_CIDRS entry: " + spec);
+        }
+        String rawIpPart = slash >= 0 ? trimHttpOws(spec.substring(0, slash)) : spec;
         String ipPart = unwrapBrackets(rawIpPart);
-        if (ipPart == null) {
+        if (!isPrintableAsciiNoSpace(ipPart) || ipPart.length() > 45) {
             throw new IllegalArgumentException("Invalid IP literal in TRUSTED_PROXY_CIDRS: " + spec);
         }
-        boolean ipv6Syntax = ipPart.indexOf(':') >= 0;
-        byte[] raw = ipv6Syntax ? parseIpv6Raw(ipPart) : parseIpv4(ipPart);
-        if (raw == null) {
-            throw new IllegalArgumentException("Invalid IP literal in TRUSTED_PROXY_CIDRS: " + spec);
+        IPAddress parsed;
+        try {
+            parsed = new IPAddressString(ipPart, LITERAL_NO_ZONE_PARAMS).toAddress().withoutPrefixLength();
+        } catch (AddressStringException | IncompatibleAddressException ex) {
+            throw new IllegalArgumentException("Invalid IP literal in TRUSTED_PROXY_CIDRS: " + spec, ex);
         }
-        int maxBits = raw.length * 8;
-        int prefix;
+        int maxBits = parsed.getBitCount();
+        int effectivePrefix;
         if (slash < 0) {
-            prefix = maxBits;
+            effectivePrefix = maxBits;
         } else {
-            String prefixPart = spec.substring(slash + 1).strip();
-            if (prefixPart.isEmpty() || !allDigits(prefixPart)) {
+            String prefixPart = trimHttpOws(spec.substring(slash + 1));
+            if (prefixPart.isEmpty()
+                    || prefixPart.length() > 3
+                    || !allAsciiDigits(prefixPart)
+                    || (prefixPart.length() > 1 && prefixPart.charAt(0) == '0')) {
                 throw new IllegalArgumentException("Invalid CIDR prefix in TRUSTED_PROXY_CIDRS: " + spec);
             }
-            try {
-                prefix = Integer.parseInt(prefixPart);
-            } catch (NumberFormatException ex) {
-                throw new IllegalArgumentException("Invalid CIDR prefix in TRUSTED_PROXY_CIDRS: " + spec, ex);
-            }
-            if (prefix < 0 || prefix > maxBits) {
+            effectivePrefix = Integer.parseInt(prefixPart);
+            if (effectivePrefix < 0 || effectivePrefix > maxBits) {
                 throw new IllegalArgumentException("CIDR prefix out of range in TRUSTED_PROXY_CIDRS: " + spec);
             }
         }
-        if (raw.length == 16 && isIpv4Mapped(raw) && prefix >= 96) {
-            return new CidrRule(Arrays.copyOfRange(raw, 12, 16), prefix - 96);
+        if (parsed.isIPv6()) {
+            IPv6Address hostIpv6 = parsed.toIPv6().getLower().withoutPrefixLength();
+            if (hostIpv6.isIPv4Mapped() && effectivePrefix >= 96) {
+                return hostIpv6.getEmbeddedIPv4Address()
+                        .withoutPrefixLength()
+                        .setPrefixLength(effectivePrefix - 96)
+                        .toPrefixBlock();
+            }
         }
-        return new CidrRule(raw, prefix);
+        return parsed.setPrefixLength(effectivePrefix).toPrefixBlock();
     }
 
-    static byte[] parseIpBytes(String raw, boolean allowZoneId) {
+    private static IPAddress parseIpAddress(String raw, boolean allowZoneId) {
         if (raw == null || raw.isEmpty()) {
             return null;
         }
-        String input = unwrapBrackets(raw);
-        if (input == null || input.isEmpty()) {
+        int start = 0;
+        int end = raw.length();
+        while (start < end && isHttpOws(raw.charAt(start))) {
+            start++;
+        }
+        while (end > start && isHttpOws(raw.charAt(end - 1))) {
+            end--;
+        }
+        if (start == end || end - start > MAX_IP_TOKEN_LENGTH) {
+            return null;
+        }
+        String stripped = raw.substring(start, end);
+        if (containsNonAscii(stripped)) {
+            return null;
+        }
+        String input = unwrapBrackets(stripped);
+        if (!isPrintableAsciiNoSpace(input)) {
             return null;
         }
         if (input.indexOf('%') >= 0) {
@@ -164,26 +202,31 @@ public final class TrustedProxyResolver {
             if (pct <= 0 || input.indexOf('%', pct + 1) >= 0) {
                 return null;
             }
-            String zone = input.substring(pct + 1);
-            if (!isValidZoneId(zone)) {
+            if (!isValidZoneId(input.substring(pct + 1))) {
                 return null;
             }
-            input = input.substring(0, pct);
         }
-        if (input.isEmpty() || input.length() > 45) {
+        IPAddress parsed;
+        try {
+            parsed = new IPAddressString(input, allowZoneId ? LITERAL_WITH_ZONE_PARAMS : LITERAL_NO_ZONE_PARAMS)
+                    .toAddress();
+        } catch (AddressStringException | IncompatibleAddressException ex) {
             return null;
         }
-        if (input.indexOf(':') >= 0) {
-            byte[] ipv6 = parseIpv6Raw(input);
-            if (ipv6 == null) {
-                return null;
+        if (parsed.isIPv6()) {
+            IPv6Address ipv6 = parsed.toIPv6();
+            if (ipv6.hasZone()) {
+                if (!allowZoneId || input.indexOf('%') <= 0 || !isValidZoneId(ipv6.getZone())) {
+                    return null;
+                }
+                ipv6 = ipv6.removeZone();
             }
-            if (isIpv4Mapped(ipv6)) {
-                return Arrays.copyOfRange(ipv6, 12, 16);
+            if (ipv6.isIPv4Mapped()) {
+                return ipv6.getEmbeddedIPv4Address().withoutPrefixLength();
             }
-            return ipv6;
+            return ipv6.withoutPrefixLength();
         }
-        return parseIpv4(input);
+        return parsed.withoutPrefixLength();
     }
 
     private static String unwrapBrackets(String addressLiteral) {
@@ -207,7 +250,7 @@ public final class TrustedProxyResolver {
     }
 
     private static boolean isValidZoneId(String zone) {
-        if (zone.isEmpty() || zone.length() > 32) {
+        if (zone == null || zone.isEmpty() || zone.length() > 32) {
             return false;
         }
         for (int i = 0; i < zone.length(); i++) {
@@ -215,7 +258,9 @@ public final class TrustedProxyResolver {
             boolean ok = (c >= '0' && c <= '9')
                     || (c >= 'a' && c <= 'z')
                     || (c >= 'A' && c <= 'Z')
-                    || c == '.' || c == '_' || c == '-';
+                    || c == '.'
+                    || c == '_'
+                    || c == '-';
             if (!ok) {
                 return false;
             }
@@ -223,138 +268,47 @@ public final class TrustedProxyResolver {
         return true;
     }
 
-    private static byte[] parseIpv4(String s) {
-        int len = s.length();
-        if (len < 7 || len > 15) {
-            return null;
-        }
-        byte[] out = new byte[4];
+    private static String trimHttpOws(String value) {
         int start = 0;
-        for (int octetIndex = 0; octetIndex < 4; octetIndex++) {
-            int dot = octetIndex < 3 ? s.indexOf('.', start) : len;
-            if (dot < 0 || (octetIndex == 3 && s.indexOf('.', start) >= 0)) {
-                return null;
-            }
-            int partLen = dot - start;
-            if (partLen < 1 || partLen > 3) {
-                return null;
-            }
-            char first = s.charAt(start);
-            if (first < '0' || first > '9') {
-                return null;
-            }
-            if (partLen > 1 && first == '0') {
-                return null;
-            }
-            int val = first - '0';
-            for (int i = start + 1; i < dot; i++) {
-                char ch = s.charAt(i);
-                if (ch < '0' || ch > '9') {
-                    return null;
-                }
-                val = val * 10 + (ch - '0');
-            }
-            if (val > 255) {
-                return null;
-            }
-            out[octetIndex] = (byte) val;
-            start = dot + 1;
+        int end = value.length();
+        while (start < end && isHttpOws(value.charAt(start))) {
+            start++;
         }
-        return out;
+        while (end > start && isHttpOws(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end);
     }
 
-    private static byte[] parseIpv6Raw(String ipv6Literal) {
-        if (ipv6Literal.length() < 2 || ipv6Literal.length() > 45) {
-            return null;
-        }
-        if ((ipv6Literal.startsWith(":") && !ipv6Literal.startsWith("::"))
-                || (ipv6Literal.endsWith(":") && !ipv6Literal.endsWith("::"))) {
-            return null;
-        }
-        int doubleColon = ipv6Literal.indexOf("::");
-        if (doubleColon >= 0 && ipv6Literal.indexOf("::", doubleColon + 2) >= 0) {
-            return null;
-        }
-        String leftStr = doubleColon >= 0 ? ipv6Literal.substring(0, doubleColon) : ipv6Literal;
-        String rightStr = doubleColon >= 0 ? ipv6Literal.substring(doubleColon + 2) : null;
-        String[] leftTokens = leftStr.isEmpty() ? new String[0] : leftStr.split(":", -1);
-        String[] rightTokens = (rightStr == null || rightStr.isEmpty()) ? new String[0] : rightStr.split(":", -1);
-
-        int[] hextets = new int[8];
-        int leftCount = parseIpv6Segment(leftTokens, doubleColon < 0, 8, hextets);
-        if (leftCount < 0) {
-            return null;
-        }
-        if (doubleColon < 0) {
-            return leftCount == 8 ? hextetsToBytes(hextets) : null;
-        }
-        int[] rightHextets = new int[8];
-        int rightCount = parseIpv6Segment(rightTokens, true, 7, rightHextets);
-        if (rightCount < 0 || leftCount + rightCount > 7) {
-            return null;
-        }
-        System.arraycopy(rightHextets, 0, hextets, 8 - rightCount, rightCount);
-        return hextetsToBytes(hextets);
+    private static boolean isHttpOws(char ch) {
+        return ch == ' ' || ch == '\t';
     }
 
-    private static int parseIpv6Segment(String[] tokens, boolean allowEmbeddedIpv4, int maxHextets, int[] target) {
-        int count = 0;
-        for (int i = 0; i < tokens.length; i++) {
-            String tok = tokens[i];
-            if (allowEmbeddedIpv4 && i == tokens.length - 1 && tok.indexOf('.') >= 0) {
-                byte[] v4 = parseIpv4(tok);
-                if (v4 == null || count + 2 > maxHextets) {
-                    return -1;
-                }
-                target[count++] = ((v4[0] & 0xFF) << 8) | (v4[1] & 0xFF);
-                target[count++] = ((v4[2] & 0xFF) << 8) | (v4[3] & 0xFF);
-            } else {
-                int h = parseHextet(tok);
-                if (h < 0 || count >= maxHextets) {
-                    return -1;
-                }
-                target[count++] = h;
+    private static boolean containsNonAscii(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) > 0x7F) {
+                return true;
             }
         }
-        return count;
+        return false;
     }
 
-    private static int parseHextet(String tok) {
-        if (tok.isEmpty() || tok.length() > 4) {
-            return -1;
+    private static boolean isPrintableAsciiNoSpace(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
         }
-        int value = 0;
-        for (int i = 0; i < tok.length(); i++) {
-            int digit = Character.digit(tok.charAt(i), 16);
-            if (digit < 0) {
-                return -1;
-            }
-            value = (value << 4) | digit;
-        }
-        return value;
-    }
-
-    private static byte[] hextetsToBytes(int[] hextets) {
-        byte[] out = new byte[16];
-        for (int i = 0; i < 8; i++) {
-            out[i * 2] = (byte) ((hextets[i] >>> 8) & 0xFF);
-            out[i * 2 + 1] = (byte) (hextets[i] & 0xFF);
-        }
-        return out;
-    }
-
-    private static boolean isIpv4Mapped(byte[] ipv6) {
-        for (int i = 0; i < 10; i++) {
-            if (ipv6[i] != 0) {
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch <= 0x20 || ch >= 0x7F) {
                 return false;
             }
         }
-        return ipv6[10] == (byte) 0xFF && ipv6[11] == (byte) 0xFF;
+        return true;
     }
 
-    private static boolean allDigits(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
+    private static boolean allAsciiDigits(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
             if (ch < '0' || ch > '9') {
                 return false;
             }
@@ -362,34 +316,55 @@ public final class TrustedProxyResolver {
         return true;
     }
 
-    private static String formatIp(byte[] bytes) {
-        try {
-            // InetAddress.getByAddress(byte[]) never triggers DNS resolution.
-            return InetAddress.getByAddress(bytes).getHostAddress();
-        } catch (UnknownHostException ex) {
-            throw new IllegalStateException("Unexpected IP byte array length: " + bytes.length, ex);
-        }
+    private static String formatIp(IPAddress address) {
+        return address.toCanonicalString();
     }
 
-    private record CidrRule(byte[] network, int prefixBits) {
-        boolean matches(byte[] candidate) {
-            if (candidate.length != network.length) {
-                return false;
-            }
-            int fullBytes = prefixBits / 8;
-            int remBits = prefixBits % 8;
-            for (int i = 0; i < fullBytes; i++) {
-                if (candidate[i] != network[i]) {
-                    return false;
-                }
-            }
-            if (remBits > 0) {
-                int mask = (0xFF << (8 - remBits)) & 0xFF;
-                if ((candidate[fullBytes] & mask) != (network[fullBytes] & mask)) {
-                    return false;
-                }
-            }
-            return true;
-        }
+    private static IPAddressStringParameters buildParams(boolean allowZone) {
+        IPAddressStringParameters.Builder builder = new IPAddressStringParameters.Builder()
+                .allowEmpty(false)
+                .setEmptyAsLoopback(false)
+                .allowSingleSegment(false)
+                .allowAll(false)
+                .allowPrefix(false)
+                .allowMask(false)
+                .allowPrefixOnly(false)
+                .allowWildcardedSeparator(false)
+                .setRangeOptions(AddressStringParameters.RangeParameters.NO_RANGE)
+                .allow_inet_aton(false);
+        configureStrictIpv4(builder.getIPv4AddressParametersBuilder());
+        IPv6AddressStringParameters.Builder ipv6Builder = builder.getIPv6AddressParametersBuilder()
+                .allowBase85(false)
+                .allowBinary(false)
+                .allowZone(allowZone)
+                .allowEmptyZone(false)
+                .allow_mixed_inet_aton(false)
+                .allowMixed(true)
+                .allowLeadingZeros(true)
+                .allowUnlimitedLeadingZeros(false)
+                .allowPrefixLengthLeadingZeros(false)
+                .allowPrefixesBeyondAddressSize(false)
+                .allowWildcardedSeparator(false)
+                .setRangeOptions(AddressStringParameters.RangeParameters.NO_RANGE);
+        configureStrictIpv4(ipv6Builder.getEmbeddedIPv4AddressParametersBuilder());
+        return builder.toParams();
+    }
+
+    private static void configureStrictIpv4(IPv4AddressStringParameters.Builder ipv4Builder) {
+        ipv4Builder
+                .allow_inet_aton(false)
+                .allow_inet_aton_hex(false)
+                .allow_inet_aton_octal(false)
+                .allow_inet_aton_leading_zeros(false)
+                .allow_inet_aton_joined_segments(false)
+                .allow_inet_aton_single_segment_mask(false)
+                .allow_inet_aton_extraneous_digits(false)
+                .allowBinary(false)
+                .allowLeadingZeros(false)
+                .allowUnlimitedLeadingZeros(false)
+                .allowPrefixLengthLeadingZeros(false)
+                .allowPrefixesBeyondAddressSize(false)
+                .allowWildcardedSeparator(false)
+                .setRangeOptions(AddressStringParameters.RangeParameters.NO_RANGE);
     }
 }
