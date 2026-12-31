@@ -48,20 +48,31 @@ public final class Crypto {
         return sha256Bytes(value.getBytes(StandardCharsets.UTF_8));
     }
     public static String password(String raw) {
+        validateStrongPassword(raw);
+        return hashValidatedPassword(raw);
+    }
+
+    /** 买家端密码策略：至少 8 位且非弱口令；8~11 位需同时包含至少两类字符（字母/数字/符号）。 */
+    public static String buyerPassword(String raw) {
+        validateBuyerPassword(raw);
+        return hashValidatedPassword(raw);
+    }
+
+    /** 平台/管理账号密码策略校验（纯 JDK，供 {@link SecurityAdapter} 复用以保持错误码 100% 一致）。 */
+    public static void validateStrongPassword(String raw) {
         Checks.text(raw, "PASSWORD", 200);
         BusinessException.require(raw.length() >= 12, GatewayErrorCode.PASSWORD_TOO_SHORT);
         BusinessException.require(!isWeakPassword(raw), GatewayErrorCode.PASSWORD_TOO_WEAK);
-        return hashValidatedPassword(raw);
     }
-    /** 买家端密码策略：至少 8 位且非弱口令；8~11 位需同时包含至少两类字符（字母/数字/符号）。 */
-    public static String buyerPassword(String raw) {
+
+    /** 买家端密码策略校验（纯 JDK，供 {@link SecurityAdapter} 复用以保持错误码 100% 一致）。 */
+    public static void validateBuyerPassword(String raw) {
         Checks.text(raw, "PASSWORD", 200);
         BusinessException.require(raw.length() >= 8, GatewayErrorCode.PASSWORD_TOO_SHORT);
         BusinessException.require(!isWeakPassword(raw), GatewayErrorCode.PASSWORD_TOO_WEAK);
         if (raw.length() < 12) {
             BusinessException.require(charClassCount(raw) >= 2, GatewayErrorCode.PASSWORD_TOO_WEAK);
         }
-        return hashValidatedPassword(raw);
     }
     private static String hashValidatedPassword(String raw) {
         byte[] salt = new byte[16];
@@ -138,6 +149,14 @@ public final class Crypto {
         }
     }
     public static boolean matches(String raw, String hash) {
+        return matchesLegacyPbkdf2(raw, hash);
+    }
+
+    /** 验证存量 {@code pbkdf2-sha256$<rounds>$<salt>$<derived>} 口令哈希（纯 JDK，保持灾备独立编译）。 */
+    public static boolean matchesLegacyPbkdf2(String raw, String hash) {
+        if (raw == null || hash == null) {
+            return false;
+        }
         try {
             String[] p = hash.split("\\$");
             if (p.length != 4 || !p[0].equals("pbkdf2-sha256"))

@@ -225,7 +225,8 @@ class ArchitectureTest {
                                             "org.springframework.stereotype..",
                                             "org.springframework.jdbc..",
                                             "org.springframework.transaction..",
-                                            "org.springframework.core.io..")))));
+                                            "org.springframework.core.io..",
+                                            "org.springframework.security.crypto..")))));
 
     @ArchTest
     static final ArchRule non_spring_packages_remain_pure_jdk = noClasses()

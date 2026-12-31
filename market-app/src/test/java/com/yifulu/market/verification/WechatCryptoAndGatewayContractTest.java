@@ -72,6 +72,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -157,21 +161,44 @@ class WechatCryptoAndGatewayContractTest {
     }
 
     private static Map<String, String> signedHeaders(Instant at, String nonce, String body) {
+        return signedHeaders(providerKey, "PUB_KEY_ID_TEST", at, nonce, body);
+    }
+
+    private static Map<String, String> signedHeaders(
+            KeyPair signingKey, String serial, Instant at, String nonce, String body) {
         String ts = Long.toString(at.getEpochSecond());
-        String sig = WechatV3Crypto.sign(providerKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n");
+        String sig = WechatV3Crypto.sign(signingKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n");
         return Map.of(
-                "wechatpay-serial", "PUB_KEY_ID_TEST",
+                "wechatpay-serial", serial,
                 "wechatpay-timestamp", ts,
                 "wechatpay-nonce", nonce,
                 "wechatpay-signature", sig);
     }
 
-    private static String encryptResource(String plaintext) throws Exception {
+    private static String encryptWithAad(String aad, String nonce, String plaintext) throws Exception {
         var cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(API_KEY.getBytes(StandardCharsets.UTF_8), "AES"),
-                new GCMParameterSpec(128, "123456789012".getBytes(StandardCharsets.UTF_8)));
-        cipher.updateAAD("transaction".getBytes(StandardCharsets.UTF_8));
+                new GCMParameterSpec(128, nonce.getBytes(StandardCharsets.UTF_8)));
+        cipher.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
         return Base64.getEncoder().encodeToString(cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String encryptResource(String plaintext) throws Exception {
+        return encryptWithAad("transaction", "123456789012", plaintext);
+    }
+
+    private static Map<String, Object> encryptedCertItem(
+            String serialNo, String effectiveTime, String expireTime, KeyPair certKey) throws Exception {
+        String certPem = pem("CERTIFICATE", selfSignedCertDer(certKey));
+        return Map.of(
+                "serial_no", serialNo,
+                "effective_time", effectiveTime,
+                "expire_time", expireTime,
+                "encrypt_certificate", Map.of(
+                        "algorithm", "AEAD_AES_256_GCM",
+                        "nonce", "certnonce123",
+                        "associated_data", "certificate",
+                        "ciphertext", encryptWithAad("certificate", "certnonce123", certPem)));
     }
 
     private static String notifyEnvelope(String eventType, Object fact) throws Exception {
@@ -747,5 +774,378 @@ class WechatCryptoAndGatewayContractTest {
             assertFalse(f.identity.deleteAccount(abnBuyer, f.key(), new AccountDeleteRequestDTO("DELETE"))
                     .enabled());
         }
+    }
+
+    @Test
+    void dynamicCertificatesAutoRefreshOnUnknownSerialForApiAndWebhookWithBootstrap(@TempDir Path dir)
+            throws Exception {
+        Path[] pems = writePemFiles(dir);
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair rotatedKey = generator.generateKeyPair();
+        KeyPair expiredKey = generator.generateKeyPair();
+        String rotatedSerial = "444F4864EA9B34415F75A8509B5A6B7C8D9E0F11";
+        String expiredSerial = "1111222233334444555566667777888899990000";
+
+        String certsBody = JSON.encode(Map.of("data", List.of(
+                encryptedCertItem(expiredSerial, "2025-01-01T00:00:00+08:00", "2026-01-01T00:00:00+08:00", expiredKey),
+                encryptedCertItem(rotatedSerial, "2026-01-01T00:00:00+08:00", "2031-01-01T00:00:00+08:00",
+                        rotatedKey))));
+
+        // 1) API 响应携带未知平台证书 serial -> 自动调用 GET /v3/certificates，自举用新解密证书反验响应并缓存
+        var certCalls = new AtomicInteger();
+        var apiGw = new WechatV3Gateway(
+                List.of(accountConfig("a_rot_api", "merchant", "payee", "DIRECT", pems[0], pems[1])),
+                Map.of("WX_KEY", API_KEY, "WECHAT_APP_ID", "wx-new"), JSON, FIXED_CLOCK,
+                (method, path, headers, body) -> {
+                    if ("GET".equals(method) && "/v3/certificates".equals(path)) {
+                        certCalls.incrementAndGet();
+                        assertTrue(headers.get("Authorization").contains("mchid=\"1900000001\""));
+                        // 用刚轮换的新证书自举签名 /v3/certificates 响应
+                        return new WechatPayWireResponse(200,
+                                signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "cert-bs", certsBody),
+                                certsBody);
+                    }
+                    String resp = JSON.encode(Map.of("prepay_id", "prepay_rotated_ok"));
+                    return new WechatPayWireResponse(200,
+                            signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "api-rot", resp), resp);
+                });
+
+        var prepay = apiGw.prepay(new WechatPayPort.PayRequest(
+                "merchant", "payee", "TRADE_ROT_1", 1000, "openid-test", "轮换证书预下单",
+                FIXED_CLOCK.instant().plusSeconds(1000)));
+        assertEquals("prepay_id=prepay_rotated_ok", prepay.packageValue());
+        assertEquals(1, certCalls.get(), "Unknown serial must trigger exactly one GET /v3/certificates refresh");
+
+        // 后续同一新证书签名的 Webhook 回调直接命中缓存，不再重复拉取 /v3/certificates
+        String notifyBody = notifyEnvelope("TRANSACTION.SUCCESS", samplePaymentFact("DIRECT"));
+        var notif = apiGw.notification(
+                "a_rot_api",
+                signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "wh-cached", notifyBody),
+                notifyBody);
+        assertEquals(1000L, notif.payment().totalCents());
+        assertEquals(1, certCalls.get(), "Cached rotated certificate must not trigger redundant /v3/certificates call");
+
+        // 已过期证书不应被安装到有效验签池
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> apiGw.notification(
+                "a_rot_api",
+                signedHeaders(expiredKey, expiredSerial, FIXED_CLOCK.instant(), "wh-exp", notifyBody),
+                notifyBody));
+
+        // 2) Webhook 回调首次遇到未知平台证书 serial -> 同样自动拉取 /v3/certificates 并验签通过
+        var webhookCertCalls = new AtomicInteger();
+        var webhookGw = new WechatV3Gateway(
+                List.of(accountConfig("a_rot_wh", "merchant", "payee", "DIRECT", pems[0], pems[1])),
+                Map.of("WX_KEY", API_KEY, "WECHAT_APP_ID", "wx-new"), JSON, FIXED_CLOCK,
+                (method, path, headers, body) -> {
+                    assertEquals("GET", method);
+                    assertEquals("/v3/certificates", path);
+                    webhookCertCalls.incrementAndGet();
+                    return new WechatPayWireResponse(200,
+                            signedHeaders(providerKey, "PUB_KEY_ID_TEST", FIXED_CLOCK.instant(), "wh-cert", certsBody),
+                            certsBody);
+                });
+        var whNotif = webhookGw.notification(
+                "a_rot_wh",
+                signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "wh-first", notifyBody),
+                notifyBody);
+        assertEquals(1000L, whNotif.payment().totalCents());
+        assertEquals(1, webhookCertCalls.get());
+    }
+
+    @Test
+    void dynamicCertificatesSingleflightAndCooldownBlockSpoofedSerialFlood(@TempDir Path dir) throws Exception {
+        Path[] pems = writePemFiles(dir);
+        var nowRef = new AtomicReference<>(Instant.parse("2026-11-15T00:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override
+            public ZoneOffset getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return nowRef.get();
+            }
+        };
+
+        String validCertsBody = JSON.encode(Map.of("data", List.of(
+                encryptedCertItem("REAL_CERT_SERIAL_01", "2026-01-01T00:00:00+08:00", "2031-01-01T00:00:00+08:00",
+                        providerKey))));
+        var certCalls = new AtomicInteger();
+        var gw = new WechatV3Gateway(
+                List.of(accountConfig("a_sf", "merchant", "payee", "DIRECT", pems[0], pems[1])),
+                Map.of("WX_KEY", API_KEY, "WECHAT_APP_ID", "wx-new"), JSON, mutableClock,
+                (method, path, headers, body) -> {
+                    assertEquals("GET", method);
+                    assertEquals("/v3/certificates", path);
+                    certCalls.incrementAndGet();
+                    try {
+                        Thread.sleep(40);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new WechatPayWireResponse(200,
+                            signedHeaders(providerKey, "PUB_KEY_ID_TEST", mutableClock.instant(), "sf", validCertsBody),
+                            validCertsBody);
+                });
+
+        String notifyBody = notifyEnvelope("TRANSACTION.SUCCESS", samplePaymentFact("DIRECT"));
+
+        // 1) 6 个并发线程同时使用伪造未知 serial 冲击回调 -> Singleflight 合并为 1 次 /v3/certificates 调用
+        int threads = 6;
+        var ready = new CountDownLatch(threads);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<String>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final String spoofSerial = "SPOOF_CONCURRENT_" + i;
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+                    BusinessException ex = assertThrows(BusinessException.class, () -> gw.notification(
+                            "a_sf",
+                            signedHeaders(providerKey, spoofSerial, mutableClock.instant(), "n" + spoofSerial,
+                                    notifyBody),
+                            notifyBody));
+                    return ex.code();
+                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            for (Future<String> future : futures) {
+                assertEquals("WECHAT_SIGNATURE_INVALID", future.get(5, TimeUnit.SECONDS));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, certCalls.get(), "Concurrent unknown serials must be collapsed by singleflight");
+
+        // 2) 冷却窗口（60s）内再次传入伪造 serial，绝不重复外呼 /v3/certificates
+        nowRef.set(nowRef.get().plusSeconds(30));
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.notification(
+                "a_sf",
+                signedHeaders(providerKey, "SPOOF_IN_COOLDOWN", mutableClock.instant(), "n-cool", notifyBody),
+                notifyBody));
+        assertEquals(1, certCalls.get(), "Cooldown window must block repeated /v3/certificates calls");
+
+        // 3) 静态微信支付公钥前缀 PUB_KEY_ID_* 未知时绝不触发 /v3/certificates
+        nowRef.set(nowRef.get().plusSeconds(65));
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.notification(
+                "a_sf",
+                signedHeaders(providerKey, "PUB_KEY_ID_UNKNOWN", mutableClock.instant(), "n-pub", notifyBody),
+                notifyBody));
+        assertEquals(1, certCalls.get(), "Unknown static PUB_KEY_ID_* must never call /v3/certificates");
+
+        // 4) 超过冷却窗口后的未知平台证书 serial 允许再次刷新 1 次
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.notification(
+                "a_sf",
+                signedHeaders(providerKey, "SPOOF_AFTER_COOLDOWN", mutableClock.instant(), "n-after", notifyBody),
+                notifyBody));
+        assertEquals(2, certCalls.get());
+    }
+
+    @Test
+    void non2xxUnsignedWaf403And429ThrowWechatHttpStatusWhileUnsigned404RemainsSignatureInvalid(@TempDir Path dir)
+            throws Exception {
+        Path[] pems = writePemFiles(dir);
+        var wireRef = new AtomicReference<WechatV3Gateway.Wire>();
+        var gw = new WechatV3Gateway(
+                List.of(accountConfig("a_http", "merchant", "payee", "DIRECT", pems[0], pems[1])),
+                Map.of("WX_KEY", API_KEY, "WECHAT_APP_ID", "wx-new"), JSON, FIXED_CLOCK,
+                (m, p, h, b) -> wireRef.get().send(m, p, h, b));
+
+        // 1) 无签名 WAF/Nginx 403 / 429 直接抛 WECHAT_HTTP_403 / WECHAT_HTTP_429，不再被误报为 WECHAT_SIGNATURE_INVALID
+        wireRef.set((m, p, h, b) -> new WechatPayWireResponse(403, Map.of("content-type", "text/html"),
+                "<html>403 Forbidden by WAF</html>"));
+        assertBizError("WECHAT_HTTP_403", () -> gw.query("merchant", "payee", "TRADE_WAF_403"));
+
+        wireRef.set((m, p, h, b) -> new WechatPayWireResponse(429, Map.of("retry-after", "5"),
+                "{\"code\":\"FREQUENCY_LIMITED\"}"));
+        assertBizError("WECHAT_HTTP_429", () -> gw.query("merchant", "payee", "TRADE_WAF_429"));
+
+        // 2) 带微信签名头的 403：验签通过后抛 WECHAT_HTTP_403；签名篡改则抛 WECHAT_SIGNATURE_INVALID
+        String errBody = "{\"code\":\"NO_AUTH\",\"message\":\"商户无权限\"}";
+        wireRef.set((m, p, h, b) -> new WechatPayWireResponse(403,
+                signedHeaders(FIXED_CLOCK.instant(), "s403", errBody), errBody));
+        assertBizError("WECHAT_HTTP_403", () -> gw.query("merchant", "payee", "TRADE_SIGNED_403"));
+
+        var tamperedHeaders = new HashMap<>(signedHeaders(FIXED_CLOCK.instant(), "s403-bad", errBody));
+        tamperedHeaders.put("wechatpay-signature", "INVALID_SIGNATURE_VALUE");
+        wireRef.set((m, p, h, b) -> new WechatPayWireResponse(403, tamperedHeaders, errBody));
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.query("merchant", "payee", "TRADE_TAMPERED_403"));
+
+        // 3) 无签名 404 死守安全红线：继续抛 WECHAT_SIGNATURE_INVALID（严禁冒充微信 ORDERNOTEXIST 触发放库）
+        wireRef.set((m, p, h, b) -> new WechatPayWireResponse(404, Map.of(),
+                "{\"code\":\"ORDERNOTEXIST\"}"));
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.query("merchant", "payee", "TRADE_UNSIGNED_404"));
+    }
+
+    @Test
+    void certificatesEndpoint404NeverThrowsBusinessWechatHttp404(@TempDir Path dir) throws Exception {
+        Path[] pems = writePemFiles(dir);
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair unknownKey = generator.generateKeyPair();
+        String unknownSerial = "UNKNOWN_CERT_404_SERIAL";
+        String queryResp = JSON.encode(samplePaymentFact("DIRECT"));
+
+        var gw = new WechatV3Gateway(
+                List.of(accountConfig("a_cert404", "merchant", "payee", "DIRECT", pems[0], pems[1])),
+                Map.of("WX_KEY", API_KEY, "WECHAT_APP_ID", "wx-new"), JSON, FIXED_CLOCK,
+                (method, path, headers, body) -> {
+                    if ("GET".equals(method) && "/v3/certificates".equals(path)) {
+                        return new WechatPayWireResponse(404, Map.of(), "{\"code\":\"RESOURCE_NOT_EXISTS\"}");
+                    }
+                    return new WechatPayWireResponse(200,
+                            signedHeaders(unknownKey, unknownSerial, FIXED_CLOCK.instant(), "q404", queryResp),
+                            queryResp);
+                });
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> gw.query("merchant", "payee", "TRADE_CERT_404"));
+        assertEquals("WECHAT_CERTIFICATES_HTTP_404", ex.code());
+        assertFalse("WECHAT_HTTP_404".equals(ex.code()),
+                "/v3/certificates 404 must NEVER throw business WECHAT_HTTP_404");
+    }
+
+    @Test
+    void concurrentLegitimateRotatedCallbacksWaitForInflightSingleflightAndAllSucceed(@TempDir Path dir)
+            throws Exception {
+        Path[] pems = writePemFiles(dir);
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair rotatedKey = generator.generateKeyPair();
+        String rotatedSerial = "REAL_CERT_SERIAL_01";
+        String certsBody = JSON.encode(Map.of("data", List.of(
+                encryptedCertItem(rotatedSerial, "2026-01-01T00:00:00+08:00", "2031-01-01T00:00:00+08:00",
+                        rotatedKey))));
+
+        var certCalls = new AtomicInteger();
+        var certRefreshInFlight = new CountDownLatch(1);
+        var releaseCertRefresh = new CountDownLatch(1);
+
+        var gw = new WechatV3Gateway(
+                List.of(accountConfig("a_sf_ok", "merchant", "payee", "DIRECT", pems[0], pems[1])),
+                Map.of("WX_KEY", API_KEY, "WECHAT_APP_ID", "wx-new"), JSON, FIXED_CLOCK,
+                (method, path, headers, body) -> {
+                    assertEquals("GET", method);
+                    assertEquals("/v3/certificates", path);
+                    certCalls.incrementAndGet();
+                    certRefreshInFlight.countDown();
+                    try {
+                        assertTrue(releaseCertRefresh.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                    return new WechatPayWireResponse(200,
+                            signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "sf-ok", certsBody),
+                            certsBody);
+                });
+
+        String notifyBody = notifyEnvelope("TRANSACTION.SUCCESS", samplePaymentFact("DIRECT"));
+        int totalThreads = 6;
+        var pool = Executors.newFixedThreadPool(totalThreads);
+        try {
+            List<Future<Long>> futures = new ArrayList<>();
+            // 1) T1 率先触发 /v3/certificates 并阻塞在途
+            futures.add(pool.submit(() -> gw.notification(
+                    "a_sf_ok",
+                    signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "ok-0", notifyBody),
+                    notifyBody).payment().totalCents()));
+            assertTrue(certRefreshInFlight.await(5, TimeUnit.SECONDS),
+                    "Leader thread must enter in-flight /v3/certificates fetch");
+
+            // 2) T2..T6 在 T1 网络阻塞期间到达，必须在 refreshLock 上等待 T1 安装新证书并全部验签成功
+            var followersLaunched = new CountDownLatch(totalThreads - 1);
+            for (int i = 1; i < totalThreads; i++) {
+                final String nonce = "ok-" + i;
+                futures.add(pool.submit(() -> {
+                    followersLaunched.countDown();
+                    return gw.notification(
+                            "a_sf_ok",
+                            signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), nonce, notifyBody),
+                            notifyBody).payment().totalCents();
+                }));
+            }
+            assertTrue(followersLaunched.await(5, TimeUnit.SECONDS));
+            Thread.sleep(40);
+            releaseCertRefresh.countDown();
+
+            for (Future<Long> future : futures) {
+                assertEquals(1000L, future.get(5, TimeUnit.SECONDS));
+            }
+        } finally {
+            releaseCertRefresh.countDown();
+            pool.shutdownNow();
+        }
+        assertEquals(1, certCalls.get(),
+                "6 concurrent legitimate rotated callbacks must share 1 /v3/certificates fetch and all pass");
+    }
+
+    @Test
+    void zeroIoPreValidationBlocksMissingHeadersProbesAndExpiredTimestampsBeforeCertificatesCall(@TempDir Path dir)
+            throws Exception {
+        Path[] pems = writePemFiles(dir);
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair rotatedKey = generator.generateKeyPair();
+        String rotatedSerial = "REAL_CERT_AFTER_PRECHECK";
+        String certsBody = JSON.encode(Map.of("data", List.of(
+                encryptedCertItem(rotatedSerial, "2026-01-01T00:00:00+08:00", "2031-01-01T00:00:00+08:00",
+                        rotatedKey))));
+
+        var certCalls = new AtomicInteger();
+        var gw = new WechatV3Gateway(
+                List.of(accountConfig("a_precheck", "merchant", "payee", "DIRECT", pems[0], pems[1])),
+                Map.of("WX_KEY", API_KEY, "WECHAT_APP_ID", "wx-new"), JSON, FIXED_CLOCK,
+                (method, path, headers, body) -> {
+                    certCalls.incrementAndGet();
+                    return new WechatPayWireResponse(200,
+                            signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "pc-ok", certsBody),
+                            certsBody);
+                });
+
+        String notifyBody = notifyEnvelope("TRANSACTION.SUCCESS", samplePaymentFact("DIRECT"));
+        String nowTs = Long.toString(FIXED_CLOCK.instant().getEpochSecond());
+
+        // 1) 缺失 signature / timestamp / nonce、超长 nonce、SIGNTEST 探针 -> 零外呼直接抛 WECHAT_SIGNATURE_INVALID
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.notification("a_precheck",
+                Map.of("wechatpay-serial", "DOS_SERIAL_1", "wechatpay-timestamp", nowTs, "wechatpay-nonce", "n1"),
+                notifyBody));
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.notification("a_precheck",
+                Map.of("wechatpay-serial", "DOS_SERIAL_2", "wechatpay-nonce", "n2", "wechatpay-signature", "sig"),
+                notifyBody));
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.notification("a_precheck",
+                Map.of("wechatpay-serial", "DOS_SERIAL_3", "wechatpay-timestamp", nowTs, "wechatpay-nonce",
+                        "x".repeat(129), "wechatpay-signature", "sig"),
+                notifyBody));
+        assertBizError("WECHAT_SIGNATURE_INVALID", () -> gw.notification("a_precheck",
+                Map.of("wechatpay-serial", "DOS_SERIAL_4", "wechatpay-timestamp", nowTs, "wechatpay-nonce", "n4",
+                        "wechatpay-signature", "WECHATPAY/SIGNTEST/probe"),
+                notifyBody));
+
+        // 2) 超过 ±300s 时间窗（过去/未来）-> 零外呼直接抛 WECHAT_TIMESTAMP_INVALID
+        assertBizError("WECHAT_TIMESTAMP_INVALID", () -> gw.notification("a_precheck",
+                signedHeaders(rotatedKey, "DOS_SERIAL_5", FIXED_CLOCK.instant().minusSeconds(301), "n5", notifyBody),
+                notifyBody));
+        assertBizError("WECHAT_TIMESTAMP_INVALID", () -> gw.notification("a_precheck",
+                signedHeaders(rotatedKey, "DOS_SERIAL_6", FIXED_CLOCK.instant().plusSeconds(301), "n6", notifyBody),
+                notifyBody));
+        assertEquals(0, certCalls.get(), "Zero-I/O pre-validation must never trigger /v3/certificates");
+
+        // 3) 冷却配额未被消耗，紧随其后的合法新证书回调立即可触发 1 次刷新并验签通过
+        var ok = gw.notification("a_precheck",
+                signedHeaders(rotatedKey, rotatedSerial, FIXED_CLOCK.instant(), "n-valid", notifyBody),
+                notifyBody);
+        assertEquals(1000L, ok.payment().totalCents());
+        assertEquals(1, certCalls.get());
     }
 }

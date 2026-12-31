@@ -45,17 +45,28 @@ public final class WechatV3Crypto {
         }
     }
 
+    public static X509Certificate loadX509Certificate(String pem) {
+        try {
+            Objects.requireNonNull(pem, "pem");
+            String certBlock = extractPemBlock(pem, BEGIN_CERTIFICATE, END_CERTIFICATE);
+            X509Certificate cert = PemUtil.loadX509FromString(certBlock);
+            PublicKey key = cert.getPublicKey();
+            if (!"RSA".equalsIgnoreCase(key.getAlgorithm())) {
+                throw new IllegalArgumentException("Expected RSA X.509 certificate public key");
+            }
+            return cert;
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Expected X509 RSA certificate", e);
+        }
+    }
+
     public static PublicKey publicKey(String pem) {
         try {
             Objects.requireNonNull(pem, "pem");
             if (pem.contains(BEGIN_CERTIFICATE)) {
-                String certBlock = extractPemBlock(pem, BEGIN_CERTIFICATE, END_CERTIFICATE);
-                X509Certificate cert = PemUtil.loadX509FromString(certBlock);
-                PublicKey key = cert.getPublicKey();
-                if (!"RSA".equalsIgnoreCase(key.getAlgorithm())) {
-                    throw new IllegalArgumentException("Expected RSA X.509 certificate public key");
-                }
-                return key;
+                return loadX509Certificate(pem).getPublicKey();
             }
             String keyBlock = extractPemBlock(pem, BEGIN_PUBLIC_KEY, END_PUBLIC_KEY);
             return PemUtil.loadPublicKeyFromString(keyBlock);
@@ -84,7 +95,7 @@ public final class WechatV3Crypto {
 
     public static void verify(Map<String, PublicKey> trusted, Map<String, String> h, String body, Clock clock) {
         try {
-            String serial = h.get("wechatpay-serial");
+            String serial = headerIgnoreCase(h, "wechatpay-serial");
             PublicKey key = serial == null ? null : trusted.get(serial);
             if (key == null) {
                 throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
@@ -101,7 +112,7 @@ public final class WechatV3Crypto {
     public static void verifyWithVerifiers(
             Map<String, RSAVerifier> verifiers, Map<String, String> h, String body, Clock clock) {
         try {
-            String serial = h.get("wechatpay-serial");
+            String serial = headerIgnoreCase(h, "wechatpay-serial");
             RSAVerifier verifier = serial == null ? null : verifiers.get(serial);
             if (verifier == null) {
                 throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
@@ -114,23 +125,70 @@ public final class WechatV3Crypto {
         }
     }
 
-    private static void verifyWithVerifier(
-            String serial, RSAVerifier verifier, Map<String, String> h, String body, Clock clock) {
-        String ts = h.get("wechatpay-timestamp");
-        String nonce = h.get("wechatpay-nonce");
-        String sig = h.get("wechatpay-signature");
-        if (ts == null || nonce == null || sig == null
-                || nonce.length() > 128 || sig.startsWith("WECHATPAY/SIGNTEST/")) {
+    /** 零 I/O 预检微信回调/应答签名头与 ±300s 时间窗；在触发任何 /v3/certificates 外呼前拦截缺头、探针与超窗请求。 */
+    static void preValidateSignatureHeaders(Map<String, String> h, String body, Clock clock) {
+        if (h == null || body == null) {
             throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
         }
-        long time = Long.parseLong(ts);
+        String serial = headerIgnoreCase(h, "wechatpay-serial");
+        String ts = headerIgnoreCase(h, "wechatpay-timestamp");
+        String nonce = headerIgnoreCase(h, "wechatpay-nonce");
+        String sig = headerIgnoreCase(h, "wechatpay-signature");
+        if (serial == null || serial.isBlank()
+                || ts == null || ts.isBlank()
+                || nonce == null || nonce.isBlank()
+                || sig == null || sig.isBlank()
+                || nonce.length() > 128
+                || sig.startsWith("WECHATPAY/SIGNTEST/")) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
+        long time;
+        try {
+            time = Long.parseLong(ts);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
         long now = clock.instant().getEpochSecond();
         if (time < now - 300 || time > now + 300) {
             throw new BusinessException(GatewayErrorCode.WECHAT_TIMESTAMP_INVALID);
         }
-        if (!verifier.verify(serial, ts + "\n" + nonce + "\n" + body + "\n", sig)) {
+    }
+
+    /** 使用指定序列号对应的 {@link RSAVerifier} 执行回调/应答验签（含 ±300s 时间戳与探针拦截）。 */
+    public static void verifyWithVerifier(
+            String serial, RSAVerifier verifier, Map<String, String> h, String body, Clock clock) {
+        try {
+            if (serial == null || serial.isBlank() || verifier == null) {
+                throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+            }
+            preValidateSignatureHeaders(h, body, clock);
+            String ts = headerIgnoreCase(h, "wechatpay-timestamp");
+            String nonce = headerIgnoreCase(h, "wechatpay-nonce");
+            String sig = headerIgnoreCase(h, "wechatpay-signature");
+            if (!verifier.verify(serial, ts + "\n" + nonce + "\n" + body + "\n", sig)) {
+                throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
             throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
         }
+    }
+
+    static String headerIgnoreCase(Map<String, String> headers, String lowerCaseName) {
+        if (headers == null || headers.isEmpty()) {
+            return null;
+        }
+        String direct = headers.get(lowerCaseName);
+        if (direct != null) {
+            return direct;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(lowerCaseName)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     public static String decrypt(String key, String nonce, String associated, String cipher) {

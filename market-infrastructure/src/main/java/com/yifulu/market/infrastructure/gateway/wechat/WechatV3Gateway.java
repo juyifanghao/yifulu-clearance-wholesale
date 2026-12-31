@@ -22,7 +22,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.cert.X509Certificate;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
@@ -32,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -44,6 +47,10 @@ import static com.yifulu.market.types.BusinessException.require;
  */
 public final class WechatV3Gateway implements WechatPayPort {
     private static final int MAX_WECHAT_RESPONSE_BYTES = 2_000_000;
+    private static final String CERTIFICATES_PATH = "/v3/certificates";
+    private static final String STATIC_PUBLIC_KEY_PREFIX = "PUB_KEY_ID_";
+    private static final Duration CERT_REFRESH_COOLDOWN = Duration.ofSeconds(60);
+    private static final Duration CERT_REFRESH_TTL = Duration.ofHours(12);
     private static final Pattern ACCOUNT_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_-]+");
     private static final Pattern DIGITS_PATTERN = Pattern.compile("[0-9]+");
     private static final Pattern PROVIDER_ORDER_NO_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -52,8 +59,61 @@ public final class WechatV3Gateway implements WechatPayPort {
     public interface Wire {
         WechatPayWireResponse send(String method, String path, Map<String, String> headers, String body);
     }
-    private record MerchantCredentials(WechatPayAccountConfig spec, RSASigner signer, WechatPay2Credential credential,
-            AeadAesCipher aeadCipher, Map<String, RSAVerifier> verifiers) {}
+
+    private record CachedVerifier(RSAVerifier verifier, Instant expireAt) {
+        boolean isStatic() {
+            return expireAt == null;
+        }
+
+        boolean isUsableAt(Instant now) {
+            return expireAt == null || now.isBefore(expireAt);
+        }
+    }
+
+    private static final class MerchantCredentials {
+        private final WechatPayAccountConfig spec;
+        private final RSASigner signer;
+        private final WechatPay2Credential credential;
+        private final AeadAesCipher aeadCipher;
+        private final ConcurrentHashMap<String, CachedVerifier> verifiers;
+        private final Object refreshLock = new Object();
+        private volatile boolean refreshInFlight;
+        private volatile Instant lastRefreshAttemptAt;
+        private volatile Instant lastRefreshSuccessAt;
+
+        MerchantCredentials(
+                WechatPayAccountConfig spec,
+                RSASigner signer,
+                WechatPay2Credential credential,
+                AeadAesCipher aeadCipher,
+                ConcurrentHashMap<String, CachedVerifier> verifiers) {
+            this.spec = spec;
+            this.signer = signer;
+            this.credential = credential;
+            this.aeadCipher = aeadCipher;
+            this.verifiers = verifiers;
+        }
+
+        WechatPayAccountConfig spec() {
+            return spec;
+        }
+
+        RSASigner signer() {
+            return signer;
+        }
+
+        WechatPay2Credential credential() {
+            return credential;
+        }
+
+        AeadAesCipher aeadCipher() {
+            return aeadCipher;
+        }
+
+        ConcurrentHashMap<String, CachedVerifier> verifiers() {
+            return verifiers;
+        }
+    }
     private final Map<String, MerchantCredentials> accounts = new HashMap<>();
     private final Map<String, MerchantCredentials> accountsByParty = new HashMap<>();
     private final Codec codec;
@@ -95,11 +155,10 @@ public final class WechatV3Gateway implements WechatPayPort {
             require(apiKeyBytes != null && apiKeyBytes.length == 32,
                     PaymentErrorCode.WECHAT_API_KEY_NOT_CONFIGURED);
             try {
-                var verifiers = new HashMap<String, RSAVerifier>();
-                // shortcut: static PEM public-key file loading without background /v3/certificates rotation; adopt wechatpay-java RSAAutoCertificateConfig/NotificationParser when WeChat platform certificate rotation or multi-merchant onboarding is enabled (Wave 2 W2-C).
+                var verifiers = new ConcurrentHashMap<String, CachedVerifier>();
                 for (var e : accountConfig.trustedPublicKeyFiles().entrySet()) {
                     PublicKey pubKey = WechatV3Crypto.publicKey(Files.readString(Path.of(e.getValue())));
-                    verifiers.put(e.getKey(), new RSAVerifier(pubKey, e.getKey()));
+                    verifiers.put(e.getKey(), new CachedVerifier(new RSAVerifier(pubKey, e.getKey()), null));
                 }
                 require(!verifiers.isEmpty(), PaymentErrorCode.WECHAT_PUBLIC_KEY_NOT_CONFIGURED);
                 PrivateKey privateKey = WechatV3Crypto
@@ -108,7 +167,7 @@ public final class WechatV3Gateway implements WechatPayPort {
                 WechatPay2Credential credential = new WechatPay2Credential(accountConfig.mchId(), signer);
                 AeadAesCipher aeadCipher = new AeadAesCipher(apiKeyBytes);
                 MerchantCredentials credentials = new MerchantCredentials(accountConfig, signer, credential,
-                        aeadCipher, Map.copyOf(verifiers));
+                        aeadCipher, verifiers);
                 String partyKey = partyKey(accountConfig.merchantId(), accountConfig.payeeRef());
                 require(accounts.putIfAbsent(accountConfig.key(), credentials) == null
                         && parties.add(partyKey),
@@ -224,12 +283,173 @@ public final class WechatV3Gateway implements WechatPayPort {
                 Map.of("Authorization", auth, "Accept", "application/json",
                         "Content-Type", "application/json", "User-Agent", "YifuluMarket/2.0"),
                 body);
-        if (response.status() >= 500)
+        if (response.status() >= 500) {
             throw new BusinessException("WECHAT_HTTP_" + response.status());
-        WechatV3Crypto.verifyWithVerifiers(credentials.verifiers(), response.headers(), response.body(), clock);
-        if (response.status() < 200 || response.status() >= 300)
+        }
+        if (response.status() < 200 || response.status() >= 300) {
+            // 非 2xx 响应：
+            // 1) 含微信签名头（如微信返回的 404 ORDERNOTEXIST / 403 / 429）正常走动态证书验签后再抛 WECHAT_HTTP_<status>；
+            // 2) 无签名头的 404 仍必须走验签抛 WECHAT_SIGNATURE_INVALID（严防伪造未签名 404 触发关单释放预占库存）；
+            // 3) 无签名头的其他 4xx（如 WAF / Nginx 网关拦截的 403 / 429 / 400 / 401）直接抛 WECHAT_HTTP_<status>，避免掩盖真实错误。
+            if (hasSignatureHeader(response.headers()) || response.status() == 404) {
+                verifyWithDynamicCertificates(credentials, response.headers(), response.body());
+            }
             throw new BusinessException("WECHAT_HTTP_" + response.status());
+        }
+        verifyWithDynamicCertificates(credentials, response.headers(), response.body());
         return response.body().isBlank() ? Map.of() : map(codec.parse(response.body()));
+    }
+
+    private static boolean hasSignatureHeader(Map<String, String> headers) {
+        String sig = WechatV3Crypto.headerIgnoreCase(headers, "wechatpay-signature");
+        return sig != null && !sig.isBlank();
+    }
+
+    private void verifyWithDynamicCertificates(
+            MerchantCredentials credentials, Map<String, String> headers, String body) {
+        // 先执行零 I/O 签名头与 ±300s 时间窗预检，杜绝缺失头/探针/过期请求触发 /v3/certificates 外呼或消耗 60s 冷却配额。
+        WechatV3Crypto.preValidateSignatureHeaders(headers, body, clock);
+        String serial = WechatV3Crypto.headerIgnoreCase(headers, "wechatpay-serial");
+        Instant now = clock.instant();
+        CachedVerifier cached = credentials.verifiers().get(serial);
+        if (cached == null || !cached.isUsableAt(now)) {
+            refreshCertificatesIfNeeded(credentials, serial, false);
+            now = clock.instant();
+            cached = credentials.verifiers().get(serial);
+        } else if (!cached.isStatic() && isRefreshTtlElapsed(credentials, now)) {
+            refreshCertificatesIfNeeded(credentials, serial, true);
+            now = clock.instant();
+            CachedVerifier refreshed = credentials.verifiers().get(serial);
+            if (refreshed != null && refreshed.isUsableAt(now)) {
+                cached = refreshed;
+            }
+        }
+        if (cached == null || !cached.isUsableAt(now)) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
+        WechatV3Crypto.verifyWithVerifier(serial, cached.verifier(), headers, body, clock);
+    }
+
+    private void refreshCertificatesIfNeeded(
+            MerchantCredentials credentials, String requiredSerial, boolean proactiveTtlRefresh) {
+        if (!proactiveTtlRefresh
+                && (requiredSerial == null
+                        || requiredSerial.isBlank()
+                        || requiredSerial.startsWith(STATIC_PUBLIC_KEY_PREFIX))) {
+            return;
+        }
+        Instant now = clock.instant();
+        // 仅在无在途刷新时才走锁外冷却快退；若有线程正在拉取 /v3/certificates，后续合法并发线程必须进入 refreshLock 等待证书安装完毕。
+        if (!credentials.refreshInFlight && isWithinCooldown(credentials, now)) {
+            return;
+        }
+        synchronized (credentials.refreshLock) {
+            now = clock.instant();
+            if (!proactiveTtlRefresh && hasUsableVerifier(credentials, requiredSerial, now)) {
+                return;
+            }
+            if (proactiveTtlRefresh && !isRefreshTtlElapsed(credentials, now)) {
+                return;
+            }
+            if (isWithinCooldown(credentials, now)) {
+                return;
+            }
+            credentials.refreshInFlight = true;
+            try {
+                fetchAndInstallCertificates(credentials, now);
+            } catch (BusinessException e) {
+                if (!proactiveTtlRefresh) {
+                    throw e;
+                }
+            } finally {
+                credentials.lastRefreshAttemptAt = clock.instant();
+                credentials.refreshInFlight = false;
+            }
+        }
+    }
+
+    private void fetchAndInstallCertificates(MerchantCredentials credentials, Instant now) {
+        String auth = credentials.credential().getAuthorization(
+                URI.create("https://api.mch.weixin.qq.com" + CERTIFICATES_PATH), "GET", "");
+        WechatPayWireResponse response = wire.send("GET", CERTIFICATES_PATH,
+                Map.of("Authorization", auth, "Accept", "application/json",
+                        "Content-Type", "application/json", "User-Agent", "YifuluMarket/2.0"),
+                "");
+        if (response.status() != 200) {
+            // 严禁复用业务异常码 WECHAT_HTTP_404，防止上浮至 WechatPaymentCases 被误判为已验签 ORDERNOTEXIST 触发关单放库或重复退款。
+            throw new BusinessException("WECHAT_CERTIFICATES_HTTP_" + response.status());
+        }
+        if (response.body() == null || response.body().isBlank()) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_INVALID);
+        }
+        Map<String, Object> parsed = map(codec.parse(response.body()));
+        Object rawData = parsed.get("data");
+        require(rawData instanceof List<?>, GatewayErrorCode.WECHAT_RESPONSE_INVALID);
+        var candidates = new LinkedHashMap<String, CachedVerifier>();
+        for (Object item : (List<?>) rawData) {
+            Map<String, Object> certEntry = map(item);
+            String serialNo = string(certEntry, "serial_no");
+            Instant effectiveTime = parseWechatTime(string(certEntry, "effective_time"));
+            Instant expireTime = parseWechatTime(string(certEntry, "expire_time"));
+            Map<String, Object> encrypted = map(certEntry.get("encrypt_certificate"));
+            require("AEAD_AES_256_GCM".equals(encrypted.get("algorithm")),
+                    GatewayErrorCode.WECHAT_ALGORITHM_UNSUPPORTED);
+            String certPem = WechatV3Crypto.decrypt(
+                    credentials.aeadCipher(),
+                    string(encrypted, "nonce"),
+                    optionalString(encrypted, "associated_data"),
+                    string(encrypted, "ciphertext"));
+            X509Certificate cert;
+            try {
+                cert = WechatV3Crypto.loadX509Certificate(certPem);
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_INVALID);
+            }
+            Instant certNotBefore = cert.getNotBefore().toInstant();
+            Instant certNotAfter = cert.getNotAfter().toInstant();
+            Instant effectiveStart = effectiveTime.isAfter(certNotBefore) ? effectiveTime : certNotBefore;
+            Instant effectiveEnd = expireTime.isBefore(certNotAfter) ? expireTime : certNotAfter;
+            if (!now.isBefore(effectiveStart) && now.isBefore(effectiveEnd)) {
+                candidates.put(serialNo,
+                        new CachedVerifier(new RSAVerifier(cert.getPublicKey(), serialNo), effectiveEnd));
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
+        // 自举防循环验签：优先用已有有效验签器验签；若存量证书均未知/已过期，则用刚通过 APIv3Key AEAD 解密出的有效新证书反验本次 /v3/certificates 响应签名。
+        String respSerial = WechatV3Crypto.headerIgnoreCase(response.headers(), "wechatpay-serial");
+        CachedVerifier respVerifier = respSerial == null ? null : credentials.verifiers().get(respSerial);
+        if (respVerifier == null || !respVerifier.isUsableAt(now)) {
+            respVerifier = respSerial == null ? null : candidates.get(respSerial);
+        }
+        if (respVerifier == null || !respVerifier.isUsableAt(now)) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
+        WechatV3Crypto.verifyWithVerifier(respSerial, respVerifier.verifier(), response.headers(), response.body(),
+                clock);
+        credentials.verifiers().entrySet().removeIf(entry -> !entry.getValue().isStatic()
+                && !entry.getValue().isUsableAt(now));
+        credentials.verifiers().putAll(candidates);
+        credentials.lastRefreshSuccessAt = now;
+    }
+
+    private static boolean hasUsableVerifier(MerchantCredentials credentials, String serial, Instant now) {
+        if (serial == null || serial.isBlank()) {
+            return false;
+        }
+        CachedVerifier existing = credentials.verifiers().get(serial);
+        return existing != null && existing.isUsableAt(now);
+    }
+
+    private static boolean isWithinCooldown(MerchantCredentials credentials, Instant now) {
+        Instant lastAttempt = credentials.lastRefreshAttemptAt;
+        return lastAttempt != null && now.isBefore(lastAttempt.plus(CERT_REFRESH_COOLDOWN));
+    }
+
+    private static boolean isRefreshTtlElapsed(MerchantCredentials credentials, Instant now) {
+        Instant lastSuccess = credentials.lastRefreshSuccessAt;
+        return lastSuccess == null || !now.isBefore(lastSuccess.plus(CERT_REFRESH_TTL));
     }
     public Prepay prepay(PayRequest request) {
         var credentials = account(request.merchantId(), request.payeeRef());
@@ -300,7 +520,7 @@ public final class WechatV3Gateway implements WechatPayPort {
     public Notification notification(String key, Map<String, String> headers, String body) {
         var credentials = accounts.get(key);
         require(credentials != null, PaymentErrorCode.WECHAT_ACCOUNT_NOT_CONFIGURED);
-        WechatV3Crypto.verifyWithVerifiers(credentials.verifiers(), headers, body, clock);
+        verifyWithDynamicCertificates(credentials, headers, body);
         var envelope = map(codec.parse(body));
         String event = string(envelope, "event_type"), id = string(envelope, "id");
         var resource = map(envelope.get("resource"));
