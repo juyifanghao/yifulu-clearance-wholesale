@@ -2,15 +2,15 @@
 
 GitHub 仓库：[juyifanghao/yifulu-clearance-wholesale](https://github.com/juyifanghao/yifulu-clearance-wholesale)
 
-聚方好货独立交易平台面向**企业尾货清仓与 B2B 批发市场**（运营主体：江西聚方好智能科技有限公司；普通个人与企业买家均可购买，不依赖阿里 1688 API），采用**后端七模块单向 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` 全分域 XML / MySQL 8.0+ `44` 表关系基线 `V1–V11`）+ Web 双宿主物理隔离 SPA（React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` / `@base-ui/react 1.9.0`）+ 17 页旗舰版原生微信小程序（`tdesign-miniprogram@1.9.4`，5 主 Tab + 3 分包）**统一架构。
+聚方好货独立交易平台面向**企业尾货清仓与 B2B 批发市场**（运营主体：江西聚方好智能科技有限公司；普通个人与企业买家均可购买，不依赖阿里 1688 API），采用**后端七模块单向 DDD（Spring Boot `3.5.16` / JDK 17 / MyBatis `3.0.4` 全分域 XML / MySQL 8.0+ `44` 表关系基线 `V1–V12`）+ Web 双宿主物理隔离 SPA（React `19.3.1` / Vite `8.3.8` / TypeScript `7.0.2` / Antd `6.7.3` / Tailwind `4.3.5` / `@base-ui/react 1.9.0`）+ 17 页旗舰版原生微信小程序（`tdesign-miniprogram@1.9.4`，5 主 Tab + 3 分包）**统一架构。
 
-> **诚实边界与当前工程状态（2026-12-29，对齐 `main @ 618ad136` / `#835`）**：一、二期核心交易能力（`V1–V11`）、P0 上线硬阻断 `#723`（`c66d1ed0`）、全栈止血（`#775`–`#807`）、全仓微文案脱水（`#809`）、PC 商城与小程序两轮大精修（`#812`–`#822`，其中 `#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮）及架构瘦身与分布式加固（`#823`–`#835`：技术债台账、批量导品覆盖索引点查、CSV RFC-4180+GB18030、Redisson 微信凭证共享与分布式限流、千行模块拆分、全仓 41 份 MyBatis 标准 XML 归零 `*SqlProvider`/注解 SQL、双端共享核心规则同源生成、双契约单次解码快路径、并行测试限流规范）已合入 `main`；阿里云单机生产环境（`https://mall.juyifanghao.com`，`LIVE_MODE=true`）已上线，**已在生产环境完成真机微信小程序 `0.01 元` 实付 + 腾讯回调验签 + 财务双人复核原路退款（`live / real funds`）以及生产加密备份与隔离库恢复演练**，小程序 `v1.0.3` 已上传微信后台（`wxf04b0b4fd86b4a1c`）。**当前剩余开业前置边界**：① 待管局「小程序 ICP 备案」审核通过后提交微信官方发版审核；② 待老板书面签收 D1–D9 与消保条款，并录入首批真实可售批发商品（营业执照未增项「旧货销售」前首期仅开自营批发）；③ 商户号 PC `Native` 扫码付产品权限待按需在微信商户后台点开，第三方真实物流网关按计划后置至 v1.1。仓库无任何内置真实商户密钥或默认管理员密码。
+> **诚实边界与当前工程状态（2026-12-31，对齐 `main @ 2b77ec87` / `#854`）**：一、二期核心交易能力（`V1–V12`）、P0 上线硬阻断 `#723`（`c66d1ed0`）、全栈止血（`#775`–`#807`）、全仓微文案脱水（`#809`）、PC 商城与小程序两轮大精修（`#812`–`#822`，其中 `#813` 已从小程序 UI 移除收费 `open-type="getPhoneNumber"` 按钮）、架构瘦身与分布式加固（`#823`–`#835`）、全栈零资源性能优化（`#840`–`#850`：含 `V12` 虚拟列与覆盖索引、MyBatis 预编译 Record 映射、Caffeine+Redisson L1/L2 两级缓存及 Pub/Sub 异步失效总线）、高危依赖修复（`#851` `ws 8.23.4`）以及外层手写纯 JDK 组件工业库收口（`#852`–`#854`：`ExplainJsonParser` → Jackson、`StructuredJsonLogger` → `LogRedactor`、`LocalBlobStore` JUL 归零、`RestoreIntegrityVerifier` → `JSqlParser 5.4` + Jackson、`TrustedProxyResolver` → `seancfoley:ipaddress 5.6.2`、`LruRateLimiter` → `Bucket4j 8.24.0` + `Caffeine`）均已合入 `main`；阿里云单机生产环境（`https://mall.juyifanghao.com`，`LIVE_MODE=true`）已上线，**已在生产环境完成真机微信小程序 `0.01 元` 实付 + 腾讯回调验签 + 财务双人复核原路退款（`live / real funds`）以及生产加密备份与隔离库恢复演练**，小程序 `v1.0.3` 已上传微信后台（`wxf04b0b4fd86b4a1c`）。**当前剩余开业前置边界**：① 待管局「小程序 ICP 备案」审核通过后提交微信官方发版审核；② 待老板书面签收 D1–D9 与消保条款，并录入首批真实可售批发商品（营业执照未增项「旧货销售」前首期仅开自营批发）；③ 商户号 PC `Native` 扫码付产品权限待按需在微信商户后台点开，第三方真实物流网关按计划后置至 v1.1。仓库无任何内置真实商户密钥或默认管理员密码。
 
 ---
 
 ## 1. 核心架构实测指标（对齐当前源码）
 
-- **数据库透明基线**：唯一生产存储 `STORE_BACKEND=mysql-v2`，全库共 **44 张业务表**（`db/migration-v2/V1__baseline.sql` 建 42 表，`V8` 新增云端地址簿/收藏 2 表，`V2–V7` 及 `V9–V11` 零新增表增量演进，共 11 份迁移脚本 SHA-256 锁定于 [db/migration.lock.json](db/migration.lock.json)）；全链路金额 `BIGINT` 分为单位零浮点；应用层 AES-256-GCM 精准收敛至 3 类强敏感字段（**7 表 7 列**：`trade_order.phone_enc`、`fulfillment_dispatch.phone_enc`、`buyer_address.phone_enc`、`user_account.phone_enc`、`invoice_profile.bank_account_enc`、`invoice_request.bank_account_enc`、`shipment.pickup_code_enc`）；门店自提 8 位码通过 `shipment.pickup_code_hash` 复合索引 O(1) 核销。
+- **数据库透明基线**：唯一生产存储 `STORE_BACKEND=mysql-v2`，全库共 **44 张业务表**（`db/migration-v2/V1__baseline.sql` 建 42 表，`V8` 新增云端地址簿/收藏 2 表，`V2–V7` 及 `V9–V12` 零新增表增量演进，共 12 份迁移脚本 SHA-256 锁定于 [db/migration.lock.json](db/migration.lock.json)）；全链路金额 `BIGINT` 分为单位零浮点；应用层 AES-256-GCM 精准收敛至 3 类强敏感字段（**7 表 7 列**：`trade_order.phone_enc`、`fulfillment_dispatch.phone_enc`、`buyer_address.phone_enc`、`user_account.phone_enc`、`invoice_profile.bank_account_enc`、`invoice_request.bank_account_enc`、`shipment.pickup_code_enc`）；门店自提 8 位码通过 `shipment.pickup_code_hash` 复合索引 O(1) 核销。
 - **HTTP 与写命令契约**：[docs/api/openapi.json](docs/api/openapi.json)（OpenAPI `3.0.3`）自动导出 **88 个写命令 / 138 条 HTTP 路径 / 248 个 Schema**（与 [docs/api/command-registry.json](docs/api/command-registry.json) 保持零漂移），由 `market-trigger/http/` 下 **18 个原生 `@RestController`** 与 `GlobalApiExceptionHandler` 直接承接；`market-trigger/job/` 收口 **5 个调度组件**（4 个 `@Scheduled` 索引化定时任务 + `SchedulerHeartbeat` + 分布式租约围栏）。
 - **三端前端统一架构**：
   - `clients/admin-web`（`react@19.3.1`、`vite@8.3.8`、`typescript@7.0.2`、`react-router-dom@7.18.7`、`@tanstack/react-query@5.108.7`、`antd@6.7.3`、`@base-ui/react@1.9.0`、`tailwindcss@4.3.5`、`vitest@5.1.2`、`oxlint@1.94.0`、`lucide-react@1.89.0`）：顶层物理拆分 **`StorefrontHost`**（PC 免登录买家商城 `/`，纯 Tailwind v4 + Base UI，首屏 **0 KB `antd`**；已支持云端地址簿/收藏、单次 `checkout-context` 与微信 Native 扫码支付代码能力）与 **`ConsoleHost`**（Antd v6 双主题隔离：平台治理财务 `#platform` 飞书蓝 `#2563eb`、商家 `#merchant` / 代发供应商 `#supplier` 千牛橙 `#ff5000`），全面对接 OpenAPI 自动生成强类型客户端；
@@ -26,15 +26,15 @@ GitHub 仓库：[juyifanghao/yifulu-clearance-wholesale](https://github.com/juyi
 market-types             纯 JDK：11 个基础原语（ErrorCode 体系、Checks、Codec、OmitIfEmpty、OmitIfNull、DatabaseRetryableConflict）
 market-api               10 业务子域 + common 共 210 个源文件（含 204 个扁平 record DTO + Jakarta 校验）
 market-domain            纯 JDK 零框架/零时钟/零 I/O：14 子域 208 个 Java 文件，不可变聚合、策略与 Port 接口
-market-case              仅依赖 spring-context + spring-tx：11 业务子域 + shared 共 84 个源文件 / 42 个 @Service、显式鉴权与声明式切面
+market-case              仅依赖 spring-context + spring-tx：11 业务子域 + shared 共 85 个源文件 / 43 个 @Service、显式鉴权与声明式切面
                          （@Transactional / @RetryOnDeadlock / @IdempotentCommand）
 market-infrastructure    按子域拆分的强类型 MyBatis 仓储（41 份标准分域 XML，0 SqlProvider / 0 注解 SQL；6 大子表真 Diff 更新）+
                          catalog/operations 真 CQRS SQL 投影 + mybatis/pii 在线轮换 + mybatis/tx 事务工作单元 +
-                         StrictJacksonJsonCodec + ObjectStorageAccessPort (S3 公私分桶) + wechatpay-java
-market-trigger           18 个原生 Spring MVC @RestController + ApiRequestPreflightFilter +
-                         GlobalApiExceptionHandler + 5 个 trigger/job 定时调度组件
-market-app               Spring Boot 3.5.16 唯一运行宿主（MarketApplication）、分层 DI、Flyway (V1–V11)、CSP 守卫与
-                         MarketCacheConfig（REDIS_ENABLED=true 时托管只读目录缓存 / 微信 stable_token / 分布式限流 Lua 三类 Redisson Fail-Open 能力）
+                         StrictJacksonJsonCodec + JSqlParser 5.4 灾备 DDL AST 校验 + LogRedactor + ObjectStorageAccessPort (S3 公私分桶) + wechatpay-java
+market-trigger           18 个原生 Spring MVC @RestController + ApiRequestPreflightFilter（ipaddress 5.6.2 代理 IP 解析 +
+                         Bucket4j 8.24.0 / Caffeine 限流器）+ GlobalApiExceptionHandler + 5 个 trigger/job 定时调度组件
+market-app               Spring Boot 3.5.16 唯一运行宿主（MarketApplication）、分层 DI、Flyway (V1–V12)、CSP 守卫与
+                         MarketCacheConfig（Caffeine 本地缓存；REDIS_ENABLED=true 时托管 L1+L2 两级目录缓存与 Pub/Sub 失效 / 微信 stable_token / 分布式限流 Lua 三类 Redisson Fail-Open 能力）
 clients/admin-web        React 19 双宿主 SPA（StorefrontHost 首屏零 antd + ConsoleHost 双主题 Antd v6，96 个测试文件：78 Vitest + 18 Node）
 clients/mini-program     原生微信小程序买家端（17 页旗舰版：TDesign + 5 主 Tab + 3 分包，v1.0.3 已上传；共享领域规则由 Web TS 单一源生成）
 clients/*/generated      OpenAPI / 共享领域规则自动生成的强类型客户端与契约（禁止手工编辑）
@@ -95,8 +95,8 @@ node clients/admin-web/e2e/run-golden-e2e.mjs --simulate
 
 | 文档 | 职责 |
 |---|---|
-| **[七模块 DDD 全景架构](docs/architecture/01-ddd-7module-architecture.md)** | 七模块依赖边界与 39 条 ArchUnit 规则、44 表透明基线（`V1–V11` 演进）与 ER、真 CQRS 投影与六大子表真 Diff、7 项 P0/P1 防线、双宿主前端与 17 页小程序架构 |
-| **[数据库迁移基线说明](db/migration-v2/README.md)** | `STORE_BACKEND=mysql-v2` 唯一 44 表设计原则、`V1–V11` 增量脚本明细与 SHA-256 锁校验 |
+| **[七模块 DDD 全景架构](docs/architecture/01-ddd-7module-architecture.md)** | 七模块依赖边界与 39 条 ArchUnit 规则、44 表透明基线（`V1–V12` 演进）与 ER、真 CQRS 投影与六大子表真 Diff、7 项 P0/P1 防线、双宿主前端与 17 页小程序架构 |
+| **[数据库迁移基线说明](db/migration-v2/README.md)** | `STORE_BACKEND=mysql-v2` 唯一 44 表设计原则、`V1–V12` 增量脚本明细与 SHA-256 锁校验 |
 | **[OpenAPI 与契约说明](docs/api/README.md)** | 88 个写命令与 138 条 HTTP 路径速览、协议约束、OpenAPI 导出与客户端契约同步入口 |
 | **[本地开发与三层测试金字塔](docs/development/01-local-dev-and-testing.md)** | 工具链要求、一键启动与 `compose.yaml`、三层测试金字塔实操命令、OpenAPI 导出与客户端强类型同步、Git Worktree 协作规范 |
 | **[生产部署与运维手册](docs/operations/01-production-deployment-and-runbook.md)** | 唯一生产 `Dockerfile` 与 `compose.prod.yaml`、生产环境变量与 3 类 PII 轮换、OSS 公私分桶与 CSP 策略、5 个后台任务运维、备份恢复与外部待验收清单 |
