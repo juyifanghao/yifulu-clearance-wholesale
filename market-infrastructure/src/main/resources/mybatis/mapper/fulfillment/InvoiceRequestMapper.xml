@@ -141,7 +141,7 @@
     <select id="selectByMerchantAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
         SELECT
         <include refid="InvoiceRequestColumns"/>
-        FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
+        FROM invoice_request FORCE INDEX (ix_invoice_request_merchant_created)
         WHERE merchant_id = #{merchantId}
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
@@ -150,9 +150,10 @@
     <select id="selectByMerchantAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
         SELECT
         <include refid="InvoiceRequestColumns"/>
-        FROM invoice_request USE INDEX (ix_invoice_request_merchant_state)
+        FROM invoice_request FORCE INDEX (ix_invoice_request_merchant_created)
         WHERE merchant_id = #{merchantId}
-          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
     </select>
@@ -182,7 +183,7 @@
     <select id="selectByOwnerAllStatesFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
         SELECT
         <include refid="InvoiceRequestColumns"/>
-        FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
+        FROM invoice_request FORCE INDEX (ix_invoice_request_owner_created)
         WHERE owner_id = #{ownerId}
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
@@ -191,9 +192,10 @@
     <select id="selectByOwnerAllStatesAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow">
         SELECT
         <include refid="InvoiceRequestColumns"/>
-        FROM invoice_request USE INDEX (ix_invoice_request_owner_state)
+        FROM invoice_request FORCE INDEX (ix_invoice_request_owner_created)
         WHERE owner_id = #{ownerId}
-          AND (created_at &lt; #{cursorCreatedAt} OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId}))
+          AND created_at &lt;= #{cursorCreatedAt}
+          AND (created_at &lt; #{cursorCreatedAt} OR id &lt; #{cursorId})
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
     </select>

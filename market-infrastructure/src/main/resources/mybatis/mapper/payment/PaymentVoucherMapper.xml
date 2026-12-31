@@ -122,7 +122,7 @@
             pre_verified_received_at = #{preVerifiedReceivedAt},
             updated_at = UTC_TIMESTAMP(3)
         WHERE id = #{id}
-          AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
+          AND id COLLATE utf8mb4_bin = #{id}
           AND version = #{expectedVersion}
     </update>
 

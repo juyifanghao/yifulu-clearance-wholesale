@@ -11,10 +11,13 @@ import com.yifulu.market.app.mybatis.trade.TradeExplainSampleFactory;
 import com.yifulu.market.app.mybatis.trade.TradeMysqlTestSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.catalog.CatalogInventoryMappers;
+import com.yifulu.market.infrastructure.mybatis.catalog.mapper.InventoryItemMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.merchant.MerchantMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.operations.OperationsMyBatisMappers;
+import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordMapper;
 import com.yifulu.market.infrastructure.mybatis.operations.query.DashboardQueryMapper;
+import com.yifulu.market.infrastructure.mybatis.operations.query.ReconciliationQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
 import com.yifulu.market.infrastructure.mybatis.tx.MyBatisMapperRegistry;
 import java.lang.reflect.Proxy;
@@ -98,8 +101,82 @@ class ExplainFixtureStatementParityTest {
         // 7) Operations & Reconciliation Mappers (28 explainable statements after EvidenceMapper.selectByIds)
         SqlSessionFactory opsFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                 stubDs, OperationsMyBatisMappers.allMappers());
-        assertEquals(28, explainableStatements(opsFactory).size(),
+        Map<String, MappedStatement> opsStmts = explainableStatements(opsFactory);
+        assertEquals(28, opsStmts.size(),
                 "Operations mappers must have exactly 28 explainable SQLs");
+
+        // 8) V12 虚拟生成列、覆盖索引与审核时间窗 BoundSql 与参数绑定断言
+        assertV12VirtualColumnAndIndexBoundSql(coreStmts, coreParams, catalogStmts, catalogParams, opsStmts);
+    }
+
+    private static void assertV12VirtualColumnAndIndexBoundSql(
+            Map<String, MappedStatement> coreStmts,
+            Map<String, Object> coreParams,
+            Map<String, MappedStatement> catalogStmts,
+            Map<String, Object> catalogParams,
+            Map<String, MappedStatement> opsStmts) {
+        // DashboardQueryMapper: refund_order 虚拟列 effective_refunded_at + 新覆盖索引
+        String dashPrefix = DashboardQueryMapper.class.getName() + ".";
+        BoundSql dashRefundPlatform = coreStmts.get(dashPrefix + "sumSucceededRefundsPlatform")
+                .getBoundSql(coreParams.get(dashPrefix + "sumSucceededRefundsPlatform"));
+        assertTrue(dashRefundPlatform.getSql().contains("ix_refund_state_eff_time"));
+        assertTrue(dashRefundPlatform.getSql().contains("r.effective_refunded_at BETWEEN"));
+        assertFalse(dashRefundPlatform.getSql().contains("COALESCE(r.provider_refunded_at"));
+        assertEquals(List.of("windowStart", "windowEnd"),
+                dashRefundPlatform.getParameterMappings().stream().map(pm -> pm.getProperty()).toList());
+
+        BoundSql dashRefundMerchant = coreStmts.get(dashPrefix + "sumSucceededRefundsByMerchant")
+                .getBoundSql(coreParams.get(dashPrefix + "sumSucceededRefundsByMerchant"));
+        assertTrue(dashRefundMerchant.getSql().contains("ix_refund_merchant_state_eff_time"));
+        assertTrue(dashRefundMerchant.getSql().contains("r.effective_refunded_at BETWEEN"));
+        assertFalse(dashRefundMerchant.getSql().contains("COALESCE(r.provider_refunded_at"));
+        assertEquals(List.of("merchantId", "windowStart", "windowEnd"),
+                dashRefundMerchant.getParameterMappings().stream().map(pm -> pm.getProperty()).toList());
+
+        // ReconciliationQueryMapper: refund_order 虚拟列 effective_refunded_at
+        String reconPrefix = ReconciliationQueryMapper.class.getName() + ".";
+        BoundSql reconInWindow = coreStmts.get(reconPrefix + "selectSucceededRefundIdsInWindow")
+                .getBoundSql(coreParams.get(reconPrefix + "selectSucceededRefundIdsInWindow"));
+        assertTrue(reconInWindow.getSql().contains("effective_refunded_at BETWEEN"));
+        assertFalse(reconInWindow.getSql().contains("COALESCE(provider_refunded_at"));
+        assertEquals(List.of("merchantId", "periodStart", "periodEnd"),
+                reconInWindow.getParameterMappings().stream().map(pm -> pm.getProperty()).toList());
+
+        BoundSql reconByOrders = coreStmts.get(reconPrefix + "selectSucceededRefundIdsByOrders")
+                .getBoundSql(coreParams.get(reconPrefix + "selectSucceededRefundIdsByOrders"));
+        assertTrue(reconByOrders.getSql().contains("effective_refunded_at <="));
+        assertFalse(reconByOrders.getSql().contains("COALESCE(provider_refunded_at"));
+
+        // InventoryItemMapper: available_qty 虚拟列 + ix_inv_merchant_available_id
+        String invStmtId = InventoryItemMapper.class.getName() + ".selectLowStockByMerchant";
+        BoundSql lowStock = catalogStmts.get(invStmtId).getBoundSql(catalogParams.get(invStmtId));
+        assertTrue(lowStock.getSql().contains("ix_inv_merchant_available_id"));
+        assertTrue(lowStock.getSql().contains("available_qty <="));
+        assertTrue(lowStock.getSql().contains("ORDER BY available_qty ASC, id ASC"));
+        assertFalse(lowStock.getSql().contains("on_hand - reserved"));
+        assertEquals(List.of("merchantId", "threshold", "limit"),
+                lowStock.getParameterMappings().stream().map(pm -> pm.getProperty()).toList());
+
+        // ReviewRecordMapper: selectAllKeyset 动态按 decision 切换索引，消除 PRIMARY 全扫
+        MappedStatement reviewKeysetStmt = opsStmts.get(ReviewRecordMapper.class.getName() + ".selectAllKeyset");
+        assertNotNull(reviewKeysetStmt);
+        BoundSql withDecision = reviewKeysetStmt.getBoundSql(Map.of(
+                "decision", "APPROVED", "cursorReviewedAt", NOW_UTC, "cursorId", "rev_001", "limit", 11));
+        assertTrue(withDecision.getSql().contains("FORCE INDEX (ix_review_record_decision_time)"));
+        assertFalse(withDecision.getSql().contains("FORCE INDEX (PRIMARY)"));
+        assertEquals(List.of("decision", "cursorReviewedAt", "cursorReviewedAt", "cursorId", "limit"),
+                withDecision.getParameterMappings().stream().map(pm -> pm.getProperty()).toList());
+
+        var noDecisionParams = new LinkedHashMap<String, Object>();
+        noDecisionParams.put("decision", null);
+        noDecisionParams.put("cursorReviewedAt", NOW_UTC);
+        noDecisionParams.put("cursorId", "rev_001");
+        noDecisionParams.put("limit", 11);
+        BoundSql withoutDecision = reviewKeysetStmt.getBoundSql(noDecisionParams);
+        assertTrue(withoutDecision.getSql().contains("FORCE INDEX (ix_review_record_time)"));
+        assertFalse(withoutDecision.getSql().contains("FORCE INDEX (PRIMARY)"));
+        assertEquals(List.of("cursorReviewedAt", "cursorReviewedAt", "cursorId", "limit"),
+                withoutDecision.getParameterMappings().stream().map(pm -> pm.getProperty()).toList());
     }
 
     private static void assertBuyerDashboardSqlForcesOwnerIndexes(

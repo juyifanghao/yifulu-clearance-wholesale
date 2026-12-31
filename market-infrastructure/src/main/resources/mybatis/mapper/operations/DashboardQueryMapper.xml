@@ -321,13 +321,13 @@
         SELECT COALESCE(SUM(r.amount_cents), 0) AS total_refunded_cents,
                COALESCE(SUM(CASE WHEN o.id IS NOT NULL THEN r.amount_cents ELSE 0 END), 0)
                    AS accepted_refunded_cents
-        FROM refund_order r FORCE INDEX (ix_refund_order_state_eff_cover)
+        FROM refund_order r FORCE INDEX (ix_refund_state_eff_time)
         LEFT JOIN trade_order o FORCE INDEX (ix_trade_order_id_merchant_paystate)
                ON o.id = r.order_id
               AND o.merchant_id = r.merchant_id
               AND o.payment_state = 'PAID'
         WHERE r.state = 'SUCCEEDED'
-          AND COALESCE(r.provider_refunded_at, r.confirmed_at) BETWEEN #{windowStart} AND #{windowEnd}
+          AND r.effective_refunded_at BETWEEN #{windowStart} AND #{windowEnd}
     </select>
 
     <select id="sumSucceededRefundsByMerchant"
@@ -335,14 +335,14 @@
         SELECT COALESCE(SUM(r.amount_cents), 0) AS total_refunded_cents,
                COALESCE(SUM(CASE WHEN o.id IS NOT NULL THEN r.amount_cents ELSE 0 END), 0)
                    AS accepted_refunded_cents
-        FROM refund_order r FORCE INDEX (ix_refund_order_merchant_state_eff_cover)
+        FROM refund_order r FORCE INDEX (ix_refund_merchant_state_eff_time)
         LEFT JOIN trade_order o FORCE INDEX (ix_trade_order_id_merchant_paystate)
                ON o.id = r.order_id
               AND o.merchant_id = r.merchant_id
               AND o.payment_state = 'PAID'
         WHERE r.merchant_id = #{merchantId}
           AND r.state = 'SUCCEEDED'
-          AND COALESCE(r.provider_refunded_at, r.confirmed_at) BETWEEN #{windowStart} AND #{windowEnd}
+          AND r.effective_refunded_at BETWEEN #{windowStart} AND #{windowEnd}
     </select>
 
     <select id="selectCatalogDashboardPlatform"

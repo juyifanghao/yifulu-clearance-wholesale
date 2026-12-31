@@ -517,7 +517,7 @@ class RestoreIntegrityVerifierTest {
         MigrationSchemaSpec spec = RestoreIntegrityVerifier.loadDefaultMigrationSchema(Map.of());
         assertEquals(Set.copyOf(ALL_42_V2_TABLES), spec.tables());
         assertEquals(44, spec.tables().size());
-        assertEquals("11", spec.latestVersion());
+        assertEquals("12", spec.latestVersion());
         assertEquals(7, spec.encryptedColumns().size());
         assertEquals(Set.of(
                 new TableColumn("user_account", "phone_enc"),
@@ -537,9 +537,9 @@ class RestoreIntegrityVerifierTest {
 
     @Test
     void dynamicMigrationSchemaDetectsNewFutureTableDropRenameAndNumericVersionOrder() throws Exception {
-        Path migDir = copyRealMigrationsToTemp("mig-v12-table");
+        Path migDir = copyRealMigrationsToTemp("mig-v13-table");
         Files.writeString(
-                migDir.resolve("V12__future_settlement_ledger.sql"),
+                migDir.resolve("V13__future_settlement_ledger.sql"),
                 """
                         -- Comment mentioning CREATE TABLE ignored_comment_table (id VARCHAR(64));
                         CREATE TABLE IF NOT EXISTS future_settlement_ledger (
@@ -549,13 +549,13 @@ class RestoreIntegrityVerifierTest {
                         CREATE TEMPORARY TABLE temp_migration_helper (id VARCHAR(64)) ENGINE=InnoDB;
                         """);
 
-        MigrationSchemaSpec v12Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
-        assertEquals("12", v12Spec.latestVersion(), "V12 must sort numerically after V11");
-        assertTrue(v12Spec.tables().contains("future_settlement_ledger"));
-        assertFalse(v12Spec.tables().contains("ignored_comment_table"));
-        assertFalse(v12Spec.tables().contains("fake_quoted"));
-        assertFalse(v12Spec.tables().contains("temp_migration_helper"));
-        assertEquals(45, v12Spec.tables().size());
+        MigrationSchemaSpec v13Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
+        assertEquals("13", v13Spec.latestVersion(), "V13 must sort numerically after V12");
+        assertTrue(v13Spec.tables().contains("future_settlement_ledger"));
+        assertFalse(v13Spec.tables().contains("ignored_comment_table"));
+        assertFalse(v13Spec.tables().contains("fake_quoted"));
+        assertFalse(v13Spec.tables().contains("temp_migration_helper"));
+        assertEquals(45, v13Spec.tables().size());
 
         Map<String, String> env = Map.of(
                 "LIVE_MODE", "true",
@@ -566,28 +566,28 @@ class RestoreIntegrityVerifierTest {
         IllegalStateException missingNewTable = assertThrows(IllegalStateException.class,
                 () -> RestoreIntegrityVerifier.verifyWithConnection(
                         mockConnection(ALL_42_V2_TABLES, 0L, null, emptyPiiRows(), List.of()),
-                        null, null, "s3", null, null, crypto, v12Spec));
+                        null, null, "s3", null, null, crypto, v13Spec));
         assertTrue(missingNewTable.getMessage().contains("future_settlement_ledger"));
 
-        List<String> tablesWithV12 = new ArrayList<>(ALL_42_V2_TABLES);
-        tablesWithV12.add("future_settlement_ledger");
+        List<String> tablesWithV13 = new ArrayList<>(ALL_42_V2_TABLES);
+        tablesWithV13.add("future_settlement_ledger");
         VerificationReport okReport = RestoreIntegrityVerifier.verifyWithConnection(
-                mockConnection(tablesWithV12, 0L, null, emptyPiiRows(), List.of()),
-                null, null, "s3", null, null, crypto, v12Spec);
+                mockConnection(tablesWithV13, 0L, null, emptyPiiRows(), List.of()),
+                null, null, "s3", null, null, crypto, v13Spec);
         assertEquals(45, okReport.tableCount());
 
         // Verify DROP TABLE and RENAME TABLE are applied in version order
         Files.writeString(
-                migDir.resolve("V13__drop_and_rename.sql"),
+                migDir.resolve("V14__drop_and_rename.sql"),
                 """
                         RENAME TABLE future_settlement_ledger TO settlement_ledger_v2;
                         DROP TABLE IF EXISTS settlement_ledger_v2;
                         """);
-        MigrationSchemaSpec v13Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
-        assertEquals("13", v13Spec.latestVersion());
-        assertFalse(v13Spec.tables().contains("future_settlement_ledger"));
-        assertFalse(v13Spec.tables().contains("settlement_ledger_v2"));
-        assertEquals(44, v13Spec.tables().size());
+        MigrationSchemaSpec v14Spec = RestoreIntegrityVerifier.loadMigrationSchema(migDir);
+        assertEquals("14", v14Spec.latestVersion());
+        assertFalse(v14Spec.tables().contains("future_settlement_ledger"));
+        assertFalse(v14Spec.tables().contains("settlement_ledger_v2"));
+        assertEquals(44, v14Spec.tables().size());
     }
 
     @Test
@@ -600,7 +600,7 @@ class RestoreIntegrityVerifierTest {
 
         Path encDriftDir = copyRealMigrationsToTemp("mig-enc-drift");
         Files.writeString(
-                encDriftDir.resolve("V12__extra_pii.sql"),
+                encDriftDir.resolve("V13__extra_pii.sql"),
                 "CREATE TABLE kyc_doc (id VARCHAR(64) PRIMARY KEY, id_card_enc VARCHAR(384) NOT NULL) ENGINE=InnoDB;");
         MigrationSchemaSpec encDriftSpec = RestoreIntegrityVerifier.loadMigrationSchema(encDriftDir);
         IllegalStateException encDrift = assertThrows(IllegalStateException.class,
@@ -612,7 +612,7 @@ class RestoreIntegrityVerifierTest {
 
         Path bidxDriftDir = copyRealMigrationsToTemp("mig-bidx-drift");
         Files.writeString(
-                bidxDriftDir.resolve("V12__extra_bidx.sql"),
+                bidxDriftDir.resolve("V13__extra_bidx.sql"),
                 "ALTER TABLE buyer_address ADD COLUMN phone_bidx CHAR(64) NULL;");
         MigrationSchemaSpec bidxDriftSpec = RestoreIntegrityVerifier.loadMigrationSchema(bidxDriftDir);
         IllegalStateException bidxDrift = assertThrows(IllegalStateException.class,

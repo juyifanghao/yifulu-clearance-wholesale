@@ -42,11 +42,20 @@
     <select id="selectAllKeyset" resultType="com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordRow">
         SELECT
         <include refid="ReviewRecordColumns"/>
-        FROM review_record FORCE INDEX (PRIMARY)
-        WHERE id &gt; ''
-          AND (#{decision} IS NULL OR decision = #{decision})
-          AND reviewed_at &lt;= #{cursorReviewedAt}
-          AND (reviewed_at &lt; #{cursorReviewedAt} OR id &lt; #{cursorId})
+        FROM review_record
+        <choose>
+            <when test="decision != null">
+                FORCE INDEX (ix_review_record_decision_time)
+                WHERE decision = #{decision}
+                  AND reviewed_at &lt;= #{cursorReviewedAt}
+                  AND (reviewed_at &lt; #{cursorReviewedAt} OR id &lt; #{cursorId})
+            </when>
+            <otherwise>
+                FORCE INDEX (ix_review_record_time)
+                WHERE reviewed_at &lt;= #{cursorReviewedAt}
+                  AND (reviewed_at &lt; #{cursorReviewedAt} OR id &lt; #{cursorId})
+            </otherwise>
+        </choose>
         ORDER BY reviewed_at DESC, id DESC
         LIMIT #{limit}
     </select>

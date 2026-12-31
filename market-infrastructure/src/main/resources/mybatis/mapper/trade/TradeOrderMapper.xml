@@ -236,7 +236,7 @@
     <select id="selectByMerchantFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
         SELECT
         <include refid="TradeOrderColumns"/>
-        FROM trade_order
+        FROM trade_order USE INDEX (ix_trade_order_merchant_created)
         WHERE merchant_id = #{merchantId}
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
@@ -245,8 +245,9 @@
     <select id="selectByMerchantAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
         SELECT
         <include refid="TradeOrderColumns"/>
-        FROM trade_order
+        FROM trade_order USE INDEX (ix_trade_order_merchant_created)
         WHERE merchant_id = #{merchantId}
+          AND created_at &lt;= #{beforeCreatedAt}
           AND (created_at &lt; #{beforeCreatedAt}
                OR (created_at = #{beforeCreatedAt} AND id &lt; #{beforeId}))
         ORDER BY created_at DESC, id DESC
@@ -278,7 +279,7 @@
     <select id="selectByOwnerFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
         SELECT
         <include refid="TradeOrderColumns"/>
-        FROM trade_order
+        FROM trade_order USE INDEX (ix_trade_order_owner_created)
         WHERE owner_id = #{ownerId}
         ORDER BY created_at DESC, id DESC
         LIMIT #{limit}
@@ -287,8 +288,9 @@
     <select id="selectByOwnerAfterCursor" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
         SELECT
         <include refid="TradeOrderColumns"/>
-        FROM trade_order
+        FROM trade_order USE INDEX (ix_trade_order_owner_created)
         WHERE owner_id = #{ownerId}
+          AND created_at &lt;= #{beforeCreatedAt}
           AND (created_at &lt; #{beforeCreatedAt}
                OR (created_at = #{beforeCreatedAt} AND id &lt; #{beforeId}))
         ORDER BY created_at DESC, id DESC

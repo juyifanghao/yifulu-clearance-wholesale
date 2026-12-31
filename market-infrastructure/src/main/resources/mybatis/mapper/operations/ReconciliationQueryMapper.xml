@@ -22,7 +22,7 @@
         <if test="merchantId != null and merchantId != ''">
           AND merchant_id = #{merchantId}
         </if>
-          AND COALESCE(provider_refunded_at, confirmed_at) BETWEEN #{periodStart} AND #{periodEnd}
+          AND effective_refunded_at BETWEEN #{periodStart} AND #{periodEnd}
         ORDER BY id ASC
     </select>
 
@@ -37,7 +37,7 @@
           AND merchant_id = #{merchantId}
         </if>
           AND state = 'SUCCEEDED'
-          AND COALESCE(provider_refunded_at, confirmed_at) &lt;= #{periodEnd}
+          AND effective_refunded_at &lt;= #{periodEnd}
         ORDER BY id ASC
     </select>
 

@@ -179,14 +179,37 @@ public final class OperationsExplainFixture {
             }
         }
         assertAuditAllKeysetUsesTimeIndexRange(report, "首页哨兵游标");
+        assertReviewAllKeysetUsesTimeIndexRange(report, "ix_review_record_decision_time", "审核记录按决定过滤");
 
-        // 同步校验全局审计日志中游标翻页（非首页场景）同样稳定命中 ix_audit_log_time 范围扫描且无 filesort
+        // 同步校验全局审计日志中游标翻页（非首页场景）与审核记录无 decision 过滤场景同样稳定命中时间索引范围扫描且无 filesort
         params.put(AuditLogMapper.class.getName() + ".selectAllKeyset",
                 Map.of("cursorOccurredAt", midCursor, "cursorId", "aud_seed_020", "limit", 11));
+        var reviewNoDecision = new LinkedHashMap<String, Object>();
+        reviewNoDecision.put("decision", null);
+        reviewNoDecision.put("cursorReviewedAt", midCursor);
+        reviewNoDecision.put("cursorId", "rev_seed_020");
+        reviewNoDecision.put("limit", 11);
+        params.put(ReviewRecordMapper.class.getName() + ".selectAllKeyset", reviewNoDecision);
         MyBatisExplainGate.ExplainReport nextPageReport = MyBatisExplainGate.verifyAll(
                 sessionFactory, rawDataSource, params);
         assertAuditAllKeysetUsesTimeIndexRange(nextPageReport, "中游标翻页");
+        assertReviewAllKeysetUsesTimeIndexRange(nextPageReport, "ix_review_record_time", "审核记录无决定过滤");
         return report;
+    }
+
+    private static void assertReviewAllKeysetUsesTimeIndexRange(
+            MyBatisExplainGate.ExplainReport report,
+            String expectedIndex,
+            String scenarioLabel) {
+        String stmtId = ReviewRecordMapper.class.getName() + ".selectAllKeyset";
+        MyBatisExplainGate.StatementExplainResult result = report.requireStatement(stmtId);
+        assertEquals(1, result.tablePlans().size(), scenarioLabel + " 应仅访问 review_record 单表");
+        MyBatisExplainGate.TableAccessPlan plan = result.tablePlans().get(0);
+        assertEquals(expectedIndex, plan.key(), scenarioLabel + " 必须命中 " + expectedIndex);
+        assertEquals("range", plan.accessType(), scenarioLabel + " 必须为 range 范围扫描");
+        assertFalse(result.rawJson().contains("\"using_filesort\": true")
+                || result.rawJson().contains("\"using_filesort\":true"),
+                scenarioLabel + " 禁止出现 Using filesort: " + result.rawJson());
     }
 
     private static void assertAuditAllKeysetUsesTimeIndexRange(
