@@ -20,6 +20,7 @@ import java.util.Set;
 public record RelationalAccessContext(
         String userId,
         String login,
+        String phone,
         boolean enabled,
         boolean admin,
         long platformRevision,
@@ -30,6 +31,7 @@ public record RelationalAccessContext(
     public RelationalAccessContext {
         userId = Checks.text(userId, "USER_ID", 80);
         login = Checks.text(login, "LOGIN", 100);
+        phone = phone == null ? "" : phone.strip();
         platformRoles = platformRoles == null ? Set.of() : Set.copyOf(platformRoles);
         platformPermissions = platformPermissions == null ? Set.of() : Set.copyOf(platformPermissions);
         merchants = merchants == null
@@ -38,6 +40,20 @@ public record RelationalAccessContext(
         suppliers = suppliers == null
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(suppliers));
+    }
+
+    public RelationalAccessContext(
+            String userId,
+            String login,
+            boolean enabled,
+            boolean admin,
+            long platformRevision,
+            Set<String> platformRoles,
+            Set<String> platformPermissions,
+            Map<String, MerchantScope> merchants,
+            Map<String, SupplierScope> suppliers) {
+        this(userId, login, "", enabled, admin, platformRevision, platformRoles, platformPermissions, merchants,
+                suppliers);
     }
 
     /**
@@ -51,6 +67,7 @@ public record RelationalAccessContext(
         return new AccessContext(
                 userId,
                 login,
+                phone,
                 admin,
                 platformRoles,
                 platformPermissions,

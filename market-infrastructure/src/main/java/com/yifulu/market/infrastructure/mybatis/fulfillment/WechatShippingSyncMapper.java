@@ -25,10 +25,12 @@ public interface WechatShippingSyncMapper {
             @Param("now") LocalDateTime now,
             @Param("limit") int limit);
 
-    /** P1-5：仅查已到期的微信发货同步任务主键（覆盖命中 ix_wx_ship_sync_poll，零回表、零聚合水合）。 */
+    /** P1-5：仅查已到期的微信发货同步任务主键（覆盖命中 ix_wx_ship_sync_poll，支持 (afterTime, afterId) 键集游标防队头饥饿）。 */
     List<String> selectDueIds(
             @Param("state") String state,
             @Param("now") LocalDateTime now,
+            @Param("afterTime") LocalDateTime afterTime,
+            @Param("afterId") String afterId,
             @Param("limit") int limit);
 
     /** 写入微信发货同步记录。 */

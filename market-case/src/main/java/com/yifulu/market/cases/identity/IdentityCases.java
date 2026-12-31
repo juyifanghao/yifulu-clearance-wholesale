@@ -262,20 +262,22 @@ public class IdentityCases {
     @Transactional(readOnly = true)
     public Actor authenticate(String token) {
         require(token != null && token.length() >= 40 && token.length() <= 100, CommonErrorCode.UNAUTHORIZED);
+        String tokenHash = runtime.security().hash(token);
         return runtime.uow().readOnly(tx -> {
-            var session = userSessions.findById(runtime.security().hash(token))
+            var snapshot = userSessions.findAuthSnapshotById(tokenHash)
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
-            require(runtime.now().isBefore(session.expiresAt()), CommonErrorCode.UNAUTHORIZED);
-            var actor = new Actor(session.ownerId());
-            if (session.revoked()) {
-                var user = tx.find(UserAccount.class, session.ownerId());
-                if (user.isPresent() && !user.get().enabled() && !user.get().isAnonymizedDeleted()) {
+            require(runtime.now().isBefore(snapshot.expiresAt()), CommonErrorCode.UNAUTHORIZED);
+            if (snapshot.revoked()) {
+                if (snapshot.userPresent()
+                        && Boolean.FALSE.equals(snapshot.userEnabled())
+                        && !snapshot.isAnonymizedDeleted()) {
                     throw new BusinessException(CommonErrorCode.ACCOUNT_DISABLED);
                 }
                 throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
             }
-            actorAuthorization.user(tx, actor);
-            return actor;
+            require(snapshot.userPresent(), CommonErrorCode.NOT_FOUND);
+            require(Boolean.TRUE.equals(snapshot.userEnabled()), CommonErrorCode.ACCOUNT_DISABLED);
+            return new Actor(snapshot.userId());
         });
     }
     @RetryOnDeadlock
@@ -291,25 +293,42 @@ public class IdentityCases {
             return null;
         });
     }
+    private record ChangePasswordSnapshot(long version, String passwordHash, boolean platformAccount) {}
+
     @RetryOnDeadlock
     public LoginResult changePassword(Actor actor, String currentPassword, String newPassword) {
         Objects.requireNonNull(actor, "actor");
         Checks.text(currentPassword, "PASSWORD", 200);
         Checks.text(newPassword, "PASSWORD", 200);
+        ChangePasswordSnapshot snapshot = runtime.uow().readOnly(tx -> {
+            var user = actorAuthorization.user(tx, actor);
+            require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+            require(!user.login().startsWith("wx_")
+                    && user.passwordHash() != null
+                    && !user.passwordHash().isBlank(), CommonErrorCode.INVALID_ARGUMENT);
+            boolean isPlatformAccount = !actorAuthorization.platformRolesForUser(tx, user.id()).isEmpty()
+                    || !user.platformRoles().isEmpty();
+            return new ChangePasswordSnapshot(user.version(), user.passwordHash(), isPlatformAccount);
+        });
+        // 在数据库写事务外执行 42 万轮 PBKDF2 验密与新哈希计算，避免持有 UserAccount 行锁耗尽连接池
+        boolean currentMatched = runtime.security().verifyPassword(currentPassword, snapshot.passwordHash());
+        require(currentMatched, CommonErrorCode.INVALID_CREDENTIALS);
+        require(!newPassword.equals(currentPassword), CommonErrorCode.INVALID_ARGUMENT);
+        String newHash = snapshot.platformAccount()
+                ? hashStrongPassword(newPassword)
+                : hashBuyerAccountPassword(newPassword);
         return runtime.uow().transact(tx -> {
             var user = actorAuthorization.lockActiveUser(tx, actor);
             require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
             require(!user.login().startsWith("wx_")
                     && user.passwordHash() != null
                     && !user.passwordHash().isBlank(), CommonErrorCode.INVALID_ARGUMENT);
-            boolean currentMatched = runtime.security().verifyPassword(currentPassword, user.passwordHash());
-            require(currentMatched, CommonErrorCode.INVALID_CREDENTIALS);
-            require(!newPassword.equals(currentPassword), CommonErrorCode.INVALID_ARGUMENT);
             boolean isPlatformAccount = !actorAuthorization.platformRolesForUser(tx, user.id()).isEmpty()
                     || !user.platformRoles().isEmpty();
-            String newHash = isPlatformAccount
-                    ? hashStrongPassword(newPassword)
-                    : hashBuyerAccountPassword(newPassword);
+            require(user.version() == snapshot.version()
+                    && Objects.equals(user.passwordHash(), snapshot.passwordHash())
+                    && isPlatformAccount == snapshot.platformAccount(),
+                    CommonErrorCode.VERSION_CONFLICT);
             var updated = new UserAccount(
                     user.id(),
                     user.version() + 1,

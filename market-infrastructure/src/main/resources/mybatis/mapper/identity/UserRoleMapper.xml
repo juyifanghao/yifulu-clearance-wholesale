@@ -76,7 +76,7 @@
     </select>
 
     <select id="selectAccessUser" resultType="com.yifulu.market.infrastructure.mybatis.identity.AccessUserRow">
-        SELECT id, version, login, enabled
+        SELECT id, version, login, enabled, phone_enc
         FROM user_account
         WHERE id = #{userId}
     </select>

@@ -477,6 +477,7 @@ public final class RelationalEngineExplainFixtures {
         params.put(BATCH_PREFIX + "selectAppointmentsByIds", Map.of("ids", twoAppointments));
         params.put(BATCH_PREFIX + "selectInvoiceRequestsByIds", Map.of("ids", twoGeneric));
         params.put(BATCH_PREFIX + "selectReconciliationsByIds", Map.of("ids", twoGeneric));
+        params.put(BATCH_PREFIX + "selectWechatShippingSyncsByIds", Map.of("ids", twoGeneric));
         params.put(BATCH_PREFIX + "selectShipmentsByOrderIds", Map.of(
                 "ownerId", userId, "orderIds", twoOrders));
         params.put(BATCH_PREFIX + "selectPaymentOrdersByOrderIds", Map.of(

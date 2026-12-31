@@ -24,7 +24,9 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.Checks;
+import java.time.Instant;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -49,6 +51,7 @@ import org.springframework.stereotype.Service;
 public class WechatShippingSyncCases {
     public static final String LEASE_WECHAT_SHIPPING_SWEEP = "job:wechatShipping.sweep";
     private static final int DUE_BATCH_SIZE = 50;
+    private static final int MAX_SWEEP_ROUNDS = 20;
     private static final Actor SYSTEM = new Actor("system-wechat-shipping");
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
@@ -200,14 +203,49 @@ public class WechatShippingSyncCases {
         return sweep(new AtomicInteger(), new AtomicInteger(), new AtomicInteger());
     }
 
+    private record DueBatch(List<String> ids, Instant lastTime) {
+        String tailId() {
+            return ids.get(ids.size() - 1);
+        }
+    }
+
     private Map<String, Integer> sweep(AtomicInteger synced, AtomicInteger failed, AtomicInteger skipped) {
         if (!configured())
             return Map.of("synced", 0, "failed", 0, "skipped", 0);
         for (WechatShippingSyncState state : List.of(WechatShippingSyncState.PENDING, WechatShippingSyncState.FAILED)) {
-            var candidateIds = runtime.uow().readOnly(
-                    tx -> tx.findDueWechatShippingSyncIds(state.name(), runtime.now(), DUE_BATCH_SIZE));
+            sweepState(state, synced, failed, skipped);
+        }
+        return Map.of("synced", synced.get(), "failed", failed.get(), "skipped", skipped.get());
+    }
+
+    private void sweepState(
+            WechatShippingSyncState state, AtomicInteger synced, AtomicInteger failed, AtomicInteger skipped) {
+        Set<String> seen = new HashSet<>();
+        Instant afterTime = null;
+        String afterId = null;
+        for (int round = 0; round < MAX_SWEEP_ROUNDS; round++) {
+            Instant cursorTime = afterTime;
+            String cursorId = afterId;
+            DueBatch batch = runtime.uow().readOnly(tx -> {
+                var due = tx.findDueWechatShippingSyncIds(
+                        state.name(), runtime.now(), cursorTime, cursorId, DUE_BATCH_SIZE);
+                Instant tailTime = due.size() < DUE_BATCH_SIZE
+                        ? null
+                        : tx.find(WechatShippingSync.class, due.get(due.size() - 1))
+                                .map(WechatShippingSync::nextAttemptAt)
+                                .orElse(null);
+                return new DueBatch(due, tailTime);
+            });
+            List<String> candidateIds = batch.ids();
             JobProgress.advanced();
+            if (candidateIds.isEmpty()) {
+                break;
+            }
+            int progressed = 0;
             for (String syncId : candidateIds) {
+                if (!seen.add(syncId)) {
+                    continue;
+                }
                 JobProgress.advanced();
                 WechatShippingSyncState outcome;
                 try {
@@ -221,18 +259,27 @@ public class WechatShippingSyncCases {
                             Map.of("syncId", syncId),
                             error);
                     failed.incrementAndGet();
+                    progressed++;
                     continue;
                 }
                 if (outcome == WechatShippingSyncState.SYNCED) {
                     synced.incrementAndGet();
+                    progressed++;
                 } else if (outcome == WechatShippingSyncState.FAILED || outcome == WechatShippingSyncState.DEAD) {
                     failed.incrementAndGet();
+                    progressed++;
                 } else {
                     skipped.incrementAndGet();
                 }
             }
+            if (candidateIds.size() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
+                break;
+            }
+            if (batch.lastTime() != null) {
+                afterTime = batch.lastTime();
+                afterId = batch.tailId();
+            }
         }
-        return Map.of("synced", synced.get(), "failed", failed.get(), "skipped", skipped.get());
     }
 
     private WechatShippingSyncState deliver(String syncId) {
@@ -331,7 +378,6 @@ public class WechatShippingSyncCases {
             recordUnknown(tx, order, sync);
             return null;
         }
-        var buyer = tx.get(UserAccount.class, sync.buyerUserId());
         String payerOpenId = !sync.payerOpenId().isBlank() ? sync.payerOpenId() : "";
         if (payerOpenId.isBlank()) {
             String targetPayId = !sync.paymentId().isBlank() ? sync.paymentId() : "pay_" + sync.orderId();
@@ -341,10 +387,11 @@ public class WechatShippingSyncCases {
                     .orElse("");
         }
         if (payerOpenId.isBlank()) {
+            var buyer = tx.get(UserAccount.class, sync.buyerUserId());
             payerOpenId = buyer.openId();
-        }
-        if ((payerOpenId == null || payerOpenId.isBlank()) && simulator()) {
-            payerOpenId = "sim_openid_" + buyer.id();
+            if ((payerOpenId == null || payerOpenId.isBlank()) && simulator()) {
+                payerOpenId = "sim_openid_" + buyer.id();
+            }
         }
         if (payerOpenId == null || payerOpenId.isBlank()) {
             return null;
@@ -385,9 +432,21 @@ public class WechatShippingSyncCases {
     }
 
     private static boolean siblingsSynced(ReadRepository tx, List<Shipment> shipments, String shipmentId) {
-        return shipments.stream().filter(shipment -> !shipment.id().equals(shipmentId))
-                .allMatch(shipment -> tx.find(WechatShippingSync.class, WechatShippingSync.idForShipment(shipment.id()))
-                        .map(WechatShippingSync::isSynced).orElse(false));
+        List<String> siblingSyncIds = shipments.stream()
+                .filter(shipment -> !shipment.id().equals(shipmentId))
+                .map(shipment -> WechatShippingSync.idForShipment(shipment.id()))
+                .toList();
+        if (siblingSyncIds.isEmpty()) {
+            return true;
+        }
+        Map<String, WechatShippingSync> syncedById = tx.findAll(WechatShippingSync.class, siblingSyncIds);
+        for (String syncId : siblingSyncIds) {
+            WechatShippingSync sibling = syncedById.get(syncId);
+            if (sibling == null || !sibling.isSynced()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void requeueStaleReport(Repository tx, TradeOrder order, WechatShippingSync current,
@@ -416,15 +475,18 @@ public class WechatShippingSyncCases {
 
     /** Called under the order lock after a delivery-completing refund or a partial channel acknowledgement. */
     private static void refreshFinalReport(Repository tx, TradeOrder order, WechatShippingSync acknowledgedPartial,
-            java.time.Instant now) {
+            Instant now) {
         var shipments = OrderShipments.list(tx, order);
         if (shipments.isEmpty())
             return;
+        List<String> syncIds = shipments.stream()
+                .map(shipment -> WechatShippingSync.idForShipment(shipment.id()))
+                .toList();
+        Map<String, WechatShippingSync> syncsById = tx.findAll(WechatShippingSync.class, syncIds);
         String outstanding = null;
         int outstandingCount = 0;
-        for (var shipment : shipments) {
-            String syncId = WechatShippingSync.idForShipment(shipment.id());
-            var sync = tx.find(WechatShippingSync.class, syncId).orElse(null);
+        for (String syncId : syncIds) {
+            var sync = syncsById.get(syncId);
             if (acknowledgedPartial == null && sync != null && sync.hasUnclassifiedAttempt()) {
                 sync = tx.getForUpdate(WechatShippingSync.class, syncId);
                 if (sync.hasUnclassifiedAttempt())

@@ -14,6 +14,9 @@ import com.yifulu.market.cases.cart.CartCases;
 import com.yifulu.market.cases.catalog.CatalogQueryService;
 import com.yifulu.market.cases.catalog.InventoryCases;
 import com.yifulu.market.cases.catalog.ListingLifecycleCases;
+import com.yifulu.market.cases.catalog.MarketCacheNames;
+import com.yifulu.market.cases.catalog.PortalHomePublicCacheService;
+import com.yifulu.market.cases.catalog.PortalHomeQueryService;
 import com.yifulu.market.cases.commerce.AppointmentCases;
 import com.yifulu.market.cases.commerce.CheckoutCases;
 import com.yifulu.market.cases.commerce.QuotationCases;
@@ -76,10 +79,13 @@ import com.yifulu.market.trigger.job.SchedulerHeartbeat;
 import com.yifulu.market.trigger.job.WechatReconcileJob;
 import com.yifulu.market.trigger.job.WechatShippingSyncJob;
 import com.yifulu.market.types.Codec;
+import com.zaxxer.hikari.HikariConfig;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.LocalCacheScope;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -88,6 +94,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.beans.factory.BeanCreationException;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.caffeine.CaffeineCache;
+import org.springframework.cache.support.SimpleCacheManager;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -188,6 +197,8 @@ class SpringDiAssemblyTest {
                     ReadAccessPolicy.class,
                     IdentityQueryService.class,
                     CatalogQueryService.class,
+                    PortalHomePublicCacheService.class,
+                    PortalHomeQueryService.class,
                     DashboardQueryService.class,
                     ResourceQueryService.class,
                     SupplierReconciliationQueryService.class,
@@ -227,7 +238,56 @@ class SpringDiAssemblyTest {
             assertTrue(ctx.getBeansOfType(PlatformTransactionManager.class).isEmpty());
             assertTrue(ctx.getBeansOfType(SqlSessionFactory.class).isEmpty());
             assertTrue(ctx.getBeansOfType(SqlSessionTemplate.class).isEmpty());
+
+            // REDIS_ENABLED=false 默认装配官方 CaffeineCache + SimpleCacheManager 5 区有界缓存
+            SimpleCacheManager cacheManager = assertInstanceOf(
+                    SimpleCacheManager.class, ctx.getBean(CacheManager.class));
+            Set<String> expectedRegions = Set.of(
+                    MarketCacheNames.CATEGORIES,
+                    MarketCacheNames.SHOP,
+                    MarketCacheNames.CATALOG_DETAIL,
+                    MarketCacheNames.CATALOG_LIST,
+                    MarketCacheNames.PORTAL_HOME);
+            assertEquals(expectedRegions, Set.copyOf(cacheManager.getCacheNames()));
+            for (String region : expectedRegions) {
+                CaffeineCache cache = assertInstanceOf(CaffeineCache.class, cacheManager.getCache(region));
+                assertFalse(cache.isAllowNullValues(), region + " must disallow null values");
+            }
         }
+    }
+
+    @Test
+    void hikariConfigAppliesConnectorJPerformanceAndKeepaliveDefaults() {
+        HikariConfig defaults = MarketDefaultPortsConfig.buildHikariConfig(Map.of(
+                "JDBC_URL", "jdbc:mysql://127.0.0.1:3306/yifulu",
+                "DB_USER", "root",
+                "DB_PASSWORD", "secret"));
+        assertEquals(12, defaults.getMaximumPoolSize());
+        assertEquals(4, defaults.getMinimumIdle());
+        assertEquals(5_000L, defaults.getConnectionTimeout());
+        assertEquals(300_000L, defaults.getKeepaliveTime());
+        assertEquals(300_000L, defaults.getIdleTimeout());
+        assertEquals(1_500_000L, defaults.getMaxLifetime());
+        var props = defaults.getDataSourceProperties();
+        assertEquals("true", props.getProperty("cachePrepStmts"));
+        assertEquals("250", props.getProperty("prepStmtCacheSize"));
+        assertEquals("2048", props.getProperty("prepStmtCacheSqlLimit"));
+        assertEquals("true", props.getProperty("useServerPrepStmts"));
+        assertEquals("true", props.getProperty("rewriteBatchedStatements"));
+        assertEquals("false", props.getProperty("maintainTimeStats"));
+        assertEquals("true", props.getProperty("cacheResultSetMetadata"));
+        assertEquals("true", props.getProperty("cacheServerConfiguration"));
+        assertEquals("true", props.getProperty("useLocalSessionState"));
+        assertEquals("true", props.getProperty("elideSetAutoCommits"));
+        assertEquals("3000", props.getProperty("connectTimeout"));
+        assertEquals("15000", props.getProperty("socketTimeout"));
+
+        HikariConfig overridden = MarketDefaultPortsConfig.buildHikariConfig(Map.of(
+                "JDBC_URL", "jdbc:mysql://127.0.0.1:3306/yifulu",
+                "DB_USER", "root",
+                "DB_PASSWORD", "secret",
+                "DB_POOL_MAX", "20"));
+        assertEquals(20, overridden.getMaximumPoolSize());
     }
 
     @Test

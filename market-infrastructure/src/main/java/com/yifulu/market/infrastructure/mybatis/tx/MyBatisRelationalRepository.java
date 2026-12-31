@@ -320,12 +320,13 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
-    public List<String> findDueWechatShippingSyncIds(String state, Instant now, int limit) {
+    public List<String> findDueWechatShippingSyncIds(
+            String state, Instant now, Instant afterTime, String afterId, int limit) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(now, "now");
         int bound = requirePositiveLimit(limit);
-        return List.copyOf(session.getMapper(WechatShippingSyncMapper.class)
-                .selectDueIds(state.strip(), toUtcDateTime(now), bound));
+        return List.copyOf(session.getMapper(WechatShippingSyncMapper.class).selectDueIds(
+                state.strip(), toUtcDateTime(now), toNullableUtc(afterTime), afterId == null ? "" : afterId, bound));
     }
 
     @Override

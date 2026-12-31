@@ -37,6 +37,10 @@ import com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceProfileMapper
 import com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.WechatShippingSyncMapper;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -46,6 +50,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.sql.DataSource;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.scripting.defaults.DefaultParameterHandler;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
@@ -182,6 +189,47 @@ public final class FulfillmentExplainGateSuite {
         assertEquals(108, report.statements().size(), "全部 108 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         assertCoreIndexes(report);
+        verifyWechatSyncDueIdsCursorExplain(sessionFactory, dataSource, cursorTime, dueTime);
+    }
+
+    private static void verifyWechatSyncDueIdsCursorExplain(
+            SqlSessionFactory sessionFactory,
+            DataSource dataSource,
+            LocalDateTime cursorTime,
+            LocalDateTime dueTime) {
+        String stmtId = WechatShippingSyncMapper.class.getName() + ".selectDueIds";
+        MappedStatement ms = sessionFactory.getConfiguration().getMappedStatement(stmtId);
+        Map<String, Object> cursorParams = Map.of(
+                "state", WechatShippingSyncState.PENDING.name(),
+                "now", dueTime,
+                "afterTime", cursorTime,
+                "afterId", WechatShippingSync.idForShipment("ship_exp_010"),
+                "limit", 20);
+        BoundSql boundSql = ms.getBoundSql(cursorParams);
+        try (Connection conn = dataSource.getConnection();
+                PreparedStatement ps = conn.prepareStatement("EXPLAIN FORMAT=JSON " + boundSql.getSql().strip())) {
+            new DefaultParameterHandler(ms, cursorParams, boundSql).setParameters(ps);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new AssertionError(stmtId + " (cursor) returned empty EXPLAIN result");
+                }
+                String explainJson = rs.getString(1);
+                List<MyBatisExplainGate.TableAccessPlan> plans = MyBatisExplainGate.extractTablePlans(explainJson);
+                assertFalse(plans.isEmpty(), stmtId + " (cursor) returned empty EXPLAIN plans: " + explainJson);
+                MyBatisExplainGate.TableAccessPlan plan = plans.get(0);
+                assertFalse("ALL".equalsIgnoreCase(plan.accessType()),
+                        stmtId + " (cursor) triggered full table scan (ALL): " + plan);
+                assertFalse("index".equalsIgnoreCase(plan.accessType()),
+                        stmtId + " (cursor) triggered full index scan (index): " + plan);
+                assertEquals("ix_wx_ship_sync_poll", plan.key(),
+                        stmtId + " (cursor) must hit ix_wx_ship_sync_poll");
+                assertFalse(explainJson.contains("\"using_filesort\": true")
+                        || explainJson.contains("\"using_filesort\":true"),
+                        stmtId + " (cursor) must not trigger Using filesort: " + explainJson);
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("MySQL EXPLAIN verification failed for " + stmtId + " (cursor)", ex);
+        }
     }
 
     private static void registerDispatchParams(Map<String, Object> params, LocalDateTime cursorTime) {

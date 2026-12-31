@@ -57,6 +57,11 @@
         FROM wechat_shipping_sync USE INDEX (ix_wx_ship_sync_poll)
         WHERE state = #{state}
           AND next_attempt_at &lt;= #{now}
+        <if test="afterTime != null">
+          AND next_attempt_at &gt;= #{afterTime}
+          AND (next_attempt_at &gt; #{afterTime}
+               OR (next_attempt_at = #{afterTime} AND id &gt; #{afterId}))
+        </if>
         ORDER BY next_attempt_at ASC, id ASC
         LIMIT #{limit}
     </select>

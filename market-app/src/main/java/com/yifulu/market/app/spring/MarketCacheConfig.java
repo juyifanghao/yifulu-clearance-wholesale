@@ -66,8 +66,8 @@ import org.springframework.core.Ordered;
  * 标准 Spring Cache + Redisson 装配配置。
  *
  * <ul>
- *   <li>默认 {@code REDIS_ENABLED=false} 时回退至 Spring 内置 {@code CompositeCacheManager(fallbackToNoOpCache=true)}，
- *       单测与无 Redis 环境零外部连接；</li>
+ *   <li>默认 {@code REDIS_ENABLED=false} 时回退至 Spring 官方 {@code CaffeineCache} + {@code SimpleCacheManager}
+ *       有界进程内缓存，单测与无 Redis 环境零外部连接且仍享有热点目录/首屏缓存保护；</li>
  *   <li>开启 {@code REDIS_ENABLED=true} 时启用 {@code lazyInitialization=true}（启动期 Redis 不可达也不阻断容器启动）、
  *       收敛线程池以适配容器 {@code pids_limit: 256}、配置严格类白名单 JSON 编解码器与各缓存区 LRU 容量上限；</li>
  *   <li>通过 Spring 官方 {@link CacheErrorHandler} 实现统一 Fail-Open 降级，并上报 Micrometer {@code market.cache.degraded} 指标。</li>
@@ -81,6 +81,7 @@ public class MarketCacheConfig implements CachingConfigurer {
     public static final int SHOP_MAX_SIZE = 1_000;
     public static final int CATALOG_DETAIL_MAX_SIZE = 5_000;
     public static final int CATALOG_LIST_MAX_SIZE = 2_000;
+    public static final int PORTAL_HOME_MAX_SIZE = 16;
     public static final String WECHAT_TOKEN_CACHE_NAME = "wechatAccessToken";
     public static final String RATE_LIMIT_CACHE_NAME = "rateLimiter";
 
@@ -234,6 +235,7 @@ public class MarketCacheConfig implements CachingConfigurer {
         configs.put(MarketCacheNames.CATALOG_DETAIL,
                 boundedCacheConfig(Duration.ofSeconds(30), CATALOG_DETAIL_MAX_SIZE));
         configs.put(MarketCacheNames.CATALOG_LIST, boundedCacheConfig(Duration.ofSeconds(30), CATALOG_LIST_MAX_SIZE));
+        configs.put(MarketCacheNames.PORTAL_HOME, boundedCacheConfig(Duration.ofSeconds(30), PORTAL_HOME_MAX_SIZE));
         var manager = new RedissonSpringCacheManager(redissonClient, configs) {
             @Override
             public Cache getCache(String name) {

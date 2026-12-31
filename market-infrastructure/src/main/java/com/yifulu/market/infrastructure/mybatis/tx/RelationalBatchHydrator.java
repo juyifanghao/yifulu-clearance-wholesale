@@ -26,6 +26,7 @@ import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisAfterSalesCas
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisFulfillmentDispatchRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisInvoiceRequestRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisShipmentRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisWechatShippingSyncRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentLineRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow;
@@ -94,7 +95,8 @@ final class RelationalBatchHydrator {
             RelationalAggregateTable.USER_ACCOUNT,
             RelationalAggregateTable.QUOTATION,
             RelationalAggregateTable.APPOINTMENT,
-            RelationalAggregateTable.INVOICE_REQUEST);
+            RelationalAggregateTable.INVOICE_REQUEST,
+            RelationalAggregateTable.WECHAT_SHIPPING_SYNC);
 
     /** 批量水合未提供专用批查询的表回退到单行聚合查询的内部回调契约。 */
     interface AggregateLookup {
@@ -246,6 +248,8 @@ final class RelationalBatchHydrator {
             case INVOICE_REQUEST -> loadInvoiceRequests(session, batch, ids, sink);
             case RECONCILIATION -> putAll(batch.selectReconciliationsByIds(ids),
                     MyBatisReconciliationRelationalRepository::toDomain, sink);
+            case WECHAT_SHIPPING_SYNC -> putAll(batch.selectWechatShippingSyncsByIds(ids),
+                    MyBatisWechatShippingSyncRelationalRepository::toDomain, sink);
             default -> loadIndividuallyFallback(session, type, ids, sink, fallback);
         }
     }

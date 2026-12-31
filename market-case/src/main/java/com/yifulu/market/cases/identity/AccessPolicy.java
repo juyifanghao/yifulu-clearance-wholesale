@@ -219,6 +219,7 @@ public class AccessPolicy {
         return new AccessContext(
                 user.id(),
                 user.login(),
+                user.phone(),
                 platformRoleSet.contains(PermissionCatalog.ROLE_ADMIN),
                 platformRoleSet,
                 platformPermissions(tx, actor),
