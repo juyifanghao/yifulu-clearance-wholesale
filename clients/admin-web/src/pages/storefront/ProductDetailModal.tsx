@@ -46,6 +46,8 @@ import type {
 
 export function ProductDetailModal({
   initialItem,
+  hydratedListingId,
+  hydratedDataUpdatedAt,
   initialAction,
   categories,
   isLoggedIn,
@@ -63,6 +65,8 @@ export function ProductDetailModal({
   onNotify,
 }: {
   initialItem: CatalogItem;
+  hydratedListingId?: string;
+  hydratedDataUpdatedAt?: number;
   initialAction?: "bid";
   categories: CategoryOption[];
   isLoggedIn: boolean;
@@ -87,9 +91,21 @@ export function ProductDetailModal({
   const lastValidIdRef = useRef<string>(initialItem.id);
   const loadSourceRef = useRef<"initial" | "sibling">("initial");
   const skipFetchIdRef = useRef<string | null>(null);
+  const consumedHydratedIdRef = useRef<string | null>(null);
+  const lastAppliedHydratedUpdatedAtRef = useRef<number | undefined>(
+    hydratedDataUpdatedAt,
+  );
+  const hydratedListingIdRef = useRef(hydratedListingId);
+  const hydratedDataUpdatedAtRef = useRef(hydratedDataUpdatedAt);
   const onActiveListingChangeRef = useRef(onActiveListingChange);
   const onListingUnavailableRef = useRef(onListingUnavailable);
 
+  useEffect(() => {
+    hydratedListingIdRef.current = hydratedListingId;
+  }, [hydratedListingId]);
+  useEffect(() => {
+    hydratedDataUpdatedAtRef.current = hydratedDataUpdatedAt;
+  }, [hydratedDataUpdatedAt]);
   useEffect(() => {
     onActiveListingChangeRef.current = onActiveListingChange;
   }, [onActiveListingChange]);
@@ -106,7 +122,7 @@ export function ProductDetailModal({
     loadedSeq: number;
   }>(() => ({
     detail: initialItem,
-    loading: true,
+    loading: hydratedListingId !== initialItem.id,
     loadError: "",
     unavailableReason: "",
     itemResetSeq: 0,
@@ -176,6 +192,7 @@ export function ProductDetailModal({
     lastValidIdRef.current = initialItem.id;
     skipFetchIdRef.current = null;
     activeIdRef.current = initialItem.id;
+    lastAppliedHydratedUpdatedAtRef.current = hydratedDataUpdatedAtRef.current;
     setActiveId(initialItem.id);
     setDelistedSiblingIds(new Set());
     setSiblingNotice("");
@@ -197,11 +214,49 @@ export function ProductDetailModal({
   }, [initialItem, initialAction]);
 
   useEffect(() => {
+    if (
+      !hydratedListingId ||
+      hydratedListingId !== activeIdRef.current ||
+      initialItem.id !== activeIdRef.current ||
+      !hydratedDataUpdatedAt ||
+      hydratedDataUpdatedAt === lastAppliedHydratedUpdatedAtRef.current
+    ) {
+      return;
+    }
+    lastAppliedHydratedUpdatedAtRef.current = hydratedDataUpdatedAt;
+    setDetailView((prev) => ({
+      ...prev,
+      detail: initialItem,
+      loading: false,
+      unavailableReason: "",
+      loadedSeq: prev.loadedSeq + 1,
+    }));
+    if (initialItem.scene === "CLEARANCE" && initialItem.available <= 0) {
+      setPanelState((prev) =>
+        prev.mode === "none" ? prev : { ...prev, mode: "none" },
+      );
+    }
+  }, [hydratedDataUpdatedAt, hydratedListingId, initialItem]);
+
+  useEffect(() => {
     if (skipFetchIdRef.current === activeId) {
       skipFetchIdRef.current = null;
       return;
     }
+    if (
+      retrySeq === 0 &&
+      hydratedListingIdRef.current &&
+      hydratedListingIdRef.current === activeId &&
+      consumedHydratedIdRef.current !== activeId
+    ) {
+      consumedHydratedIdRef.current = activeId;
+      setDetailView((prev) =>
+        prev.loading ? { ...prev, loading: false } : prev,
+      );
+      return;
+    }
     let cancelled = false;
+    const controller = new AbortController();
     const targetId = activeId;
     const isSiblingSwitch = loadSourceRef.current === "sibling";
     const rollbackId = lastValidIdRef.current;
@@ -213,7 +268,7 @@ export function ProductDetailModal({
       unavailableReason: isSiblingSwitch ? prev.unavailableReason : "",
     }));
     storefrontApi
-      .loadCatalogDetail(targetId)
+      .loadCatalogDetail(targetId, controller.signal)
       .then((loaded) => {
         if (cancelled) return;
         loadSourceRef.current = "initial";
@@ -234,7 +289,7 @@ export function ProductDetailModal({
         onActiveListingChangeRef.current?.(loaded);
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         if (isListingUnavailableError(err)) {
           if (isSiblingSwitch && rollbackId && rollbackId !== targetId) {
             loadSourceRef.current = "initial";
@@ -278,6 +333,7 @@ export function ProductDetailModal({
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [activeId, retrySeq]);
 

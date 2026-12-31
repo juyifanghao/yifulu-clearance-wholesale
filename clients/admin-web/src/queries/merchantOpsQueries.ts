@@ -33,7 +33,10 @@ import type {
   TimelineEntryResponseDTO,
   TrackingResultResponseDTO,
 } from "../generated/contracts";
-import { useAppQueryClient } from "../hooks/useAppQueryClient";
+import {
+  RUNTIME_HEALTH_QUERY_KEY,
+  useAppQueryClient,
+} from "../hooks/useAppQueryClient";
 import { api } from "../services/api";
 import { isRecord } from "../services/apiBoundary";
 import { configuredBase, getAuthToken } from "../services/apiCore";
@@ -218,8 +221,6 @@ export const merchantOpsQueryKeys = {
     queryKeys.merchant.resource(userId, merchantId, "reconciliation", {
       supplierId: supplierId ?? "",
     }),
-  runtimeHealth: (userId?: string | null) =>
-    queryKeys.merchant.resource(userId, "global", "runtimeHealth"),
 } as const;
 
 function isAbortLike(cause: unknown): boolean {
@@ -857,14 +858,14 @@ export function useMerchantWechatShippingQuery(
 }
 
 export function merchantRuntimeHealthQueryOptions(
-  userId: string | null | undefined,
+  _userId: string | null | undefined,
   enabled = true,
 ) {
   return queryOptions({
-    queryKey: merchantOpsQueryKeys.runtimeHealth(userId),
+    queryKey: RUNTIME_HEALTH_QUERY_KEY,
     enabled,
     staleTime: 60_000,
-    queryFn: () => api.health(),
+    queryFn: ({ signal }) => api.health(signal),
   });
 }
 

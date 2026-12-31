@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Handshake, ShoppingCart, Star, Store } from "lucide-react";
 import { formatStorefrontYuan } from "../../../domain/money";
 import { resolveCatalogItemSellability } from "../app/storefrontCatalogRules";
@@ -56,7 +56,7 @@ function resolveCompactCornerBadge(item: CatalogItem): {
   };
 }
 
-export function ProductCardGrid({
+export const ProductCardGrid = memo(function ProductCardGrid({
   items,
   multiSkuKeys,
   favoriteIds,
@@ -411,4 +411,4 @@ export function ProductCardGrid({
       })}
     </div>
   );
-}
+});

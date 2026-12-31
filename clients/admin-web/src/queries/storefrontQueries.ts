@@ -112,7 +112,7 @@ export function useStorefrontHealthQuery() {
   return useQuery<HealthStatus>(
     {
       queryKey: RUNTIME_HEALTH_QUERY_KEY,
-      queryFn: () => buyerClient.health(),
+      queryFn: ({ signal }) => buyerClient.health(signal),
       staleTime: 60_000,
     },
     queryClient,

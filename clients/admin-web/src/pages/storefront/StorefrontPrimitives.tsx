@@ -196,6 +196,7 @@ export function ProductPhoto({
   title,
   className = "",
   eager = false,
+  fetchPriority,
 }: {
   listingId: string;
   imageId?: string | null;
@@ -205,6 +206,7 @@ export function ProductPhoto({
   title: string;
   className?: string;
   eager?: boolean;
+  fetchPriority?: "high" | "low" | "auto";
 }) {
   const queryClient = useAppQueryClient();
   const cachedSnap = readListingSnapshotFromCache(queryClient, listingId);
@@ -245,6 +247,8 @@ export function ProductPhoto({
           src={activeSrc}
           alt={title}
           loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          fetchPriority={fetchPriority}
           onError={() => {
             if (activeSrc === primarySrc) setFailedPrimary(primarySrc);
             else setFailedSecondary(secondarySrc);

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Alert, Button, Empty, Table, type TableProps } from "antd";
 
 export interface ConsoleTableErrorState {
@@ -82,6 +82,8 @@ export function ConsoleTableCard<RecordType extends object>({
     />
   ) : null;
 
+  const tableDataSource = useMemo(() => [...dataSource], [dataSource]);
+
   return (
     <section
       className={[
@@ -119,7 +121,7 @@ export function ConsoleTableCard<RecordType extends object>({
 
       <Table<RecordType>
         columns={columns}
-        dataSource={[...dataSource]}
+        dataSource={tableDataSource}
         rowKey={rowKey}
         rowSelection={rowSelection}
         onRow={onRow}

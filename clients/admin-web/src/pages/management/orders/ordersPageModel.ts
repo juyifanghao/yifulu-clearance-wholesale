@@ -190,6 +190,7 @@ export function collectPendingOrderMediaTasks({
   products,
   lazyMediaUrls,
   getCachedOrderMediaUrl,
+  skipKeys,
 }: {
   visible: readonly Order[];
   detailOrder: Order | null;
@@ -199,8 +200,23 @@ export function collectPendingOrderMediaTasks({
     orderId: string,
     evidenceId?: string,
   ) => string | undefined;
+  skipKeys?: ReadonlySet<string>;
 }): PendingOrderMediaTask[] {
   const queue: PendingOrderMediaTask[] = [];
+  const queuedKeys = new Set<string>();
+  const shouldEnqueue = (orderId: string, evidenceId: string) => {
+    const key = `${orderId}:${evidenceId}`;
+    if (
+      queuedKeys.has(key) ||
+      skipKeys?.has(key) ||
+      lazyMediaUrls[key] ||
+      getCachedOrderMediaUrl(orderId, evidenceId)
+    ) {
+      return false;
+    }
+    queuedKeys.add(key);
+    return true;
+  };
   for (const order of visible.slice(0, 24)) {
     if (!order.evidenceId || order.imageUrl) continue;
     const firstLine = order.lines?.[0];
@@ -213,20 +229,14 @@ export function collectPendingOrderMediaTasks({
         )
       : undefined;
     if (matched?.imageUrl) continue;
-    const key = `${order.id}:${order.evidenceId}`;
-    if (
-      lazyMediaUrls[key] ||
-      getCachedOrderMediaUrl(order.id, order.evidenceId)
-    ) {
-      continue;
+    if (shouldEnqueue(order.id, order.evidenceId)) {
+      queue.push({ orderId: order.id, evidenceId: order.evidenceId });
     }
-    queue.push({ orderId: order.id, evidenceId: order.evidenceId });
   }
   if (detailOrder?.lines) {
     for (const line of detailOrder.lines) {
       if (!line.evidenceId || line.imageUrl) continue;
-      const key = `${detailOrder.id}:${line.evidenceId}`;
-      if (!lazyMediaUrls[key]) {
+      if (shouldEnqueue(detailOrder.id, line.evidenceId)) {
         queue.push({ orderId: detailOrder.id, evidenceId: line.evidenceId });
       }
     }

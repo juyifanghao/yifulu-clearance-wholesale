@@ -23,6 +23,7 @@ import {
   usePlatformCategoriesQuery,
   usePlatformProductsQuery,
 } from "../queries/platform/platformCatalogQueries";
+import { financeQueryKeys } from "../queries/financeQueries";
 import {
   platformQueryKeys,
   usePlatformDashboardSummaryQuery,
@@ -245,8 +246,24 @@ export function PlatformWorkspaceContent({
   );
 
   const handleFinanceMutated = useCallback(() => {
+    const uid = liveUser?.id;
     void queryClient.invalidateQueries({
-      queryKey: platformQueryKeys.scope(liveUser?.id),
+      queryKey: financeQueryKeys.prefix(uid),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: platformQueryKeys.dashboardPrefix(uid),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: platformQueryKeys.ordersPrefix(uid),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: platformQueryKeys.afterSalesPrefix(uid),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: platformQueryKeys.inventoryPrefix(uid),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: platformQueryKeys.auditLogsPrefix(uid),
     });
   }, [queryClient, liveUser?.id]);
 

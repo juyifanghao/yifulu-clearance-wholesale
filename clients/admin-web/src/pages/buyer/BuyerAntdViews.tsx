@@ -209,6 +209,9 @@ export function LiveOnboardingView({
                   <img
                     src={BRAND_LOGO_SRC}
                     alt={BRAND.brandName}
+                    width={40}
+                    height={40}
+                    decoding="async"
                     className="h-full w-full object-cover"
                   />
                 </span>

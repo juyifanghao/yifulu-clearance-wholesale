@@ -110,7 +110,7 @@ export function usePlatformHealthQuery(enabled = true) {
       queryKey: RUNTIME_HEALTH_QUERY_KEY,
       enabled,
       staleTime: 60_000,
-      queryFn: () => api.health(),
+      queryFn: ({ signal }) => api.health(signal),
     },
     useAppQueryClient(),
   );

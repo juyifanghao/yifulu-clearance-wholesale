@@ -462,8 +462,32 @@ function StorefrontAppInner({
   ]);
 
   const filteredItems = useMemo(
-    () => filterAndSortCatalogItems(data.allItems, filters),
-    [data.allItems, filters],
+    () =>
+      filterAndSortCatalogItems(data.allItems, {
+        scene: filters.scene,
+        appliedKeyword: filters.appliedKeyword,
+        selectedCategory: filters.selectedCategory,
+        sellerFilter: filters.sellerFilter,
+        pickupOnly: filters.pickupOnly,
+        singleUnitOnly: filters.singleUnitOnly,
+        sampleOnly: filters.sampleOnly,
+        mixedBatchOnly: filters.mixedBatchOnly,
+        inspectionOnly: filters.inspectionOnly,
+        sortBy: filters.sortBy,
+      }),
+    [
+      data.allItems,
+      filters.appliedKeyword,
+      filters.inspectionOnly,
+      filters.mixedBatchOnly,
+      filters.pickupOnly,
+      filters.sampleOnly,
+      filters.scene,
+      filters.selectedCategory,
+      filters.sellerFilter,
+      filters.singleUnitOnly,
+      filters.sortBy,
+    ],
   );
 
   const navigateToMarket = useCallback(() => navigate("/market"), [navigate]);
@@ -554,7 +578,7 @@ function StorefrontAppInner({
     }
   }, [navigate, pageView, user]);
 
-  const handleOpenShopApply = () => {
+  const handleOpenShopApply = useCallback(() => {
     if (!data.capabilities.externalMerchantEntryEnabled) {
       if (user) {
         const entry = resolveMerchantEntry(user);
@@ -574,7 +598,41 @@ function StorefrontAppInner({
       }
       setOpenShopModal(true);
     }, "请先登录或免费注册账号，在线提交开店申请");
-  };
+  }, [
+    data.capabilities.externalMerchantEntryEnabled,
+    onSwitchWorkspace,
+    requireLogin,
+    user,
+  ]);
+
+  const { refreshBuyerStats, refreshCatalog } = data;
+  const handleRetryBuyerStats = useCallback(
+    () => void refreshBuyerStats(),
+    [refreshBuyerStats],
+  );
+
+  const handleRetryCatalog = useCallback(
+    () => void refreshCatalog(true),
+    [refreshCatalog],
+  );
+
+  const handleOpenAuth = useCallback(
+    (mode: "login" | "register", prompt = "") => {
+      pendingAfterLoginRef.current = null;
+      setAuthModal({ open: true, mode, prompt });
+    },
+    [],
+  );
+
+  const handleSwitchMerchant = useCallback(
+    () => onSwitchWorkspace("merchant"),
+    [onSwitchWorkspace],
+  );
+
+  const handleOpenFootprints = useCallback(
+    () => setQuickListMode("footprints"),
+    [],
+  );
 
   const openCartAndRefresh = () => {
     setCartOpen(true);
@@ -753,7 +811,7 @@ function StorefrontAppInner({
         onLoadMoreCatalog={data.loadMoreCatalog}
         buyerStats={data.buyerStats}
         buyerStatsError={data.buyerStatsError}
-        onRetryBuyerStats={() => void data.refreshBuyerStats()}
+        onRetryBuyerStats={handleRetryBuyerStats}
         buyerCenterRefreshKey={data.buyerCenterRefreshKey}
         cart={data.cart}
         cartItemCount={data.cartItemCount}
@@ -793,18 +851,15 @@ function StorefrontAppInner({
         }
         onReorder={data.handleReorder}
         onBuyerDataChanged={() => void data.refreshBuyerStats()}
-        onOpenAuth={(mode, prompt = "") => {
-          pendingAfterLoginRef.current = null;
-          setAuthModal({ open: true, mode, prompt });
-        }}
+        onOpenAuth={handleOpenAuth}
         onOpenShopApply={handleOpenShopApply}
-        onSwitchMerchant={() => onSwitchWorkspace("merchant")}
+        onSwitchMerchant={handleSwitchMerchant}
         onOpenCart={openCartAndRefresh}
         onQuickAddToCart={data.handleQuickAddToCart}
         onToggleFavorite={handleToggleFavorite}
         onOpenFavorites={handleOpenFavorites}
-        onOpenFootprints={() => setQuickListMode("footprints")}
-        onRetryCatalog={() => void data.refreshCatalog(true)}
+        onOpenFootprints={handleOpenFootprints}
+        onRetryCatalog={handleRetryCatalog}
         onNotify={onNotify}
       />
 

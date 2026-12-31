@@ -68,8 +68,21 @@ export function PlatformFinancePage({
 }) {
   const queryClient = useAppQueryClient();
   const [tab, setTab] = useState<FinanceTab>("payments");
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<FinanceTab>>(
+    () => new Set<FinanceTab>(["payments"]),
+  );
   const [filter, setFilter] = useState({ query: "", channel: "全部渠道" });
   const [reconcileOpen, setReconcileOpen] = useState(false);
+
+  const handleTabChange = useCallback((next: FinanceTab) => {
+    setTab(next);
+    setVisitedTabs((prev) => {
+      if (prev.has(next)) return prev;
+      const copy = new Set(prev);
+      copy.add(next);
+      return copy;
+    });
+  }, []);
 
   const canVerify = hasPermission(access, "platform.payment.verify");
   const canReconcile = hasPermission(access, "platform.reconciliation.read");
@@ -84,19 +97,27 @@ export function PlatformFinancePage({
     "platform.order.read",
   ]);
 
+  const reconciliationsEnabled =
+    canReconcile &&
+    (tab === "reconciliation" || visitedTabs.has("reconciliation"));
+  const invoicesEnabled =
+    canReadPayments && (tab === "invoices" || visitedTabs.has("invoices"));
+  const wechatShippingEnabled =
+    canReadWechatShipping &&
+    (tab === "wechatShipping" || visitedTabs.has("wechatShipping"));
+
   const healthQuery = useFinanceHealthQuery();
   const overviewQuery = useFinanceOverviewQuery(liveUserId, canReadPayments);
   const paymentsQuery = useFinancePaymentsQuery(liveUserId, canReadPayments);
   const vouchersQuery = useFinanceVouchersQuery(liveUserId, canReadPayments);
-  const refundsQuery = useFinanceRefundsQuery(liveUserId, canReadPayments);
   const reconciliationsQuery = useFinanceReconciliationsQuery(
     liveUserId,
-    canReconcile,
+    reconciliationsEnabled,
   );
-  const invoicesQuery = useFinanceInvoicesQuery(liveUserId, canReadPayments);
+  const invoicesQuery = useFinanceInvoicesQuery(liveUserId, invoicesEnabled);
   const wechatShippingQuery = useFinanceWechatShippingQuery(
     liveUserId,
-    canReadWechatShipping,
+    wechatShippingEnabled,
   );
   const remoteOrderStatesQuery = useFinanceRemoteOrderStatesQuery(
     liveUserId,
@@ -107,6 +128,28 @@ export function PlatformFinancePage({
     () => flattenInfinitePages(paymentsQuery.data?.pages),
     [paymentsQuery.data?.pages],
   );
+  const orderStateById = useMemo(
+    () => buildOrderStateById(orders, remoteOrderStatesQuery.data),
+    [orders, remoteOrderStatesQuery.data],
+  );
+  const hasPaymentsRefundSignal =
+    Boolean(overviewQuery.data?.pendingRefunds) ||
+    (overviewQuery.data?.refundedCents ?? 0) > 0 ||
+    basePayments.some(
+      (p) =>
+        p.refundedCents > 0 ||
+        orderStateById.get(p.orderId) === "PAYMENT_EXCEPTION",
+    );
+  const refundsEnabled =
+    canReadPayments &&
+    (tab === "refunds" ||
+      tab === "invoices" ||
+      visitedTabs.has("refunds") ||
+      visitedTabs.has("invoices") ||
+      reconcileOpen ||
+      (tab === "payments" && hasPaymentsRefundSignal));
+
+  const refundsQuery = useFinanceRefundsQuery(liveUserId, refundsEnabled);
   const refunds = useMemo(
     () => flattenInfinitePages(refundsQuery.data?.pages),
     [refundsQuery.data?.pages],
@@ -125,7 +168,7 @@ export function PlatformFinancePage({
   const missingRefundPaymentsQuery = useMissingRefundPaymentsQuery(
     liveUserId,
     missingPaymentIds,
-    canReadPayments,
+    refundsEnabled,
   );
 
   const payments = useMemo(
@@ -337,10 +380,6 @@ export function PlatformFinancePage({
     () => new Map(payments.map((p) => [p.id, p])),
     [payments],
   );
-  const orderStateById = useMemo(
-    () => buildOrderStateById(orders, remoteOrderStatesQuery.data),
-    [orders, remoteOrderStatesQuery.data],
-  );
   const lateRefundByOrderId = useMemo(
     () => buildLateRefundByOrderId(refunds),
     [refunds],
@@ -423,6 +462,38 @@ export function PlatformFinancePage({
   const channelFilterApplicable =
     tab === "payments" || tab === "refunds" || tab === "reconciliation";
 
+  const overviewFailed = Boolean(
+    canReadPayments &&
+      overviewQuery.error &&
+      !isForbiddenQueryError(overviewQuery.error),
+  );
+  const formatLazyTabLabel = (
+    title: string,
+    loaded: boolean,
+    loadedCount: number,
+    hasNextPage: boolean,
+    error: unknown,
+    overviewHint?: { count?: number; suffix: string; color?: string },
+  ) => {
+    if ((error && loadedCount === 0) || (!loaded && overviewFailed)) {
+      return `${title} (—)`;
+    }
+    if (loaded) {
+      return `${title} (${loadedCount}${hasNextPage ? "+" : ""})`;
+    }
+    if (overviewHint?.count && overviewHint.count > 0) {
+      return (
+        <span className="inline-flex items-center gap-1.5">
+          <span>{title}</span>
+          <Tag color={overviewHint.color ?? "processing"} className="m-0 text-2xs">
+            {overviewHint.count} {overviewHint.suffix}
+          </Tag>
+        </span>
+      );
+    }
+    return title;
+  };
+
   const tabItems = [
     {
       key: "payments",
@@ -434,38 +505,51 @@ export function PlatformFinancePage({
     },
     {
       key: "refunds",
-      label: `退款执行 (${
-        refundsError && refunds.length === 0
-          ? "—"
-          : `${refunds.length}${refundsQuery.hasNextPage ? "+" : ""}`
-      })`,
+      label: formatLazyTabLabel(
+        "退款执行",
+        refundsQuery.data !== undefined,
+        refunds.length,
+        Boolean(refundsQuery.hasNextPage),
+        refundsError,
+        { count: overviewQuery.data?.pendingRefunds, suffix: "待处理" },
+      ),
     },
     {
       key: "reconciliation",
-      label: `对账记录 (${
-        reconciliationsError && reconciliations.length === 0
-          ? "—"
-          : `${reconciliations.length}${reconciliationsQuery.hasNextPage ? "+" : ""}`
-      })`,
+      label: formatLazyTabLabel(
+        "对账记录",
+        reconciliationsQuery.data !== undefined,
+        reconciliations.length,
+        Boolean(reconciliationsQuery.hasNextPage),
+        reconciliationsError,
+        {
+          count: overviewQuery.data?.reconciliationMismatches,
+          suffix: "差异",
+          color: "warning",
+        },
+      ),
     },
     {
       key: "invoices",
-      label: `自营开票 (${
-        invoicesError && selfOperatedInvoices.length === 0
-          ? "—"
-          : `${selfOperatedInvoices.length}${invoicesQuery.hasNextPage ? "+" : ""}`
-      })`,
+      label: formatLazyTabLabel(
+        "自营开票",
+        invoicesQuery.data !== undefined,
+        selfOperatedInvoices.length,
+        Boolean(invoicesQuery.hasNextPage),
+        invoicesError,
+        { count: overviewQuery.data?.pendingInvoices, suffix: "待办" },
+      ),
     },
     {
       key: "wechatShipping",
       label: (
         <span className="inline-flex items-center gap-1.5">
           <span>
-            微信发货同步 (
             {wechatShippingError && wechatShippings.length === 0
-              ? "—"
-              : `${wechatShippings.length}${wechatShippingQuery.hasNextPage ? "+" : ""}`}
-            )
+              ? "微信发货同步 (—)"
+              : wechatShippingQuery.data !== undefined
+                ? `微信发货同步 (${wechatShippings.length}${wechatShippingQuery.hasNextPage ? "+" : ""})`
+                : "微信发货同步"}
           </span>
           {wechatAbnormalCount > 0 && (
             <Tag color="error" className="m-0 text-2xs">
@@ -500,7 +584,7 @@ export function PlatformFinancePage({
       <div className="rounded-xl border border-line bg-surface px-4 pt-2 pb-4 shadow-card">
         <Tabs
           activeKey={tab}
-          onChange={(next) => setTab(next as FinanceTab)}
+          onChange={(next) => handleTabChange(next as FinanceTab)}
           items={tabItems}
         />
 
@@ -522,7 +606,7 @@ export function PlatformFinancePage({
             onLoadMore={() => void paymentsQuery.fetchNextPage()}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
             onFinanceMutated={onFinanceMutated}
-            onSwitchTab={setTab}
+            onSwitchTab={handleTabChange}
             onNotify={onNotify}
           />
         )}
@@ -612,10 +696,11 @@ export function PlatformFinancePage({
           merchantNames={merchantNames}
           payments={payments}
           refunds={refunds}
+          refundsLoading={refundsQuery.isLoading}
           onClose={() => setReconcileOpen(false)}
           onCompleted={() => {
             onFinanceMutated?.();
-            setTab("reconciliation");
+            handleTabChange("reconciliation");
           }}
           onNotify={onNotify}
         />

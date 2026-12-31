@@ -655,8 +655,9 @@ describe("#709: MerchantAfterSalesPage hot refresh error preserves rows & cold e
 });
 
 describe("#726: Finance cursor pagination & HTTP 500 error propagation", () => {
-  it("paginates useFinanceVouchersQuery across nextCursor pages and propagates HTTP 500 errors", async () => {
+  it("paginates useFinanceVouchersQuery across nextCursor pages, skips redundant state scans when not truncated, and propagates HTTP 500 errors on truncated fallback", async () => {
     const queryClient = createAppQueryClient();
+    const stateRequests: string[] = [];
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = new URL(
@@ -665,6 +666,7 @@ describe("#726: Finance cursor pagination & HTTP 500 error propagation", () => {
       );
       const state = url.searchParams.get("state");
       const cursor = url.searchParams.get("cursor");
+      if (state) stateRequests.push(state);
 
       if (!state) {
         if (!cursor) {
@@ -678,40 +680,6 @@ describe("#726: Finance cursor pagination & HTTP 500 error propagation", () => {
         return Response.json({
           data: {
             items: [{ id: "v_all_2", paymentId: "p2", state: "VERIFIED" }],
-            nextCursor: null,
-          },
-        });
-      }
-
-      if (state === "SUBMITTED") {
-        if (!cursor) {
-          return Response.json({
-            data: {
-              items: [{ id: "v_sub_1", paymentId: "p3", state: "SUBMITTED" }],
-              nextCursor: "cur_sub_2",
-            },
-          });
-        }
-        return Response.json({
-          data: {
-            items: [{ id: "v_sub_2", paymentId: "p4", state: "SUBMITTED" }],
-            nextCursor: null,
-          },
-        });
-      }
-
-      if (state === "PRE_VERIFIED") {
-        if (!cursor) {
-          return Response.json({
-            data: {
-              items: [{ id: "v_pre_1", paymentId: "p5", state: "PRE_VERIFIED" }],
-              nextCursor: "cur_pre_2",
-            },
-          });
-        }
-        return Response.json({
-          data: {
-            items: [{ id: "v_pre_2", paymentId: "p6", state: "PRE_VERIFIED" }],
             nextCursor: null,
           },
         });
@@ -736,20 +704,33 @@ describe("#726: Finance cursor pagination & HTTP 500 error propagation", () => {
     expect(result.current.data?.map((v) => v.id).sort()).toEqual([
       "v_all_1",
       "v_all_2",
-      "v_pre_1",
-      "v_pre_2",
-      "v_sub_1",
-      "v_sub_2",
     ]);
+    expect(stateRequests).toEqual([]);
 
-    // Now verify HTTP 500 on PRE_VERIFIED propagates (not swallowed)
+    // When the unfiltered scan hits maxPages (50) with nextCursor still present,
+    // SUBMITTED and PRE_VERIFIED fallback scans run and HTTP 500 propagates (not swallowed).
     const queryClientErr = createAppQueryClient();
+    let allPageCount = 0;
+    const fallbackStates: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = new URL(
         typeof input === "string" ? input : input.toString(),
         "http://localhost",
       );
-      if (url.searchParams.get("state") === "PRE_VERIFIED") {
+      const state = url.searchParams.get("state");
+      if (!state) {
+        allPageCount += 1;
+        return Response.json({
+          data: {
+            items: [
+              { id: `v_all_${allPageCount}`, paymentId: `p_${allPageCount}`, state: "VERIFIED" },
+            ],
+            nextCursor: `cur_${allPageCount + 1}`,
+          },
+        });
+      }
+      fallbackStates.push(state);
+      if (state === "PRE_VERIFIED") {
         return Response.json(
           { error: { code: "INTERNAL_ERROR", message: "凭证查询异常" } },
           { status: 500 },
@@ -769,6 +750,9 @@ describe("#726: Finance cursor pagination & HTTP 500 error propagation", () => {
     await waitFor(() => {
       expect(errResult.current.isError).toBe(true);
     });
+    expect(allPageCount).toBe(50);
+    expect(fallbackStates).toContain("SUBMITTED");
+    expect(fallbackStates).toContain("PRE_VERIFIED");
     expect(errResult.current.error).toBeTruthy();
   });
 

@@ -139,6 +139,7 @@ export function MerchantGovernanceDrawer({
     <Drawer
       open
       size="default"
+      destroyOnHidden
       title={
         action === "sellerType"
           ? `变更卖家身份 · ${merchant.name}`

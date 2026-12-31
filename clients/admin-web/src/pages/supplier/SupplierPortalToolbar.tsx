@@ -50,6 +50,9 @@ export function SupplierPortalHeader({
           <img
             src={BRAND_LOGO_SRC}
             alt=""
+            width={36}
+            height={36}
+            decoding="async"
             className="h-full w-full object-cover"
           />
         </span>

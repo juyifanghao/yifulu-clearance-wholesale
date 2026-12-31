@@ -426,6 +426,9 @@ export function ConsoleLayout({
         <img
           src={BRAND_LOGO_SRC}
           alt=""
+          width={32}
+          height={32}
+          decoding="async"
           className="h-full w-full object-cover"
         />
       </div>
@@ -519,6 +522,7 @@ export function ConsoleLayout({
           placement="left"
           size={248}
           closable={false}
+          destroyOnHidden
           onClose={() => setMobileOpen(false)}
           styles={{ body: { padding: 0, overflow: "hidden" } }}
         >

@@ -35,6 +35,7 @@ export function MerchantDetailDrawer({
     <Drawer
       open={Boolean(detailMerchant)}
       size="large"
+      destroyOnHidden
       title={detailMerchant?.name ?? "商家详情"}
       extra={
         detailMerchant ? (

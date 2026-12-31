@@ -121,6 +121,7 @@ export function MerchantReviewDrawer({
     <Drawer
       open
       size="large"
+      destroyOnHidden
       title={`商家准入审核 · ${merchant.name}`}
       closable={!reviewMutation.isPending}
       keyboard={!reviewMutation.isPending}

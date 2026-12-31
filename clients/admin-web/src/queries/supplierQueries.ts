@@ -59,7 +59,11 @@ export function flattenInfinitePages<T extends { id: string }>(
 
 export function useSupplierHealthQuery() {
   return useQuery<HealthStatus>(
-    { queryKey: RUNTIME_HEALTH_QUERY_KEY, queryFn: () => api.health(), staleTime: 60_000 },
+    {
+      queryKey: RUNTIME_HEALTH_QUERY_KEY,
+      queryFn: ({ signal }) => api.health(signal),
+      staleTime: 60_000,
+    },
     useAppQueryClient(),
   );
 }

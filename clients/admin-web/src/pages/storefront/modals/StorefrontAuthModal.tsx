@@ -300,6 +300,9 @@ export function StorefrontAuthModal({
             <img
               src={BRAND_LOGO_SRC}
               alt=""
+              width={40}
+              height={40}
+              decoding="async"
               className="h-full w-full object-cover"
             />
           </span>

@@ -58,13 +58,14 @@ function isOptionalStateQueryError(cause: unknown): boolean {
 
 const MAX_FINANCE_PAGES = 50;
 
-export async function queryAllFinancePages<T>(
+async function queryAllFinancePagesWithMeta<T>(
   params: Omit<UnifiedQueryPageParams, "cursor" | "scope" | "surface">,
   maxPages = MAX_FINANCE_PAGES,
-): Promise<T[]> {
+): Promise<{ items: T[]; truncated: boolean }> {
   const allItems: T[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
+  let truncated = false;
 
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
     const page: PagedResponse<T> = await httpClient.queryPage<T>({
@@ -80,11 +81,23 @@ export async function queryAllFinancePages<T>(
     if (!nextCursor || seenCursors.has(nextCursor)) {
       break;
     }
+    if (pageIndex === maxPages - 1) {
+      truncated = true;
+      break;
+    }
     seenCursors.add(nextCursor);
     cursor = nextCursor;
   }
 
-  return allItems;
+  return { items: allItems, truncated };
+}
+
+export async function queryAllFinancePages<T>(
+  params: Omit<UnifiedQueryPageParams, "cursor" | "scope" | "surface">,
+  maxPages = MAX_FINANCE_PAGES,
+): Promise<T[]> {
+  const result = await queryAllFinancePagesWithMeta<T>(params, maxPages);
+  return result.items;
 }
 
 export async function fetchFinanceResource<T>(
@@ -134,7 +147,11 @@ function useFinanceInfiniteView<T>(
 
 export function useFinanceHealthQuery() {
   return useQuery<HealthStatus>(
-    { queryKey: RUNTIME_HEALTH_QUERY_KEY, queryFn: () => api.health(), staleTime: 60_000 },
+    {
+      queryKey: RUNTIME_HEALTH_QUERY_KEY,
+      queryFn: ({ signal }) => api.health(signal),
+      staleTime: 60_000,
+    },
     useAppQueryClient(),
   );
 }
@@ -180,12 +197,15 @@ export function useFinanceVouchersQuery(userId: string | null | undefined, enabl
       queryKey: financeQueryKeys.dataset(userId, "vouchers"),
       enabled,
       queryFn: async ({ signal }) => {
-        const [allItems, submittedItems, preVerifiedItems] = await Promise.all([
-          queryAllFinancePages<PlatformVoucherItem>({
-            view: "vouchers",
-            enrich: true,
-            signal,
-          }),
+        const allResult = await queryAllFinancePagesWithMeta<PlatformVoucherItem>({
+          view: "vouchers",
+          enrich: true,
+          signal,
+        });
+        if (!allResult.truncated) {
+          return allResult.items;
+        }
+        const [submittedItems, preVerifiedItems] = await Promise.all([
           queryAllFinancePages<PlatformVoucherItem>({
             view: "vouchers",
             state: "SUBMITTED",
@@ -204,7 +224,7 @@ export function useFinanceVouchersQuery(userId: string | null | undefined, enabl
             throw cause;
           }),
         ]);
-        return mergeById(allItems, [...submittedItems, ...preVerifiedItems]);
+        return mergeById(allResult.items, [...submittedItems, ...preVerifiedItems]);
       },
     },
     useAppQueryClient(),

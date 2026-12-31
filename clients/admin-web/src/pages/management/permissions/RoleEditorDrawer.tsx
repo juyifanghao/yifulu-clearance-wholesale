@@ -40,6 +40,7 @@ export function RoleEditorDrawer({
     <Drawer
       open={Boolean(role)}
       size="large"
+      destroyOnHidden
       title={
         role
           ? `岗位权限矩阵 · ${ROLE_CODE_LABEL[role.code] ?? role.name}`

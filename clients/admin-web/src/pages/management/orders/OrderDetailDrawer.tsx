@@ -103,6 +103,7 @@ export function OrderDetailDrawer({
     <Drawer
       open={Boolean(detailOrder)}
       size="large"
+      destroyOnHidden
       title="订单详情"
       extra={
         detailOrder ? (

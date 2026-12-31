@@ -188,6 +188,7 @@ export function AfterSalesDetailDrawer({
     <Drawer
       open={Boolean(activeCase)}
       size="large"
+      destroyOnHidden
       title="售后详情"
       extra={
         activeCase ? (

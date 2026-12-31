@@ -2,10 +2,16 @@ import { useContext, useEffect, useState } from "react";
 import { QueryClient, QueryClientContext, notifyManager } from "@tanstack/react-query";
 import { registerSessionResetListener } from "../services/api";
 
-// React 19 原生具备跨事件与微任务的自动批处理能力；同步刷新通知避免 setTimeout(0) 宏任务滞后导致乐观校准与 act 断言失步。
-notifyManager.setScheduler((callback) => {
-  callback();
-});
+// 仅在测试环境启用同步刷新通知，避免 setTimeout(0) 宏任务滞后导致乐观校准与 act 断言失步；
+// 生产环境恢复 TanStack Query 默认批处理与 structuralSharing。
+const IS_TEST_ENV =
+  import.meta.env.MODE === "test" || Boolean(import.meta.env.VITEST);
+
+if (IS_TEST_ENV) {
+  notifyManager.setScheduler((callback) => {
+    callback();
+  });
+}
 
 export const RUNTIME_HEALTH_QUERY_KEY = ["runtime-health"] as const;
 
@@ -18,7 +24,7 @@ export function createAppQueryClient(): QueryClient {
         retry: false,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
-        structuralSharing: false,
+        structuralSharing: true,
       },
       mutations: {
         retry: false,
