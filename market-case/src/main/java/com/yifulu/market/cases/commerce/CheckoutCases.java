@@ -67,8 +67,6 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.RecordComponent;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -539,7 +537,7 @@ public class CheckoutCases {
                     Instant extendedDeadline = runtime.now().plus(runtime.settings().reservationTtl());
                     TradeOrder quoted = order.quoteFreight(command.freightCents(), combinedNote, extendedDeadline);
                     if (explicitNoteProvided && combinedNote.isEmpty() && !quoted.freightNote().isEmpty()) {
-                        quoted = withClearedFreightNote(quoted);
+                        quoted = quoted.withFreightNote("");
                     }
                     StockReservation hold = tx.getForUpdate(StockReservation.class, order.id());
                     StockReservation extendedHold = hold.extendDeadline(quoted.expiresAt());
@@ -786,24 +784,6 @@ public class CheckoutCases {
                 ? terms + "｜" + extra
                 : (!terms.isEmpty() ? terms : extra);
         return Checks.text(joined, "FREIGHT_NOTE", 500);
-    }
-
-    private static TradeOrder withClearedFreightNote(TradeOrder order) {
-        try {
-            RecordComponent[] components = TradeOrder.class.getRecordComponents();
-            Class<?>[] paramTypes = new Class<?>[components.length];
-            Object[] values = new Object[components.length];
-            for (int i = 0; i < components.length; i++) {
-                paramTypes[i] = components[i].getType();
-                values[i] = "freightNote".equals(components[i].getName())
-                        ? ""
-                        : components[i].getAccessor().invoke(order);
-            }
-            Constructor<TradeOrder> canonical = TradeOrder.class.getDeclaredConstructor(paramTypes);
-            return canonical.newInstance(values);
-        } catch (ReflectiveOperationException ex) {
-            throw new IllegalStateException("Failed to clear TradeOrder freightNote", ex);
-        }
     }
 
     private String deterministicPreviewId(

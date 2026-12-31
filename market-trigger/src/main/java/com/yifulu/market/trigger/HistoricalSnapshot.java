@@ -1,5 +1,7 @@
 package com.yifulu.market.trigger;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import java.math.BigDecimal;
@@ -7,7 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 交易下单商品披露快照与审核记录快照的 HTTP 白名单投影器（按路由语境严格裁剪敏感成本与隐私字段）。
@@ -139,11 +140,12 @@ final class HistoricalSnapshot {
 
     private static final int MAX_DISCLOSURE_CACHE_ENTRIES = 512;
     private static final int MAX_CACHEABLE_RAW_LENGTH = 16_384;
-    private static volatile CodecDisclosureCache disclosureCache;
+    private static final Cache<Codec, Cache<DisclosureCacheKey, String>> DISCLOSURE_CACHES = Caffeine.newBuilder()
+            .weakKeys()
+            .executor(Runnable::run)
+            .build();
 
     private record DisclosureCacheKey(String scene, String raw) {}
-
-    private record CodecDisclosureCache(Codec codec, ConcurrentHashMap<DisclosureCacheKey, String> entries) {}
 
     static Map<String, Object> disclosure(Codec codec, String scene, String raw) {
         Fields shape = scene == null ? null : switch (scene) {
@@ -162,25 +164,14 @@ final class HistoricalSnapshot {
         if (codec == null || scene == null || raw == null || raw.length() > MAX_CACHEABLE_RAW_LENGTH) {
             return codec.encode(disclosure(codec, scene, raw));
         }
-        CodecDisclosureCache slot = disclosureCache;
-        if (slot == null) {
-            slot = new CodecDisclosureCache(codec, new ConcurrentHashMap<>(128));
-            disclosureCache = slot;
-        }
-        if (slot.codec() != codec) {
-            return codec.encode(disclosure(codec, scene, raw));
-        }
+        Cache<DisclosureCacheKey, String> cache = DISCLOSURE_CACHES.get(
+                codec,
+                ignored -> Caffeine.newBuilder()
+                        .maximumSize(MAX_DISCLOSURE_CACHE_ENTRIES)
+                        .executor(Runnable::run)
+                        .build());
         var key = new DisclosureCacheKey(scene, raw);
-        String cached = slot.entries().get(key);
-        if (cached != null) {
-            return cached;
-        }
-        String encoded = codec.encode(disclosure(codec, scene, raw));
-        if (slot.entries().size() >= MAX_DISCLOSURE_CACHE_ENTRIES) {
-            slot.entries().clear();
-        }
-        slot.entries().putIfAbsent(key, encoded);
-        return encoded;
+        return cache.get(key, k -> codec.encode(disclosure(codec, k.scene(), k.raw())));
     }
 
     static String encodeReview(Codec codec, String targetType, String raw) {

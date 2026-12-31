@@ -25,6 +25,7 @@ import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisCommandReceiptRelationalRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,14 @@ class CodeHygieneArchitectureTest {
     private static final Map<String, String> TWO_PHASE_RECEIPT_METHOD_ALLOWLIST = Map.of(
             "com.yifulu.market.cases.fulfillment.LogisticsQueryCases", "issueWaybill");
 
+    /**
+     * Read-only persistence row rehydration into {@link CommandReceipt}, replacing reflective constructor bypass
+     * with an explicit compile-time call while keeping GUARD-05 closed to all command writers.
+     */
+    private static final Map<String, String> RECEIPT_REHYDRATION_METHOD_ALLOWLIST = Map.of(
+            "com.yifulu.market.infrastructure.mybatis.operations.MyBatisCommandReceiptRelationalRepository",
+            "toDomain");
+
     /** Forbidden caller-identity field names on HTTP request DTOs (acting identity comes solely from Bearer Session). */
     private static final Set<String> FORBIDDEN_REQUEST_IDENTITY_FIELDS = Set.of(
             "actorId",
@@ -74,7 +83,9 @@ class CodeHygieneArchitectureTest {
     /** Rule 2 (GUARD-05): Prevent a second ad-hoc CommandReceipt writer outside DefaultCommandKernel (and issueWaybill's two-phase protocol). */
     @ArchTest
     static final ArchRule only_case_support_creates_command_receipts = commandReceiptCreationRule(
-            AUTHORITATIVE_RECEIPT_KERNEL_CLASS, TWO_PHASE_RECEIPT_METHOD_ALLOWLIST);
+            AUTHORITATIVE_RECEIPT_KERNEL_CLASS,
+            TWO_PHASE_RECEIPT_METHOD_ALLOWLIST,
+            RECEIPT_REHYDRATION_METHOD_ALLOWLIST);
 
     /** Rule 3: Concrete Repository implementations must explicitly declare findForUpdate(Class, String). */
     @ArchTest
@@ -95,7 +106,15 @@ class CodeHygieneArchitectureTest {
 
     static ArchRule commandReceiptCreationRule(
             String kernelClassName, Map<String, String> twoPhaseMethodAllowlist) {
-        return classes().should(notConstructCommandReceiptOutsideKernel(kernelClassName, twoPhaseMethodAllowlist));
+        return commandReceiptCreationRule(kernelClassName, twoPhaseMethodAllowlist, Map.of());
+    }
+
+    static ArchRule commandReceiptCreationRule(
+            String kernelClassName,
+            Map<String, String> twoPhaseMethodAllowlist,
+            Map<String, String> rehydrationMethodAllowlist) {
+        return classes().should(notConstructCommandReceiptOutsideKernel(
+                kernelClassName, twoPhaseMethodAllowlist, rehydrationMethodAllowlist));
     }
 
     private static DescribedPredicate<JavaClass> concreteAggregate() {
@@ -123,7 +142,9 @@ class CodeHygieneArchitectureTest {
     }
 
     private static ArchCondition<JavaClass> notConstructCommandReceiptOutsideKernel(
-            String kernelClassName, Map<String, String> twoPhaseMethodAllowlist) {
+            String kernelClassName,
+            Map<String, String> twoPhaseMethodAllowlist,
+            Map<String, String> rehydrationMethodAllowlist) {
         return new ArchCondition<>(
                 "not construct CommandReceipt outside authoritative DefaultCommandKernel") {
             @Override
@@ -131,7 +152,8 @@ class CodeHygieneArchitectureTest {
                 for (JavaConstructorCall call : item.getConstructorCallsFromSelf()) {
                     if (call.getTargetOwner().isEquivalentTo(CommandReceipt.class)
                             && !isAllowedCommandReceiptOrigin(
-                                    item, call.getOrigin().getName(), kernelClassName, twoPhaseMethodAllowlist)) {
+                                    item, call.getOrigin().getName(), kernelClassName, twoPhaseMethodAllowlist,
+                                    rehydrationMethodAllowlist)) {
                         events.add(SimpleConditionEvent.violated(item,
                                 "Class " + item.getName() + " directly instantiates CommandReceipt in "
                                         + call.getOrigin().getFullName()
@@ -141,7 +163,8 @@ class CodeHygieneArchitectureTest {
                 for (JavaConstructorReference ref : item.getConstructorReferencesFromSelf()) {
                     if (ref.getTargetOwner().isEquivalentTo(CommandReceipt.class)
                             && !isAllowedCommandReceiptOrigin(
-                                    item, ref.getOrigin().getName(), kernelClassName, twoPhaseMethodAllowlist)) {
+                                    item, ref.getOrigin().getName(), kernelClassName, twoPhaseMethodAllowlist,
+                                    rehydrationMethodAllowlist)) {
                         events.add(SimpleConditionEvent.violated(item,
                                 "Class " + item.getName() + " references CommandReceipt::new in "
                                         + ref.getOrigin().getFullName()
@@ -156,8 +179,13 @@ class CodeHygieneArchitectureTest {
             JavaClass originOwner,
             String originMethodName,
             String kernelClassName,
-            Map<String, String> twoPhaseMethodAllowlist) {
+            Map<String, String> twoPhaseMethodAllowlist,
+            Map<String, String> rehydrationMethodAllowlist) {
         if (originOwner.getName().equals(kernelClassName)) {
+            return true;
+        }
+        String allowedRehydration = rehydrationMethodAllowlist.get(originOwner.getName());
+        if (allowedRehydration != null && originMethodName.equals(allowedRehydration)) {
             return true;
         }
         String allowedMethod = twoPhaseMethodAllowlist.get(originOwner.getName());
@@ -289,8 +317,19 @@ class CodeHygieneArchitectureTest {
 
         JavaClasses authoritativeFixture = new ClassFileImporter().importClasses(
                 DefaultCommandKernel.class,
-                LogisticsQueryCases.class);
+                LogisticsQueryCases.class,
+                MyBatisCommandReceiptRelationalRepository.class);
         only_case_support_creates_command_receipts.check(authoritativeFixture);
+
+        JavaClasses wrongMethodInRehydrationClass = new ClassFileImporter().importClasses(
+                RehydrationClassCallingReceiptInWrongMethod.class);
+        ArchRule scopedRehydrationRule = commandReceiptCreationRule(
+                AUTHORITATIVE_RECEIPT_KERNEL_CLASS,
+                Map.of(),
+                Map.of(RehydrationClassCallingReceiptInWrongMethod.class.getName(), "toDomain"));
+        AssertionError wrongRehydrationViolation = assertThrows(AssertionError.class,
+                () -> scopedRehydrationRule.check(wrongMethodInRehydrationClass));
+        assertTrue(wrongRehydrationViolation.getMessage().contains("unapprovedWrite"));
     }
 
     @Test
@@ -358,6 +397,13 @@ class CodeHygieneArchitectureTest {
         CommandReceipt unapprovedHelper() {
             return new CommandReceipt(
                     "rcp_wrong_method", 0L, "u_1", "IssueWaybill", "fp_1", "WaybillPending", "{}", Instant.EPOCH);
+        }
+    }
+
+    private static final class RehydrationClassCallingReceiptInWrongMethod {
+        CommandReceipt unapprovedWrite() {
+            return new CommandReceipt(
+                    "rcp_wrong_rehydrate", 0L, "u_1", "OrderPlace", "fp_1", "TradeOrder", "{}", Instant.EPOCH);
         }
     }
 

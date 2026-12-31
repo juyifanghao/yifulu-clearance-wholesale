@@ -221,6 +221,12 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 expiresAt, sellerType, freightMode, freightSettlement, freightNote,
                 purchasePurpose, disclosureAckDigest, disclosureAckAt, taxPolicySnapshot, previewId);
     }
+    public TradeOrder withFreightNote(String newFreightNote) {
+        return new TradeOrder(id, version, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
+                delivery, payeeRef, state, paymentState, shipped, received, refundBudget, createdAt,
+                expiresAt, sellerType, freightMode, freightSettlement, newFreightNote,
+                purchasePurpose, disclosureAckDigest, disclosureAckAt, taxPolicySnapshot, previewId);
+    }
     public TradeOrder quoteFreight(long quotedFreightCents, String nextFreightNote, Instant candidateExpiresAt) {
         TradeOrderState current = stateEnum();
         require((current == TradeOrderState.AWAITING_FREIGHT_QUOTE
