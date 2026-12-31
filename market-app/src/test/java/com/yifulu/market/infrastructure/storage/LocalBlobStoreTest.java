@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.storage;
 
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.StorageVisibility;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -19,9 +20,6 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.logging.Logger;
-import java.util.logging.SimpleFormatter;
-import java.util.logging.StreamHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
@@ -162,31 +160,39 @@ class LocalBlobStoreTest {
     void publishedKeySurvivesBothUnlinkFailuresAndDiagnosesThePart() throws Exception {
         var unlinkFailure = new IOException("synthetic unlink failure");
         var deletionAttempts = new ArrayList<Path>();
+        record WarnEvent(String event, Map<String, Object> fields, Throwable error) {}
+        var warnings = new ArrayList<WarnEvent>();
+        DiagnosticLogPort diagnosticLog = new DiagnosticLogPort() {
+            @Override
+            public void info(String event, Map<String, Object> fields) {
+            }
+
+            @Override
+            public void warn(String event, Map<String, Object> fields, Throwable error) {
+                warnings.add(new WarnEvent(event, fields, error));
+            }
+
+            @Override
+            public void error(String event, Map<String, Object> fields, Throwable error) {
+            }
+        };
         var store = new LocalBlobStore(root, 0, new LocalBlobStore.FileOperations() {
             @Override
             void deleteIfExists(Path file) throws IOException {
                 deletionAttempts.add(file);
                 throw unlinkFailure;
             }
-        });
-        var diagnostics = new ByteArrayOutputStream();
-        var handler = new StreamHandler(diagnostics, new SimpleFormatter());
-        var logger = Logger.getLogger(LocalBlobStore.class.getName());
-        logger.addHandler(handler);
-        String key;
-        try {
-            key = store.store(ID, DATA);
-        } finally {
-            logger.removeHandler(handler);
-            handler.close();
-        }
+        }, diagnosticLog);
+        String key = store.store(ID, DATA);
 
         assertEquals(BIN, key);
         var part = root.resolve(PART);
         var stable = root.resolve(key);
         assertEquals(List.of(part), deletionAttempts);
-        assertTrue(diagnostics.toString().contains(PART));
-        assertTrue(diagnostics.toString().contains(unlinkFailure.getMessage()));
+        assertEquals(1, warnings.size());
+        assertEquals("local_blob_store.part_cleanup_failed", warnings.get(0).event());
+        assertEquals(Map.of("file", PART), warnings.get(0).fields());
+        assertSame(unlinkFailure, warnings.get(0).error());
         assertTrue(Files.isSameFile(stable, part));
         assertArrayEquals(DATA, LocalBlobStore.forReadOnlyVerification(root).read(key));
         if (store.isPosixSupported()) {

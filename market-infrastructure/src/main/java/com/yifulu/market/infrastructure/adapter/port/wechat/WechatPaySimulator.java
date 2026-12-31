@@ -27,7 +27,7 @@ import java.security.SecureRandom;
 import static com.yifulu.market.types.BusinessException.require;
 /**
  * 仅演示的微信支付模拟渠道：不发起任何外部网络请求，不产生真实扣款/退款，永远不能作为真实资金到账证据。
- * 只由 RuntimeWiring 在 LIVE_MODE=false、WECHAT_PAY_SIMULATOR_ENABLED=true 且无任何真实商户凭据时装配。
+ * 只由 MarketExternalPortsConfig 在 LIVE_MODE=false、WECHAT_PAY_SIMULATOR_ENABLED=true 且无任何真实商户凭据时装配。
  * 仅维护“模拟渠道侧”账单状态（DATA_DIR/wechat-pay-simulator.json），不直接读写本地业务数据库；
  * 本地订单入账/关单/退款仍必须经 WechatPaymentCases 的查单与事实校验链路提交。
  * 拒绝一切外部 /api/wechat/notify 回调，防止未验签报文伪造入账。

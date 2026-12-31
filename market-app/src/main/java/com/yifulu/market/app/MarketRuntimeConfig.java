@@ -100,12 +100,20 @@ public final class MarketRuntimeConfig {
 
     public static ObjectStorageAccessPort resolveObjectStorage(
             Map<String, String> env, Path dataDir, ObjectStorageAccessPort objectStorageOverride) {
+        return resolveObjectStorage(env, dataDir, objectStorageOverride, DiagnosticLogPort.NOOP);
+    }
+
+    public static ObjectStorageAccessPort resolveObjectStorage(
+            Map<String, String> env,
+            Path dataDir,
+            ObjectStorageAccessPort objectStorageOverride,
+            DiagnosticLogPort diagnosticLog) {
         if (objectStorageOverride != null) {
             return objectStorageOverride;
         }
         long minDiskBytes = Long.parseLong(
                 env.getOrDefault("DISK_MIN_FREE_BYTES", String.valueOf(LocalBlobStore.DEFAULT_MIN_FREE_BYTES)));
-        return new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes);
+        return new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes, diagnosticLog);
     }
 
     public static boolean parseAllowPlaintextRead(Map<String, String> env, boolean liveMode) {

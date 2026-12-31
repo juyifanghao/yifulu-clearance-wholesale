@@ -261,10 +261,15 @@ class MarketDefaultPortsConfig {
 
     @Bean
     @ConditionalOnMissingBean(ObjectStorageAccessPort.class)
-    ObjectStorageAccessPort defaultObjectStorageAccessPort(MarketEnvironment marketEnv) {
+    ObjectStorageAccessPort defaultObjectStorageAccessPort(
+            MarketEnvironment marketEnv, ObjectProvider<DiagnosticLogPort> logProvider) {
         ObjectStorageAccessPort s3Port = RelationalEngineFactory.resolveObjectStorage(
                 marketEnv.env(), marketEnv.live());
-        return MarketRuntimeConfig.resolveObjectStorage(marketEnv.env(), marketEnv.dataDir(), s3Port);
+        return MarketRuntimeConfig.resolveObjectStorage(
+                marketEnv.env(),
+                marketEnv.dataDir(),
+                s3Port,
+                logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP));
     }
 
     @Bean

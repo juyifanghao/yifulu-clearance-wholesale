@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.storage;
 
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectKeyGuard;
 import com.yifulu.market.types.BusinessException;
@@ -21,10 +22,9 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * 私有文件目录不挂载到静态资源。文件访问必须先完成 Evidence 权限检查。
@@ -37,7 +37,6 @@ import java.util.logging.Logger;
  * {@code backup_market.py} AES-256-GCM 离机加密归档（S03），不在应用层重复构建单文件加密系统。
  */
 public final class LocalBlobStore implements ObjectStorageAccessPort {
-    private static final Logger LOGGER = Logger.getLogger(LocalBlobStore.class.getName());
     public static final long DEFAULT_MIN_FREE_BYTES = 16L * 1024 * 1024;
     public static final long DEFAULT_MAX_OBJECT_BYTES = 10L * 1024 * 1024;
     public static final Set<PosixFilePermission> DIR_POSIX_PERMS = Collections.unmodifiableSet(EnumSet.of(
@@ -53,6 +52,7 @@ public final class LocalBlobStore implements ObjectStorageAccessPort {
     private final boolean posixSupported;
     private final boolean readOnlyVerification;
     private final FileOperations files;
+    private final DiagnosticLogPort diagnosticLog;
 
     static class FileOperations {
         void writeAndForce(FileChannel channel, byte[] bytes) throws IOException {
@@ -69,19 +69,33 @@ public final class LocalBlobStore implements ObjectStorageAccessPort {
     }
 
     public LocalBlobStore(Path root) {
-        this(root, DEFAULT_MIN_FREE_BYTES);
+        this(root, DEFAULT_MIN_FREE_BYTES, DiagnosticLogPort.NOOP);
     }
 
     public LocalBlobStore(Path root, long minFreeBytes) {
-        this(root, minFreeBytes, new FileOperations());
+        this(root, minFreeBytes, DiagnosticLogPort.NOOP);
+    }
+
+    public LocalBlobStore(Path root, long minFreeBytes, DiagnosticLogPort diagnosticLog) {
+        this(root, minFreeBytes, false, new FileOperations(), diagnosticLog);
     }
 
     LocalBlobStore(Path root, long minFreeBytes, FileOperations files) {
-        this(root, minFreeBytes, false, files);
+        this(root, minFreeBytes, false, files, DiagnosticLogPort.NOOP);
     }
 
-    private LocalBlobStore(Path root, long minFreeBytes, boolean readOnlyVerification, FileOperations files) {
+    LocalBlobStore(Path root, long minFreeBytes, FileOperations files, DiagnosticLogPort diagnosticLog) {
+        this(root, minFreeBytes, false, files, diagnosticLog);
+    }
+
+    private LocalBlobStore(
+            Path root,
+            long minFreeBytes,
+            boolean readOnlyVerification,
+            FileOperations files,
+            DiagnosticLogPort diagnosticLog) {
         this.files = Objects.requireNonNull(files, "files");
+        this.diagnosticLog = diagnosticLog == null ? DiagnosticLogPort.NOOP : diagnosticLog;
         Objects.requireNonNull(root, "root");
         if (minFreeBytes < 0)
             throw new IllegalArgumentException("minFreeBytes must be >= 0");
@@ -119,7 +133,7 @@ public final class LocalBlobStore implements ObjectStorageAccessPort {
      * 不执行 {@code createDirectories}，不修改目录权限，且禁止调用 {@link #store(String, byte[])}。
      */
     public static LocalBlobStore forReadOnlyVerification(Path root) {
-        return new LocalBlobStore(root, 0L, true, new FileOperations());
+        return new LocalBlobStore(root, 0L, true, new FileOperations(), DiagnosticLogPort.NOOP);
     }
 
     private static boolean detectPosixSupport(Path target) throws IOException {
@@ -402,8 +416,8 @@ public final class LocalBlobStore implements ObjectStorageAccessPort {
         try {
             files.deleteIfExists(part);
         } catch (IOException | RuntimeException failure) {
-            LOGGER.log(Level.WARNING, "Evidence published; temporary link cleanup failed: " + part.getFileName(),
-                    failure);
+            diagnosticLog.warn("local_blob_store.part_cleanup_failed",
+                    Map.of("file", String.valueOf(part.getFileName())), failure);
         }
     }
 

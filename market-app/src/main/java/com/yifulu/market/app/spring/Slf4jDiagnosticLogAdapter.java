@@ -1,7 +1,7 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
-import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
+import com.yifulu.market.infrastructure.logging.LogRedactor;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -24,7 +24,7 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
         if (!LOGGER.isInfoEnabled()) {
             return;
         }
-        withMdc(event, fields, null, () -> LOGGER.info(StructuredJsonLogger.sanitizeSingleLine(
+        withMdc(event, fields, null, () -> LOGGER.info(LogRedactor.sanitizeSingleLine(
                 event == null ? "diagnostic.info" : event)));
     }
 
@@ -33,9 +33,9 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
         if (!LOGGER.isWarnEnabled()) {
             return;
         }
-        Throwable safeError = StructuredJsonLogger.sanitizeThrowable(error);
+        Throwable safeError = LogRedactor.sanitizeThrowable(error);
         withMdc(event, fields, error, () -> {
-            String msg = StructuredJsonLogger.sanitizeSingleLine(event == null ? "diagnostic.warn" : event);
+            String msg = LogRedactor.sanitizeSingleLine(event == null ? "diagnostic.warn" : event);
             if (safeError != null) {
                 LOGGER.warn(msg, safeError);
             } else {
@@ -49,9 +49,9 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
         if (!LOGGER.isErrorEnabled()) {
             return;
         }
-        Throwable safeError = StructuredJsonLogger.sanitizeThrowable(error);
+        Throwable safeError = LogRedactor.sanitizeThrowable(error);
         withMdc(event, fields, error, () -> {
-            String msg = StructuredJsonLogger.sanitizeSingleLine(event == null ? "diagnostic.error" : event);
+            String msg = LogRedactor.sanitizeSingleLine(event == null ? "diagnostic.error" : event);
             if (safeError != null) {
                 LOGGER.error(msg, safeError);
             } else {
@@ -65,19 +65,19 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
         var addedKeys = new ArrayList<String>();
         try {
             if (fields != null) {
-                StructuredJsonLogger.sanitizeFields(fields).forEach((k, v) -> {
+                LogRedactor.sanitizeFields(fields).forEach((k, v) -> {
                     if (k == null || v == null)
                         return;
                     String outKey = RESERVED_MDC_KEYS.contains(k.toLowerCase(Locale.ROOT)) ? "field_" + k : k;
-                    putMdc(addedKeys, outKey, StructuredJsonLogger.sanitizeSingleLine(v));
+                    putMdc(addedKeys, outKey, LogRedactor.sanitizeSingleLine(v));
                 });
             }
-            putMdc(addedKeys, "event", StructuredJsonLogger.sanitizeSingleLine(event == null ? "unknown" : event));
+            putMdc(addedKeys, "event", LogRedactor.sanitizeSingleLine(event == null ? "unknown" : event));
             if (rawErrorForSql != null) {
-                SQLException sql = StructuredJsonLogger.findSqlException(rawErrorForSql);
+                SQLException sql = LogRedactor.findSqlException(rawErrorForSql);
                 if (sql != null) {
                     if (sql.getSQLState() != null) {
-                        putMdc(addedKeys, "sqlState", StructuredJsonLogger.sanitizeSingleLine(sql.getSQLState()));
+                        putMdc(addedKeys, "sqlState", LogRedactor.sanitizeSingleLine(sql.getSQLState()));
                     }
                     putMdc(addedKeys, "sqlErrorCode", String.valueOf(sql.getErrorCode()));
                 }

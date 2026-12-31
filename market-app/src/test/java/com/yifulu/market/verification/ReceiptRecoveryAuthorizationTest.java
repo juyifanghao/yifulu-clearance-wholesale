@@ -14,7 +14,8 @@ import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.cases.shared.Settings;
-import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.infrastructure.logging.LogRedactor;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -139,7 +140,7 @@ class ReceiptRecoveryAuthorizationTest {
         try (var f = new MarketTestWorld(db, Settings.local())) {
             var messages = new ArrayList<String>();
             var support = new CaseSupport(db, f.json, f.s.security, f.time, f.s.settings,
-                    new StructuredJsonLogger(f.time, messages::add));
+                    capturingJsonLog(f.time, f.json, messages));
             var api = MockMvcApiDriver.builder(f).withCaseSupport(support).build();
             var user = f.identity.register("receipt_http", "ContractPass#1234");
             var actor = new Actor(user.userId());
@@ -184,6 +185,56 @@ class ReceiptRecoveryAuthorizationTest {
                     key, user.token()))
                 assertFalse(log.contains(privateValue));
         }
+    }
+
+    private static DiagnosticLogPort capturingJsonLog(
+            java.time.Clock clock, com.yifulu.market.types.Codec json, List<String> sink) {
+        Set<String> reserved = Set.of(
+                "timestamp", "level", "event", "exception", "errormessage", "sqlstate", "sqlerrorcode", "stacktrace");
+        return new DiagnosticLogPort() {
+            @Override
+            public void info(String event, Map<String, Object> fields) {
+                emit("INFO", event, fields, null);
+            }
+
+            @Override
+            public void warn(String event, Map<String, Object> fields, Throwable error) {
+                emit("WARN", event, fields, error);
+            }
+
+            @Override
+            public void error(String event, Map<String, Object> fields, Throwable error) {
+                emit("ERROR", event, fields, error);
+            }
+
+            private void emit(String level, String event, Map<String, Object> fields, Throwable error) {
+                var root = new LinkedHashMap<String, Object>();
+                root.put("timestamp", clock.instant().toString());
+                root.put("level", level);
+                root.put("event", event == null ? "unknown" : event);
+                if (fields != null && !fields.isEmpty()) {
+                    LogRedactor.sanitizeFields(fields).forEach((k, v) -> {
+                        String outKey = reserved.contains(k.toLowerCase(Locale.ROOT)) ? "field_" + k : k;
+                        root.put(outKey, v);
+                    });
+                }
+                if (error != null) {
+                    Throwable safe = LogRedactor.sanitizeThrowable(error);
+                    root.put("exception", error.getClass().getName());
+                    if (safe != null && safe.getMessage() != null && !safe.getMessage().isBlank()) {
+                        root.put("errorMessage", safe.getMessage());
+                    }
+                    SQLException sql = LogRedactor.findSqlException(error);
+                    if (sql != null) {
+                        if (sql.getSQLState() != null) {
+                            root.put("sqlState", sql.getSQLState());
+                        }
+                        root.put("sqlErrorCode", sql.getErrorCode());
+                    }
+                }
+                sink.add(json.encode(root));
+            }
+        };
     }
 
     private void verifyCommandRecovery(UserChange change, ContendedStore db) throws Exception {
