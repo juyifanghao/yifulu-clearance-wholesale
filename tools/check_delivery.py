@@ -157,22 +157,44 @@ def check_secret_ignore_hygiene():
             )
             last_idx = idx
 
-    for must_ignore in ('.env', '.env.prod', '.env.backup', '.env.local', 'config/.env.prod', 'clients/admin-web/.env.local'):
-        for extra_flags in ([], ['--no-index']):
-            res = subprocess.run(
-                ['git', 'check-ignore', '-q', *extra_flags, must_ignore],
-                cwd=R,
-                check=False,
-            )
-            assert res.returncode == 0, f'git check-ignore {extra_flags} must ignore secret file path: {must_ignore}'
+    must_ignore = (
+        '.env',
+        '.env.prod',
+        '.env.backup',
+        '.env.local',
+        'config/.env.prod',
+        'clients/admin-web/.env.local',
+    )
+    must_keep = (
+        '.env.example',
+        '.env.prod.example',
+        '.env.backup.example',
+        'clients/admin-web/.env.example',
+    )
 
-    for must_keep in ('.env.example', '.env.prod.example', '.env.backup.example', 'clients/admin-web/.env.example'):
-        res = subprocess.run(
-            ['git', 'check-ignore', '-q', '--no-index', must_keep],
-            cwd=R,
-            check=False,
-        )
-        assert res.returncode == 1, f'git check-ignore --no-index must NOT ignore template file: {must_keep}'
+    res_index = subprocess.run(
+        ['git', 'check-ignore', '-z', '--stdin'],
+        cwd=R,
+        input=('\0'.join(must_ignore) + '\0').encode('utf-8'),
+        capture_output=True,
+        check=False,
+    )
+    ignored_index = {p for p in res_index.stdout.decode('utf-8', errors='replace').split('\0') if p}
+    missing_index = [p for p in must_ignore if p not in ignored_index]
+    assert not missing_index, f'git check-ignore [] must ignore secret file paths: {missing_index}'
+
+    res_no_index = subprocess.run(
+        ['git', 'check-ignore', '-z', '--no-index', '--stdin'],
+        cwd=R,
+        input=('\0'.join((*must_ignore, *must_keep)) + '\0').encode('utf-8'),
+        capture_output=True,
+        check=False,
+    )
+    ignored_no_index = {p for p in res_no_index.stdout.decode('utf-8', errors='replace').split('\0') if p}
+    missing_no_index = [p for p in must_ignore if p not in ignored_no_index]
+    assert not missing_no_index, f"git check-ignore ['--no-index'] must ignore secret file paths: {missing_no_index}"
+    badly_ignored = [p for p in must_keep if p in ignored_no_index]
+    assert not badly_ignored, f'git check-ignore --no-index must NOT ignore template files: {badly_ignored}'
 
     tracked = subprocess.run(
         ['git', '-c', 'core.quotepath=false', 'ls-files'],

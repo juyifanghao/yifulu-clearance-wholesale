@@ -16,7 +16,7 @@ export async function runMerchantPublishAndPricing({ browser, entryPrefix, fixtu
 
     // 1. 访问 #merchant 未登录门禁页并完成商家登录
     await page.goto(buildConsoleUrl(entryPrefix, "#merchant"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByLabel("账号名").fill(fixture.merchantSeller.login);
     await page.getByLabel("登录密码").fill(fixture.merchantSeller.password);
@@ -41,7 +41,7 @@ export async function runMerchantPublishAndPricing({ browser, entryPrefix, fixtu
 
     // 3. 进入清仓批次页（#merchant/clearance）发布尾货批次
     await page.goto(buildConsoleUrl(entryPrefix, "#merchant/clearance"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     const publishClearanceBtn = page.getByRole("button", { name: "发布清仓批次" });
     await publishClearanceBtn.waitFor({ timeout: 10_000 });
@@ -87,7 +87,7 @@ export async function runMerchantPublishAndPricing({ browser, entryPrefix, fixtu
 
     // 4. 进入批发商品与报价页（#merchant/products）配置混批策略并修改阶梯价
     await page.goto(buildConsoleUrl(entryPrefix, "#merchant/products"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByText(fixture.skuA.offer.title).first().waitFor({ timeout: 10_000 });
 

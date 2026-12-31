@@ -127,6 +127,10 @@
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-failsafe-plugin</artifactId>
+            <configuration>
+              <forkCount>2</forkCount>
+              <reuseForks>true</reuseForks>
+            </configuration>
             <executions>
               <execution>
                 <goals>
@@ -147,6 +151,8 @@
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-failsafe-plugin</artifactId>
             <configuration>
+              <forkCount>2</forkCount>
+              <reuseForks>true</reuseForks>
               <excludes>
                 <exclude>**/SpringMySqlBrowserE2EIT.java</exclude>
               </excludes>

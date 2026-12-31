@@ -44,7 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,8 +62,12 @@ class EvidencePublicationIT {
     private final SecurityAdapter security = new SecurityAdapter("publication-it-only-synthetic-credential-2026");
     @TempDir
     Path files;
-    private String schema;
-    private Connection admin;
+    private static String schema;
+    private static String testUrl;
+    private static String dbUser;
+    private static String dbPassword;
+    private static Connection admin;
+    private static List<String> userTables;
     private static final Map<String, String> V2_ENGINE_ENV = Map.of(
             "LIVE_MODE", "false",
             "STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2,
@@ -79,25 +84,55 @@ class EvidencePublicationIT {
     private IdentityCases identity;
     private Actor actor;
 
-    @BeforeEach
-    void createIsolatedSchema() throws Exception {
+    @BeforeAll
+    static void createIsolatedSchemaOnce() throws Exception {
         String url = System.getenv("MYSQL_TEST_URL");
         assertEquals("true", System.getenv("ALLOW_TEST_DATABASE"));
         var parts = Pattern.compile("^(jdbc:mysql://[^/]+/)([A-Za-z0-9_]+_test)(\\?.*)?$")
                 .matcher(url == null ? "" : url);
         assertTrue(parts.matches(), "MYSQL_TEST_URL must point to an isolated *_test database");
-        String user = System.getenv("MYSQL_TEST_USER");
-        String password = System.getenv("MYSQL_TEST_PASSWORD");
+        dbUser = System.getenv("MYSQL_TEST_USER");
+        dbPassword = System.getenv("MYSQL_TEST_PASSWORD");
         String name = "evidence_" + UUID.randomUUID().toString().replace("-", "") + "_test";
-        admin = DriverManager.getConnection(url, user, password);
+        admin = DriverManager.getConnection(url, dbUser, dbPassword);
         try (var statement = admin.createStatement()) {
             statement.execute("CREATE DATABASE " + name + " CHARACTER SET utf8mb4");
         }
         schema = name;
-        String testUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
+        testUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
                 parts.group(1) + name + (parts.group(3) == null ? "" : parts.group(3)));
-        Flyway.configure().dataSource(testUrl, user, password).locations("classpath:db/migration-v2").load().migrate();
-        connections = () -> DriverManager.getConnection(testUrl, user, password);
+        Flyway.configure().dataSource(testUrl, dbUser, dbPassword).locations("classpath:db/migration-v2").load()
+                .migrate();
+        List<String> tables = new java.util.ArrayList<>();
+        try (var conn = DriverManager.getConnection(testUrl, dbUser, dbPassword);
+                var ps = conn.prepareStatement(
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema = ? "
+                                + "AND table_type = 'BASE TABLE' AND table_name <> 'flyway_schema_history'")) {
+            ps.setString(1, schema);
+            try (var rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    tables.add(rs.getString(1));
+                }
+            }
+        }
+        assertFalse(tables.isEmpty(), "Expected migrated user tables in schema " + schema);
+        userTables = List.copyOf(tables);
+    }
+
+    @BeforeEach
+    void resetIsolatedSchema() throws Exception {
+        try (var conn = DriverManager.getConnection(testUrl, dbUser, dbPassword);
+                var statement = conn.createStatement()) {
+            statement.execute("SET FOREIGN_KEY_CHECKS = 0");
+            try {
+                for (String table : userTables) {
+                    statement.execute("TRUNCATE TABLE `" + table + "`");
+                }
+            } finally {
+                statement.execute("SET FOREIGN_KEY_CHECKS = 1");
+            }
+        }
+        connections = () -> DriverManager.getConnection(testUrl, dbUser, dbPassword);
         observer = openUow(connections);
         var support = support(observer);
         identity = new IdentityCases(support, null, new AuthorizationCases(support));
@@ -105,13 +140,21 @@ class EvidencePublicationIT {
         uploads = uploader(connections);
     }
 
-    @AfterEach
-    void dropIsolatedSchema() throws SQLException {
-        if (admin != null) {
-            try (var connection = admin; var statement = connection.createStatement()) {
-                if (schema != null)
-                    statement.execute("DROP DATABASE " + schema);
+    @AfterAll
+    static void dropIsolatedSchema() throws SQLException {
+        try {
+            if (admin != null) {
+                try (var connection = admin; var statement = connection.createStatement()) {
+                    if (schema != null) {
+                        statement.execute("DROP DATABASE IF EXISTS " + schema);
+                    }
+                }
             }
+        } finally {
+            admin = null;
+            schema = null;
+            testUrl = null;
+            userTables = null;
         }
     }
 

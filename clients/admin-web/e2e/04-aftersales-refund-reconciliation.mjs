@@ -80,8 +80,9 @@ export async function runAftersalesRefundReconciliation({
   try {
     const { page } = await buyerCtx.newPage();
     await page.goto(buildConsoleUrl(entryPrefix, "#market"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
+    await page.getByText(fixture.buyer.login).first().waitFor({ timeout: 12_000 });
     await page.getByRole("button", { name: "我的订单" }).first().click();
     await page.getByText("申请售后").first().waitFor({ timeout: 12_000 });
     await page.getByRole("button", { name: "申请售后" }).first().click();
@@ -118,7 +119,7 @@ export async function runAftersalesRefundReconciliation({
   try {
     const { page } = await merchantCtx.newPage();
     await page.goto(buildConsoleUrl(entryPrefix, "#merchant/aftersales"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByText(buyerReason).first().waitFor({ timeout: 12_000 });
     const asRow = page.locator("tr", { hasText: buyerReason }).first();
@@ -152,7 +153,7 @@ export async function runAftersalesRefundReconciliation({
   try {
     const { page } = await makerCtx.newPage();
     await page.goto(buildConsoleUrl(entryPrefix, "#platform/finance"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByRole("tab", { name: /退款执行/ }).click();
     await page
@@ -180,7 +181,7 @@ export async function runAftersalesRefundReconciliation({
   try {
     const { page } = await checkerCtx.newPage();
     await page.goto(buildConsoleUrl(entryPrefix, "#platform/finance"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByRole("tab", { name: /退款执行/ }).click();
 

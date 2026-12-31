@@ -140,8 +140,9 @@ class DockerSmokeUnitTests(unittest.TestCase):
             2,
             "Quality Gate must run Maven unit tests (gate-backend-unit) and real MySQL ITs (gate-mysql-it)",
         )
-        self.assertIn("mvn -B -ntp -T 1C test", qg)
-        self.assertIn("mvn -B -ntp -T 1C -Pmysql-it-core clean verify", qg)
+        self.assertIn("mvn -B -ntp -T 1C spotless:check test", qg)
+        self.assertIn("mvn -B -ntp -T 1C -Pmysql-it-core clean verify ${EXTRA_MVN_ARGS}", qg)
+        self.assertIn("-DskipSurefire=true", qg)
         self.assertNotIn("tools/verify.py", qg)
         self.assertNotIn("check_readability_ratchet.py", qg)
         app_pom = (ROOT / "market-app" / "pom.xml").read_text(encoding="utf-8")
@@ -172,7 +173,7 @@ class DockerSmokeUnitTests(unittest.TestCase):
 
         self.assertIn("FROM node:22-alpine AS web", dockerfile)
         self.assertIn('ARG MAVEN_SETTINGS_ARG=""', dockerfile)
-        self.assertIn("clean package -DskipTests", dockerfile)
+        self.assertIn("-T 1C package -DskipTests", dockerfile)
         self.assertIn('ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"', dockerfile)
         self.assertIn("STORE_BACKEND=mysql-v2", dockerfile)
         self.assertNotRegex(dockerfile, r"STORE_BACKEND=mysql(?![-\w])")

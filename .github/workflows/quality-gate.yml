@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # --- 前置智能范围探测：main push / 手动触发 / 高风险改动强制 4 路核心门禁全跑；纯文档/纯前端/纯部署 PR 跳过无关分片 ---
+  # --- 前置智能范围探测：main push / 手动触发 / 高风险改动强制 5 路核心门禁（Core 5 Gates）全跑；纯文档/纯前端/纯部署 PR 跳过无关分片 ---
   detect-scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -77,7 +77,7 @@ jobs:
           cache: maven
 
       - name: Build all Maven modules and run backend unit tests
-        run: mvn -B -ntp -T 1C test
+        run: mvn -B -ntp -T 1C spotless:check test
 
       - name: Upload Surefire test reports
         if: always()
@@ -162,7 +162,12 @@ jobs:
           MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
           MYSQL_TEST_USER: root
           MYSQL_TEST_PASSWORD: root
-        run: mvn -B -ntp -T 1C -Pmysql-it-core clean verify
+        run: |
+          EXTRA_MVN_ARGS=""
+          if [ "${{ needs.detect-scope.outputs.run_backend_unit }}" = "true" ]; then
+            EXTRA_MVN_ARGS="-DskipSurefire=true -Dspotless.check.skip=true"
+          fi
+          mvn -B -ntp -T 1C -Pmysql-it-core clean verify ${EXTRA_MVN_ARGS}
 
       - name: Upload failure diagnostics and test reports
         if: failure()
@@ -230,59 +235,12 @@ jobs:
           fi
           python tools/docker_smoke.py --image yifulu-clearance-wholesale:ci-smoke
 
-  # --- 聚合必过门禁（严格 fail-closed 校对核心 4 门禁 + 静态交付安全校验 + 中文战报） ---
-  quality-gate:
-    needs: [detect-scope, gate-backend-unit, gate-frontend, gate-mysql-it, gate-docker-smoke]
-    if: always() && !cancelled()
+  # --- 核心门禁 5：Python 验证单测与离线交付安全/契约校验（与 4 路重型门禁全程并行） ---
+  gate-static-and-python:
+    needs: [detect-scope]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Verify required Core 4 Gates succeeded (fail-closed) and publish Chinese CI dashboard
-        run: |
-          check_shard() {
-            local name="$1"
-            local required="$2"
-            local actual="$3"
-            if [ "$required" = "true" ]; then
-              if [ "$actual" != "success" ]; then
-                echo "FAIL: required gate $name finished with '$actual'" >&2
-                return 1
-              fi
-            else
-              if [ "$actual" != "skipped" ] && [ "$actual" != "success" ]; then
-                echo "FAIL: skipped-eligible gate $name finished unexpectedly with '$actual'" >&2
-                return 1
-              fi
-            fi
-            return 0
-          }
-
-          STATUS=0
-          if [ "${{ needs.detect-scope.result }}" != "success" ]; then
-            echo "FAIL: detect-scope failed (${{ needs.detect-scope.result }})" >&2
-            STATUS=1
-          fi
-          check_shard "gate-backend-unit" "${{ needs.detect-scope.outputs.run_backend_unit }}" "${{ needs.gate-backend-unit.result }}" || STATUS=1
-          check_shard "gate-frontend"     "${{ needs.detect-scope.outputs.run_frontend }}"     "${{ needs.gate-frontend.result }}" || STATUS=1
-          check_shard "gate-mysql-it"     "${{ needs.detect-scope.outputs.run_mysql_it }}"     "${{ needs.gate-mysql-it.result }}" || STATUS=1
-          check_shard "gate-docker-smoke" "${{ needs.detect-scope.outputs.run_docker_smoke }}" "${{ needs.gate-docker-smoke.result }}" || STATUS=1
-
-          {
-            echo "## 质量门禁战报（Quality Gate Dashboard — Core 4 Gates）"
-            echo ""
-            echo "- **模式**：\`${{ needs.detect-scope.outputs.mode }}\`（改动文件数：${{ needs.detect-scope.outputs.changed_count }}）"
-            echo "- **判定原因**：${{ needs.detect-scope.outputs.reason }}"
-            echo ""
-            echo "| 核心门禁 | 本次是否必跑 | 执行结果 |"
-            echo "| :--- | :---: | :---: |"
-            echo "| \`gate-backend-unit\`（Maven 编译 + 后端单测） | \`${{ needs.detect-scope.outputs.run_backend_unit }}\` | \`${{ needs.gate-backend-unit.result }}\` |"
-            echo "| \`gate-frontend\`（前端 lint / build / test:fe-all） | \`${{ needs.detect-scope.outputs.run_frontend }}\` | \`${{ needs.gate-frontend.result }}\` |"
-            echo "| \`gate-mysql-it\`（MySQL 8.4 真实库集成测试 / mysql-v2 IT） | \`${{ needs.detect-scope.outputs.run_mysql_it }}\` | \`${{ needs.gate-mysql-it.result }}\` |"
-            echo "| \`gate-docker-smoke\`（Docker 镜像 + Spring Boot 启动冒烟） | \`${{ needs.detect-scope.outputs.run_docker_smoke }}\` | \`${{ needs.gate-docker-smoke.result }}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          exit "$STATUS"
-
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -307,3 +265,58 @@ jobs:
 
       - name: Run offline delivery safety and contract sync checks
         run: python tools/check_delivery.py
+
+  # --- 聚合必过门禁（严格 fail-closed 校对核心 5 门禁 + 中文战报） ---
+  quality-gate:
+    needs: [detect-scope, gate-backend-unit, gate-frontend, gate-mysql-it, gate-docker-smoke, gate-static-and-python]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required Core Gates succeeded (fail-closed) and publish Chinese CI dashboard
+        run: |
+          check_shard() {
+            local name="$1"
+            local required="$2"
+            local actual="$3"
+            if [ "$required" = "true" ]; then
+              if [ "$actual" != "success" ]; then
+                echo "FAIL: required gate $name finished with '$actual'" >&2
+                return 1
+              fi
+            else
+              if [ "$actual" != "skipped" ] && [ "$actual" != "success" ]; then
+                echo "FAIL: skipped-eligible gate $name finished unexpectedly with '$actual'" >&2
+                return 1
+              fi
+            fi
+            return 0
+          }
+
+          STATUS=0
+          if [ "${{ needs.detect-scope.result }}" != "success" ]; then
+            echo "FAIL: detect-scope failed (${{ needs.detect-scope.result }})" >&2
+            STATUS=1
+          fi
+          check_shard "gate-backend-unit"      "${{ needs.detect-scope.outputs.run_backend_unit }}" "${{ needs.gate-backend-unit.result }}" || STATUS=1
+          check_shard "gate-frontend"          "${{ needs.detect-scope.outputs.run_frontend }}"     "${{ needs.gate-frontend.result }}" || STATUS=1
+          check_shard "gate-mysql-it"          "${{ needs.detect-scope.outputs.run_mysql_it }}"     "${{ needs.gate-mysql-it.result }}" || STATUS=1
+          check_shard "gate-docker-smoke"      "${{ needs.detect-scope.outputs.run_docker_smoke }}" "${{ needs.gate-docker-smoke.result }}" || STATUS=1
+          check_shard "gate-static-and-python" "true"                                               "${{ needs.gate-static-and-python.result }}" || STATUS=1
+
+          {
+            echo "## 质量门禁战报（Quality Gate Dashboard — Core 5 Gates）"
+            echo ""
+            echo "- **模式**：\`${{ needs.detect-scope.outputs.mode }}\`（改动文件数：${{ needs.detect-scope.outputs.changed_count }}）"
+            echo "- **判定原因**：${{ needs.detect-scope.outputs.reason }}"
+            echo ""
+            echo "| 核心门禁 | 本次是否必跑 | 执行结果 |"
+            echo "| :--- | :---: | :---: |"
+            echo "| \`gate-backend-unit\`（Maven 编译 + Spotless + 后端单测） | \`${{ needs.detect-scope.outputs.run_backend_unit }}\` | \`${{ needs.gate-backend-unit.result }}\` |"
+            echo "| \`gate-frontend\`（前端 lint / build / test:fe-all） | \`${{ needs.detect-scope.outputs.run_frontend }}\` | \`${{ needs.gate-frontend.result }}\` |"
+            echo "| \`gate-mysql-it\`（MySQL 8.4 真实库集成测试 / mysql-v2 IT） | \`${{ needs.detect-scope.outputs.run_mysql_it }}\` | \`${{ needs.gate-mysql-it.result }}\` |"
+            echo "| \`gate-docker-smoke\`（Docker 镜像 + Spring Boot 启动冒烟） | \`${{ needs.detect-scope.outputs.run_docker_smoke }}\` | \`${{ needs.gate-docker-smoke.result }}\` |"
+            echo "| \`gate-static-and-python\`（Python 验证单测 + 离线交付安全校验） | \`true\` | \`${{ needs.gate-static-and-python.result }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "$STATUS"

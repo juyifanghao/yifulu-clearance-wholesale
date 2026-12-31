@@ -21,7 +21,7 @@ export async function runPlatformGovernanceAndRbac({
 
     // 1. 平台飞书蓝后台仪表盘（#platform/dashboard）与 7d/30d 窗口切换
     await page.goto(buildConsoleUrl(entryPrefix, "#platform/dashboard"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByText("经营概览").first().waitFor({ timeout: 12_000 });
 
@@ -50,7 +50,7 @@ export async function runPlatformGovernanceAndRbac({
 
     // 2. 商家入驻准入审批（#platform/merchants）
     await page.goto(buildConsoleUrl(entryPrefix, "#platform/merchants"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page
       .getByText(fixture.pendingMerchant.legalName)
@@ -78,9 +78,12 @@ export async function runPlatformGovernanceAndRbac({
 
     // 3. 静态角色权限矩阵只读查看与成员角色绑定（#platform/permissions）
     await page.goto(buildConsoleUrl(entryPrefix, "#platform/permissions"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
-    await page.getByText("角色与权限").first().waitFor({ timeout: 12_000 });
+    const viewPermissionsBtn = page
+      .getByRole("button", { name: /查看权限/ })
+      .first();
+    await viewPermissionsBtn.waitFor({ state: "visible", timeout: 12_000 });
 
     const dynamicCreateBtnCount = await page
       .getByRole("button", { name: /新建角色/ })
@@ -91,7 +94,7 @@ export async function runPlatformGovernanceAndRbac({
       "Static RBAC must not expose dynamic role creation button",
     );
 
-    await page.getByRole("button", { name: /查看权限/ }).first().click();
+    await viewPermissionsBtn.click();
     await page.getByText(/岗位权限矩阵 · /).first().waitFor({ timeout: 10_000 });
     await page.keyboard.press("Escape");
 

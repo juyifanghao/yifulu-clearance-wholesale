@@ -17,7 +17,7 @@ export async function runBuyerStorefrontCheckout({ browser, entryPrefix, fixture
 
     // 1. 访问 #market 首屏并验证零 vendor-antd 加载
     await page.goto(buildConsoleUrl(entryPrefix, "#market"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByText(fixture.skuA.offer.title).first().waitFor({ timeout: 12_000 });
     assertZeroVendorAntdLoaded(guards, "G01:#market-boot");
