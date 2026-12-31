@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
 import com.fasterxml.jackson.databind.jsontype.PolymorphicTypeValidator;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
@@ -35,6 +36,7 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
@@ -43,6 +45,7 @@ import org.redisson.api.EvictionMode;
 import org.redisson.api.NameMapper;
 import org.redisson.api.RBucket;
 import org.redisson.api.RScript;
+import org.redisson.api.RTopic;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.Codec;
 import org.redisson.client.codec.StringCodec;
@@ -64,6 +67,7 @@ import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.cache.support.NoOpCache;
+import org.springframework.cache.support.SimpleValueWrapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -90,6 +94,13 @@ public class MarketCacheConfig implements CachingConfigurer {
     public static final int PORTAL_HOME_MAX_SIZE = 16;
     public static final String WECHAT_TOKEN_CACHE_NAME = "wechatAccessToken";
     public static final String RATE_LIMIT_CACHE_NAME = "rateLimiter";
+    static final String L1_INVALIDATION_TOPIC = "cache:l1-inval";
+
+    private static final Duration CATEGORIES_L1_TTL = Duration.ofSeconds(30);
+    private static final Duration SHOP_L1_TTL = Duration.ofSeconds(15);
+    private static final Duration CATALOG_DETAIL_L1_TTL = Duration.ofSeconds(5);
+    private static final Duration CATALOG_LIST_L1_TTL = Duration.ofSeconds(5);
+    private static final Duration PORTAL_HOME_L1_TTL = Duration.ofSeconds(5);
 
     private static final int REDISSON_THREADS = 4;
     private static final int REDISSON_NETTY_THREADS = 4;
@@ -258,12 +269,16 @@ public class MarketCacheConfig implements CachingConfigurer {
             DegradedObserver degradedObserver,
             FailOpenCircuitBreaker breaker) {
         Map<String, CacheConfig> configs = new LinkedHashMap<>();
-        configs.put(MarketCacheNames.CATEGORIES, boundedCacheConfig(Duration.ofMinutes(10), CATEGORIES_MAX_SIZE));
+        // CATEGORIES (<=32) 与 PORTAL_HOME (<=16) 键空间天然极小，使用纯 TTL 配置（maxSize=0）消除 L2 读命中 ZADD 写放大；
+        // SHOP / CATALOG_DETAIL / CATALOG_LIST 保留有界 LRU，并由前方短 TTL Caffeine L1 吸收 99%+ 热点读流量。
+        configs.put(MarketCacheNames.CATEGORIES, ttlOnlyCacheConfig(Duration.ofMinutes(10)));
         configs.put(MarketCacheNames.SHOP, boundedCacheConfig(Duration.ofMinutes(3), SHOP_MAX_SIZE));
         configs.put(MarketCacheNames.CATALOG_DETAIL,
                 boundedCacheConfig(Duration.ofSeconds(30), CATALOG_DETAIL_MAX_SIZE));
         configs.put(MarketCacheNames.CATALOG_LIST, boundedCacheConfig(Duration.ofSeconds(30), CATALOG_LIST_MAX_SIZE));
-        configs.put(MarketCacheNames.PORTAL_HOME, boundedCacheConfig(Duration.ofSeconds(30), PORTAL_HOME_MAX_SIZE));
+        configs.put(MarketCacheNames.PORTAL_HOME, ttlOnlyCacheConfig(Duration.ofSeconds(30)));
+        Map<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>> l1Caches = createLocalL1Caches();
+        var invalidationBus = new L1InvalidationBus(redissonClient, l1Caches);
         var manager = new RedissonSpringCacheManager(redissonClient, configs) {
             private final ConcurrentHashMap<String, Cache> wrappedCaches = new ConcurrentHashMap<>();
             private final ConcurrentHashMap<String, Cache> noOpCaches = new ConcurrentHashMap<>();
@@ -287,7 +302,9 @@ public class MarketCacheConfig implements CachingConfigurer {
                         return null;
                     }
                     return wrappedCaches.computeIfAbsent(
-                            name, ignored -> new CircuitBreakingCache(delegate, breaker, degradedObserver));
+                            name,
+                            ignored -> new CircuitBreakingCache(
+                                    delegate, breaker, degradedObserver, l1Caches.get(name), invalidationBus));
                 } catch (RuntimeException ex) {
                     breaker.recordFailure();
                     degradedObserver.onDegraded("resolve", name, ex);
@@ -298,6 +315,23 @@ public class MarketCacheConfig implements CachingConfigurer {
         // 4 个公开目录查询方法均不返回 null（不存在抛 NOT_FOUND 异常），禁用空值缓存避免语义误导。
         manager.setAllowNullValues(false);
         return manager;
+    }
+
+    private static Map<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>> createLocalL1Caches() {
+        var caches = new LinkedHashMap<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>>();
+        caches.put(MarketCacheNames.CATEGORIES, buildL1Cache(CATEGORIES_L1_TTL, CATEGORIES_MAX_SIZE));
+        caches.put(MarketCacheNames.SHOP, buildL1Cache(SHOP_L1_TTL, SHOP_MAX_SIZE));
+        caches.put(MarketCacheNames.CATALOG_DETAIL, buildL1Cache(CATALOG_DETAIL_L1_TTL, CATALOG_DETAIL_MAX_SIZE));
+        caches.put(MarketCacheNames.CATALOG_LIST, buildL1Cache(CATALOG_LIST_L1_TTL, CATALOG_LIST_MAX_SIZE));
+        caches.put(MarketCacheNames.PORTAL_HOME, buildL1Cache(PORTAL_HOME_L1_TTL, PORTAL_HOME_MAX_SIZE));
+        return Map.copyOf(caches);
+    }
+
+    private static com.github.benmanes.caffeine.cache.Cache<Object, Object> buildL1Cache(Duration ttl, int maxSize) {
+        return Caffeine.newBuilder()
+                .maximumSize(maxSize)
+                .expireAfterWrite(ttl)
+                .build();
     }
 
     @Bean
@@ -367,6 +401,7 @@ public class MarketCacheConfig implements CachingConfigurer {
         private final long cooldownNanos;
         private final LongSupplier nanoTimeSupplier;
         private final AtomicLong degradedUntilNanos = new AtomicLong(0L);
+        private final AtomicBoolean pendingRecoveryClear = new AtomicBoolean(false);
 
         FailOpenCircuitBreaker(long cooldownNanos) {
             this(cooldownNanos, System::nanoTime);
@@ -392,6 +427,7 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (cooldownNanos > 0L) {
                 long until = nanoTimeSupplier.getAsLong() + cooldownNanos;
                 degradedUntilNanos.set(until == 0L ? 1L : until);
+                pendingRecoveryClear.set(true);
             }
         }
 
@@ -400,18 +436,152 @@ public class MarketCacheConfig implements CachingConfigurer {
                 degradedUntilNanos.set(0L);
             }
         }
+
+        /** 熔断冷却结束后首次探测进入恢复期前返回 {@code true}，通知外层安全清空本地 L1（避免在 Caffeine compute 内递归清空）。 */
+        boolean consumeRecoveryClearIfClosed() {
+            return !isOpen() && pendingRecoveryClear.compareAndSet(true, false);
+        }
+    }
+
+    /**
+     * 基于 Redisson {@link RTopic}（{@link StringCodec}）的多节点 L1 异步失效总线：
+     * <ul>
+     *   <li>首次成功访问 Redis 后才以 {@code addListenerAsync} 惰性订阅，严格保持 {@code lazyInitialization=true}；</li>
+     *   <li>任一节点执行 {@code evict}/{@code clear}/{@code put} 后异步广播轻量失效通知，兄弟节点毫秒级清理本地 L1；</li>
+     *   <li>熔断器由开转闭恢复时主动清空全部本地 L1，消除分区期间可能残留的过期副本。</li>
+     * </ul>
+     */
+    static final class L1InvalidationBus {
+        private final RedissonClient redissonClient;
+        private final Map<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>> l1Caches;
+        private final String instanceId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        private final AtomicBoolean subscribeAttempted = new AtomicBoolean(false);
+
+        L1InvalidationBus(
+                RedissonClient redissonClient,
+                Map<String, com.github.benmanes.caffeine.cache.Cache<Object, Object>> l1Caches) {
+            this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
+            this.l1Caches = Objects.requireNonNull(l1Caches, "l1Caches");
+        }
+
+        void ensureSubscribed() {
+            if (!subscribeAttempted.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                RTopic topic = redissonClient.getTopic(L1_INVALIDATION_TOPIC, StringCodec.INSTANCE);
+                if (topic == null) {
+                    return;
+                }
+                topic.addListenerAsync(String.class, (channel, msg) -> handleMessage(msg))
+                        .whenComplete((listenerId, err) -> {
+                            if (err != null) {
+                                subscribeAttempted.set(false);
+                            }
+                        });
+            } catch (RuntimeException ignored) {
+                subscribeAttempted.set(false);
+            }
+        }
+
+        void publishEvict(String cacheName, Object key) {
+            if (cacheName == null) {
+                return;
+            }
+            if (key instanceof String keyStr && keyStr.indexOf('\n') < 0) {
+                publishAsync(instanceId + "\nE\n" + cacheName + "\n" + keyStr);
+            } else {
+                publishClear(cacheName);
+            }
+        }
+
+        void publishClear(String cacheName) {
+            if (cacheName == null) {
+                return;
+            }
+            publishAsync(instanceId + "\nC\n" + cacheName);
+        }
+
+        void clearAllLocal() {
+            for (var cache : l1Caches.values()) {
+                cache.invalidateAll();
+            }
+        }
+
+        private void publishAsync(String payload) {
+            try {
+                RTopic topic = redissonClient.getTopic(L1_INVALIDATION_TOPIC, StringCodec.INSTANCE);
+                if (topic != null) {
+                    topic.publishAsync(payload);
+                }
+            } catch (RuntimeException ignored) {
+                // Fail-open: short L1 TTL (5-30s) bounds cross-node staleness even if pub/sub drops.
+            }
+        }
+
+        void handleMessage(String message) {
+            if (message == null || message.isEmpty()) {
+                return;
+            }
+            int first = message.indexOf('\n');
+            if (first <= 0) {
+                return;
+            }
+            String sender = message.substring(0, first);
+            if (instanceId.equals(sender)) {
+                return;
+            }
+            int second = message.indexOf('\n', first + 1);
+            if (second <= first + 1) {
+                return;
+            }
+            String op = message.substring(first + 1, second);
+            if ("C".equals(op)) {
+                String cacheName = message.substring(second + 1);
+                var l1 = l1Caches.get(cacheName);
+                if (l1 != null) {
+                    l1.invalidateAll();
+                }
+                return;
+            }
+            if ("E".equals(op)) {
+                int third = message.indexOf('\n', second + 1);
+                if (third <= second + 1) {
+                    return;
+                }
+                String cacheName = message.substring(second + 1, third);
+                String key = message.substring(third + 1);
+                var l1 = l1Caches.get(cacheName);
+                if (l1 != null) {
+                    l1.invalidate(key);
+                }
+            }
+        }
     }
 
     static final class CircuitBreakingCache implements Cache {
         private final Cache delegate;
         private final FailOpenCircuitBreaker breaker;
         private final DegradedObserver degradedObserver;
+        private final com.github.benmanes.caffeine.cache.Cache<Object, Object> localL1;
+        private final L1InvalidationBus invalidationBus;
 
         CircuitBreakingCache(
                 Cache delegate, FailOpenCircuitBreaker breaker, DegradedObserver degradedObserver) {
+            this(delegate, breaker, degradedObserver, null, null);
+        }
+
+        CircuitBreakingCache(
+                Cache delegate,
+                FailOpenCircuitBreaker breaker,
+                DegradedObserver degradedObserver,
+                com.github.benmanes.caffeine.cache.Cache<Object, Object> localL1,
+                L1InvalidationBus invalidationBus) {
             this.delegate = delegate;
             this.breaker = breaker;
             this.degradedObserver = degradedObserver;
+            this.localL1 = localL1;
+            this.invalidationBus = invalidationBus;
         }
 
         @Override
@@ -426,13 +596,23 @@ public class MarketCacheConfig implements CachingConfigurer {
 
         @Override
         public ValueWrapper get(Object key) {
+            flushLocalOnCircuitRecovery();
+            if (localL1 != null) {
+                Object hit = localL1.getIfPresent(key);
+                if (hit != null) {
+                    return new SimpleValueWrapper(hit);
+                }
+            }
             if (breaker.isOpen()) {
                 degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
                 return null;
             }
             try {
                 ValueWrapper value = delegate.get(key);
-                breaker.recordSuccess();
+                onRedisSuccess();
+                if (localL1 != null && value != null && value.get() != null) {
+                    localL1.put(key, value.get());
+                }
                 return value;
             } catch (RuntimeException ex) {
                 breaker.recordFailure();
@@ -441,14 +621,29 @@ public class MarketCacheConfig implements CachingConfigurer {
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public <T> T get(Object key, Class<T> type) {
+            flushLocalOnCircuitRecovery();
+            if (localL1 != null) {
+                Object hit = localL1.getIfPresent(key);
+                if (hit != null) {
+                    if (type != null && !type.isInstance(hit)) {
+                        throw new IllegalStateException(
+                                "Cached value is not of required type [" + type.getName() + "]: " + hit);
+                    }
+                    return (T) hit;
+                }
+            }
             if (breaker.isOpen()) {
                 degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
                 return null;
             }
             try {
                 T value = delegate.get(key, type);
-                breaker.recordSuccess();
+                onRedisSuccess();
+                if (localL1 != null && value != null) {
+                    localL1.put(key, value);
+                }
                 return value;
             } catch (RuntimeException ex) {
                 breaker.recordFailure();
@@ -457,7 +652,16 @@ public class MarketCacheConfig implements CachingConfigurer {
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public <T> T get(Object key, Callable<T> valueLoader) {
+            flushLocalOnCircuitRecovery();
+            if (localL1 != null) {
+                Object hit = localL1.getIfPresent(key);
+                if (hit != null) {
+                    return (T) hit;
+                }
+                return (T) localL1.get(key, k -> loadWithL2Fallback(k, valueLoader));
+            }
             if (breaker.isOpen()) {
                 degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
                 try {
@@ -468,7 +672,7 @@ public class MarketCacheConfig implements CachingConfigurer {
             }
             try {
                 T value = delegate.get(key, valueLoader);
-                breaker.recordSuccess();
+                onRedisSuccess();
                 return value;
             } catch (ValueRetrievalException | BusinessException ex) {
                 throw ex;
@@ -480,13 +684,19 @@ public class MarketCacheConfig implements CachingConfigurer {
 
         @Override
         public void put(Object key, Object value) {
+            if (localL1 != null && value != null) {
+                localL1.put(key, value);
+            }
             if (breaker.isOpen()) {
                 degradedObserver.onDegraded("put", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
                 return;
             }
             try {
                 delegate.put(key, value);
-                breaker.recordSuccess();
+                onRedisSuccess();
+                if (invalidationBus != null) {
+                    invalidationBus.publishEvict(getName(), key);
+                }
             } catch (RuntimeException ex) {
                 breaker.recordFailure();
                 throw ex;
@@ -495,13 +705,19 @@ public class MarketCacheConfig implements CachingConfigurer {
 
         @Override
         public void evict(Object key) {
+            if (localL1 != null) {
+                localL1.invalidate(key);
+            }
             if (breaker.isOpen()) {
                 degradedObserver.onDegraded("evict", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
                 return;
             }
             try {
                 delegate.evict(key);
-                breaker.recordSuccess();
+                onRedisSuccess();
+                if (invalidationBus != null) {
+                    invalidationBus.publishEvict(getName(), key);
+                }
             } catch (RuntimeException ex) {
                 breaker.recordFailure();
                 throw ex;
@@ -510,16 +726,68 @@ public class MarketCacheConfig implements CachingConfigurer {
 
         @Override
         public void clear() {
+            if (localL1 != null) {
+                localL1.invalidateAll();
+            }
             if (breaker.isOpen()) {
                 degradedObserver.onDegraded("clear", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
                 return;
             }
             try {
                 delegate.clear();
-                breaker.recordSuccess();
+                onRedisSuccess();
+                if (invalidationBus != null) {
+                    invalidationBus.publishClear(getName());
+                }
             } catch (RuntimeException ex) {
                 breaker.recordFailure();
                 throw ex;
+            }
+        }
+
+        private <T> Object loadWithL2Fallback(Object key, Callable<T> valueLoader) {
+            if (!breaker.isOpen()) {
+                try {
+                    ValueWrapper l2Hit = delegate.get(key);
+                    onRedisSuccess();
+                    if (l2Hit != null && l2Hit.get() != null) {
+                        return l2Hit.get();
+                    }
+                } catch (RuntimeException ex) {
+                    breaker.recordFailure();
+                    degradedObserver.onDegraded("get", getName(), ex);
+                }
+            } else {
+                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+            }
+            final T loaded;
+            try {
+                loaded = valueLoader.call();
+            } catch (Exception ex) {
+                throw new ValueRetrievalException(key, valueLoader, ex);
+            }
+            if (loaded != null && !breaker.isOpen()) {
+                try {
+                    delegate.put(key, loaded);
+                    onRedisSuccess();
+                } catch (RuntimeException ex) {
+                    breaker.recordFailure();
+                    degradedObserver.onDegraded("put", getName(), ex);
+                }
+            }
+            return loaded;
+        }
+
+        private void flushLocalOnCircuitRecovery() {
+            if (invalidationBus != null && breaker.consumeRecoveryClearIfClosed()) {
+                invalidationBus.clearAllLocal();
+            }
+        }
+
+        private void onRedisSuccess() {
+            breaker.recordSuccess();
+            if (invalidationBus != null) {
+                invalidationBus.ensureSubscribed();
             }
         }
     }
@@ -916,6 +1184,10 @@ public class MarketCacheConfig implements CachingConfigurer {
         config.setMaxSize(maxSize);
         config.setEvictionMode(EvictionMode.LRU);
         return config;
+    }
+
+    private static CacheConfig ttlOnlyCacheConfig(Duration ttl) {
+        return new CacheConfig(ttl.toMillis(), 0);
     }
 
     @Override

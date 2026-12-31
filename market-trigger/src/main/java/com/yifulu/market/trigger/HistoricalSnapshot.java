@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 交易下单商品披露快照与审核记录快照的 HTTP 白名单投影器（按路由语境严格裁剪敏感成本与隐私字段）。
@@ -136,6 +137,14 @@ final class HistoricalSnapshot {
                     "id ownerId merchantId orderId channel payeeRef state providerTradeNo paidAt voucherDeadlineAt verificationDeadlineAt prepayRequestedAt")
                     .add(INTEGER, "version amountCents refundedCents"));
 
+    private static final int MAX_DISCLOSURE_CACHE_ENTRIES = 512;
+    private static final int MAX_CACHEABLE_RAW_LENGTH = 16_384;
+    private static volatile CodecDisclosureCache disclosureCache;
+
+    private record DisclosureCacheKey(String scene, String raw) {}
+
+    private record CodecDisclosureCache(Codec codec, ConcurrentHashMap<DisclosureCacheKey, String> entries) {}
+
     static Map<String, Object> disclosure(Codec codec, String scene, String raw) {
         Fields shape = scene == null ? null : switch (scene) {
             case "CLEARANCE" -> PUBLIC_LOT;
@@ -150,7 +159,28 @@ final class HistoricalSnapshot {
     }
 
     static String encodeDisclosure(Codec codec, String scene, String raw) {
-        return codec.encode(disclosure(codec, scene, raw));
+        if (codec == null || scene == null || raw == null || raw.length() > MAX_CACHEABLE_RAW_LENGTH) {
+            return codec.encode(disclosure(codec, scene, raw));
+        }
+        CodecDisclosureCache slot = disclosureCache;
+        if (slot == null) {
+            slot = new CodecDisclosureCache(codec, new ConcurrentHashMap<>(128));
+            disclosureCache = slot;
+        }
+        if (slot.codec() != codec) {
+            return codec.encode(disclosure(codec, scene, raw));
+        }
+        var key = new DisclosureCacheKey(scene, raw);
+        String cached = slot.entries().get(key);
+        if (cached != null) {
+            return cached;
+        }
+        String encoded = codec.encode(disclosure(codec, scene, raw));
+        if (slot.entries().size() >= MAX_DISCLOSURE_CACHE_ENTRIES) {
+            slot.entries().clear();
+        }
+        slot.entries().putIfAbsent(key, encoded);
+        return encoded;
     }
 
     static String encodeReview(Codec codec, String targetType, String raw) {

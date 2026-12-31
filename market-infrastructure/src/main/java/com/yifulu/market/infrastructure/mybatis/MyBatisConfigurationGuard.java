@@ -2,6 +2,8 @@ package com.yifulu.market.infrastructure.mybatis;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -9,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.sql.DataSource;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
@@ -16,12 +19,18 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.ResultFlag;
+import org.apache.ibatis.mapping.ResultMap;
+import org.apache.ibatis.mapping.ResultMapping;
 import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.reflection.factory.DefaultObjectFactory;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.LocalCacheScope;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.apache.ibatis.type.TypeHandler;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.core.io.Resource;
@@ -55,7 +64,7 @@ public final class MyBatisConfigurationGuard {
     private MyBatisConfigurationGuard() {
     }
 
-    /** 将受控默认参数写入 MyBatis Configuration（支持 Java record 按参数名构造映射）。 */
+    /** 将受控默认参数写入 MyBatis Configuration（支持 Java record 预编译构造映射与构造器缓存）。 */
     public static void enforceDefaults(Configuration configuration) {
         Objects.requireNonNull(configuration, "configuration");
         configuration.setCacheEnabled(false);
@@ -63,6 +72,7 @@ public final class MyBatisConfigurationGuard {
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setArgNameBasedConstructorAutoMapping(true);
         configuration.setUseGeneratedKeys(false);
+        configuration.setObjectFactory(new CachedRecordObjectFactory());
     }
 
     /** 校验 SqlSessionFactory（默认拦截器白名单为空：不允许挂载任何隐式插件）。 */
@@ -116,7 +126,7 @@ public final class MyBatisConfigurationGuard {
             Collection<Interceptor> explicitInterceptors) {
         Objects.requireNonNull(dataSource, "dataSource");
         Environment environment = new Environment("v2-relational", new JdbcTransactionFactory(), dataSource);
-        Configuration configuration = new Configuration(environment);
+        Configuration configuration = new RecordOptimizedConfiguration(environment);
         enforceDefaults(configuration);
         registerMappersAndXml(configuration, mapperInterfaces);
         var allowedClasses = new HashSet<Class<? extends Interceptor>>();
@@ -140,7 +150,7 @@ public final class MyBatisConfigurationGuard {
             DataSource dataSource,
             Collection<Class<?>> mapperInterfaces) {
         Objects.requireNonNull(dataSource, "dataSource");
-        Configuration configuration = new Configuration();
+        Configuration configuration = new RecordOptimizedConfiguration();
         enforceDefaults(configuration);
         registerMappersAndXml(configuration, mapperInterfaces);
         var factoryBean = new SqlSessionFactoryBean();
@@ -254,5 +264,181 @@ public final class MyBatisConfigurationGuard {
             throw new IllegalStateException("解析 MyBatis XML namespace 失败: " + resource.getDescription(), ex);
         }
         return null;
+    }
+
+    static String toSnakeCase(String camelCase) {
+        var out = new StringBuilder(camelCase.length() + 8);
+        for (int i = 0; i < camelCase.length(); i++) {
+            char c = camelCase.charAt(i);
+            if (Character.isUpperCase(c)) {
+                if (i > 0 && (Character.isLowerCase(camelCase.charAt(i - 1))
+                        || Character.isDigit(camelCase.charAt(i - 1)))) {
+                    out.append('_');
+                }
+                out.append(Character.toLowerCase(c));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * 启动期为所有无显式 {@code <resultMap>} 的 Java {@code record} 行对象自动生成显式构造器 {@link ResultMap}：
+     * 让 MyBatis {@code DefaultResultSetHandler} 走零注解反射的 {@code createParameterizedResultObject} 快速路径，
+     * 彻底消除逐行逐列调用 {@code Parameter.getAnnotation(Param.class)} 导致的字节码重复解析与高并发锁争用。
+     */
+    static final class RecordOptimizedConfiguration extends Configuration {
+        private final ConcurrentHashMap<Class<?>, List<ResultMapping>> recordConstructorMappings = new ConcurrentHashMap<>();
+
+        RecordOptimizedConfiguration() {
+            super();
+        }
+
+        RecordOptimizedConfiguration(Environment environment) {
+            super(environment);
+        }
+
+        @Override
+        public void addMappedStatement(MappedStatement ms) {
+            super.addMappedStatement(optimizeRecordResultMaps(ms));
+        }
+
+        private MappedStatement optimizeRecordResultMaps(MappedStatement ms) {
+            List<ResultMap> originalMaps = ms.getResultMaps();
+            if (originalMaps == null || originalMaps.isEmpty()) {
+                return ms;
+            }
+            boolean changed = false;
+            var rewrittenMaps = new ArrayList<ResultMap>(originalMaps.size());
+            for (ResultMap rm : originalMaps) {
+                ResultMap candidate = rewriteIfEligibleRecordResultMap(rm);
+                if (candidate != rm) {
+                    changed = true;
+                }
+                rewrittenMaps.add(candidate);
+            }
+            if (!changed) {
+                return ms;
+            }
+            var builder = new MappedStatement.Builder(this, ms.getId(), ms.getSqlSource(), ms.getSqlCommandType())
+                    .resource(ms.getResource())
+                    .parameterMap(ms.getParameterMap())
+                    .resultMaps(rewrittenMaps)
+                    .fetchSize(ms.getFetchSize())
+                    .timeout(ms.getTimeout())
+                    .statementType(ms.getStatementType())
+                    .resultSetType(ms.getResultSetType())
+                    .cache(ms.getCache())
+                    .flushCacheRequired(ms.isFlushCacheRequired())
+                    .useCache(ms.isUseCache())
+                    .resultOrdered(ms.isResultOrdered())
+                    .keyGenerator(ms.getKeyGenerator())
+                    .keyProperty(joinDelimited(ms.getKeyProperties()))
+                    .keyColumn(joinDelimited(ms.getKeyColumns()))
+                    .databaseId(ms.getDatabaseId())
+                    .lang(ms.getLang())
+                    .resultSets(joinDelimited(ms.getResultSets()))
+                    .dirtySelect(ms.isDirtySelect());
+            return builder.build();
+        }
+
+        private ResultMap rewriteIfEligibleRecordResultMap(ResultMap rm) {
+            Class<?> type = rm.getType();
+            if (type == null
+                    || !type.isRecord()
+                    || !rm.getConstructorResultMappings().isEmpty()
+                    || !rm.getResultMappings().isEmpty()
+                    || rm.hasNestedResultMaps()) {
+                return rm;
+            }
+            List<ResultMapping> mappings = recordConstructorMappings.computeIfAbsent(
+                    type, this::buildRecordConstructorMappings);
+            if (mappings.isEmpty()) {
+                return rm;
+            }
+            return new ResultMap.Builder(this, rm.getId(), type, mappings, false).build();
+        }
+
+        private List<ResultMapping> buildRecordConstructorMappings(Class<?> recordType) {
+            RecordComponent[] components = recordType.getRecordComponents();
+            if (components == null || components.length == 0) {
+                return List.of();
+            }
+            var registry = getTypeHandlerRegistry();
+            var mappings = new ArrayList<ResultMapping>(components.length);
+            for (RecordComponent component : components) {
+                Class<?> javaType = component.getType();
+                TypeHandler<?> handler = registry.getTypeHandler(javaType);
+                if (handler == null) {
+                    return List.of();
+                }
+                String column = toSnakeCase(component.getName());
+                mappings.add(new ResultMapping.Builder(this, component.getName(), column, javaType)
+                        .typeHandler(handler)
+                        .flags(List.of(ResultFlag.CONSTRUCTOR))
+                        .build());
+            }
+            return List.copyOf(mappings);
+        }
+
+        private static String joinDelimited(String[] values) {
+            if (values == null || values.length == 0) {
+                return null;
+            }
+            return String.join(",", values);
+        }
+    }
+
+    /** 缓存 Java {@code record} 主构造器的轻量 {@link DefaultObjectFactory}，避免逐行调用 {@code getDeclaredConstructor}。 */
+    static final class CachedRecordObjectFactory extends DefaultObjectFactory {
+        private static final long serialVersionUID = 1L;
+        private final ConcurrentHashMap<Class<?>, CanonicalRecordConstructor> cache = new ConcurrentHashMap<>();
+
+        @Override
+        public <T> T create(Class<T> type, List<Class<?>> constructorArgTypes, List<Object> constructorArgs) {
+            if (type != null && type.isRecord() && constructorArgTypes != null && constructorArgs != null) {
+                CanonicalRecordConstructor cached = cache.computeIfAbsent(type, CachedRecordObjectFactory::resolve);
+                if (cached.matches(constructorArgTypes)) {
+                    try {
+                        @SuppressWarnings("unchecked")
+                        T instance = (T) cached.constructor.newInstance(constructorArgs.toArray());
+                        return instance;
+                    } catch (ReflectiveOperationException ex) {
+                        return super.create(type, constructorArgTypes, constructorArgs);
+                    }
+                }
+            }
+            return super.create(type, constructorArgTypes, constructorArgs);
+        }
+
+        private static CanonicalRecordConstructor resolve(Class<?> recordType) {
+            RecordComponent[] components = recordType.getRecordComponents();
+            Class<?>[] paramTypes = new Class<?>[components.length];
+            for (int i = 0; i < components.length; i++) {
+                paramTypes[i] = components[i].getType();
+            }
+            try {
+                Constructor<?> ctor = recordType.getDeclaredConstructor(paramTypes);
+                ctor.setAccessible(true);
+                return new CanonicalRecordConstructor(ctor, paramTypes);
+            } catch (NoSuchMethodException | SecurityException ex) {
+                return new CanonicalRecordConstructor(null, new Class<?>[0]);
+            }
+        }
+
+        private record CanonicalRecordConstructor(Constructor<?> constructor, Class<?>[] paramTypes) {
+            boolean matches(List<Class<?>> argTypes) {
+                if (constructor == null || argTypes.size() != paramTypes.length) {
+                    return false;
+                }
+                for (int i = 0; i < paramTypes.length; i++) {
+                    if (!Objects.equals(paramTypes[i], argTypes.get(i))) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
     }
 }

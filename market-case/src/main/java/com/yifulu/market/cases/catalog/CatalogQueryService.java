@@ -249,7 +249,7 @@ public class CatalogQueryService {
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @Cacheable(cacheNames = MarketCacheNames.SHOP, key = "#merchantId.strip()", condition = "#merchantId != null && !#merchantId.isBlank()")
+    @Cacheable(cacheNames = MarketCacheNames.SHOP, key = "#merchantId.strip()", condition = "#merchantId != null && !#merchantId.isBlank()", sync = true)
     public ShopView shop(String merchantId) {
         String normalizedMerchantId = merchantId == null ? null : merchantId.strip();
         return runtime.readOnly(tx -> {
@@ -499,7 +499,7 @@ public class CatalogQueryService {
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @Cacheable(cacheNames = MarketCacheNames.CATALOG_DETAIL, key = "#id.strip()", condition = "#id != null && !#id.isBlank()")
+    @Cacheable(cacheNames = MarketCacheNames.CATALOG_DETAIL, key = "#id.strip()", condition = "#id != null && !#id.isBlank()", sync = true)
     public CatalogItemView detail(String id) {
         String normalizedId = id == null ? null : id.strip();
         return catalogReads.readCatalog(tx -> detailHydrator.hydrateDetail(tx, normalizedId));

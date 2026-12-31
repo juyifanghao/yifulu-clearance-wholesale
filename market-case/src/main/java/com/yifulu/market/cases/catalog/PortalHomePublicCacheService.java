@@ -56,7 +56,7 @@ public class PortalHomePublicCacheService {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    @Cacheable(cacheNames = MarketCacheNames.PORTAL_HOME, key = "T(com.yifulu.market.cases.catalog.MarketCacheNames).portalHomeKey(#settings)")
+    @Cacheable(cacheNames = MarketCacheNames.PORTAL_HOME, key = "T(com.yifulu.market.cases.catalog.MarketCacheNames).portalHomeKey(#settings)", sync = true)
     public PublicPortalHomeSnapshot loadPublic(Settings settings) {
         boolean wholesaleEnabled = settings.isSceneEnabled(MarketScene.WHOLESALE);
         boolean clearanceEnabled = settings.isSceneEnabled(MarketScene.CLEARANCE);

@@ -164,6 +164,54 @@ class RedisReadCacheIT {
         }
     }
 
+    @Test
+    void twoInstancesShareRedisL2AndPropagateL1InvalidationViaPubSub() throws InterruptedException {
+        String host = requireRedisHost();
+        String prefix = "yifulu:it:" + UUID.randomUUID().toString().replace("-", "").substring(0, 8) + ":";
+
+        try (var ctxA = startLiveContext(host, prefix);
+                var ctxB = startLiveContext(host, prefix)) {
+            var serviceA = ctxA.getBean(CatalogQueryService.class);
+            var serviceB = ctxB.getBean(CatalogQueryService.class);
+            var countingB = ctxB.getBean(CountingUow.class);
+            var uowB = ctxB.getBean(MemoryUnitOfWork.class);
+            var cacheA = ctxA.getBean(CacheManager.class);
+
+            try {
+                // Node A 回填 L2 Redis（经过 StrictDomainJsonJacksonCodec 序列化）
+                CatalogItemView fromA = serviceA.detail("wh_it");
+                // Node B 首次读直接命中共享 Redis L2（0 次 DB 读）并写入自身 L1
+                CatalogItemView fromB = serviceB.detail("wh_it");
+                assertEquals(fromA, fromB);
+                assertEquals(0, countingB.readCatalogCalls(), "Node B 应命中 Node A 写入的 Redis L2");
+
+                // 修改 Node B 底层库存后，由 Node A 发起失效（写 L2 失效 + 广播 RTopic）
+                uowB.transact(tx -> {
+                    InventoryItem inv = tx.get(InventoryItem.class, "wh_it");
+                    tx.save(inv.adjust(-3), inv.version());
+                    return null;
+                });
+                MarketCacheNames.evictAfterCommand(
+                        cacheA, CommandId.INVENTORY_ADJUST.receiptAction(), null, "wh_it", "m_it");
+
+                // 等待 RTopic 异步失效送达 Node B 本地 L1（最长 1.5s）
+                int latest = fromB.available();
+                long deadline = System.currentTimeMillis() + 1500L;
+                while (System.currentTimeMillis() < deadline) {
+                    latest = serviceB.detail("wh_it").available();
+                    if (latest == 17) {
+                        break;
+                    }
+                    Thread.sleep(30L);
+                }
+                assertEquals(17, latest, "Node A 的 evict 应通过 RTopic 通知 Node B 清理本地 L1");
+            } finally {
+                MarketCacheNames.evictAfterCommand(
+                        cacheA, CommandId.CATEGORY_SAVE.receiptAction(), null, "GENERAL", "");
+            }
+        }
+    }
+
     private static String requireRedisHost() {
         String host = System.getenv("REDIS_HOST");
         Assumptions.assumeTrue(host != null && !host.isBlank(), "Skipping RedisReadCacheIT: REDIS_HOST is not set");
