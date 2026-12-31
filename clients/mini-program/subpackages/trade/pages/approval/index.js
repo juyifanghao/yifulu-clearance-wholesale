@@ -179,11 +179,10 @@ Page({
 
   onOrgNameInput(e) {
     const value = (e && e.detail && e.detail.value) || "";
+    /** @type {Record<string, any>} */
     const patch = { buyerOrgName: value };
     if (this.data.sheet) {
-      patch.sheet = Object.assign({}, this.data.sheet, {
-        buyerOrgName: String(value).trim(),
-      });
+      patch["sheet.buyerOrgName"] = String(value).trim();
     }
     this.setData(patch);
     if (this._orgDebounceTimer) {

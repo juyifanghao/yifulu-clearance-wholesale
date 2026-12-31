@@ -177,6 +177,10 @@ function buildSvgBody(name, c) {
   }
 }
 
+const ICON_SRC_CACHE_MAX = 200;
+/** @type {Map<string, string>} */
+const ICON_SRC_CACHE = new Map();
+
 function resolveIconSrc(name, color) {
   const cleanName = String(name || "").trim();
   if (!cleanName) return "";
@@ -184,10 +188,19 @@ function resolveIconSrc(name, color) {
     return cleanName;
   }
   const cleanColor = escapeAttr(String(color || "").trim() || "#1F2329");
+  const cacheKey = cleanName + "\0" + cleanColor;
+  const cached = ICON_SRC_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
   const body = buildSvgBody(cleanName, cleanColor);
   if (!body) return "";
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="48" height="48">${body}</svg>`;
-  return "data:image/svg+xml;base64," + toBase64Utf8(svg);
+  const dataUri = "data:image/svg+xml;base64," + toBase64Utf8(svg);
+  if (ICON_SRC_CACHE.size >= ICON_SRC_CACHE_MAX) {
+    const oldestKey = ICON_SRC_CACHE.keys().next().value;
+    if (oldestKey !== undefined) ICON_SRC_CACHE.delete(oldestKey);
+  }
+  ICON_SRC_CACHE.set(cacheKey, dataUri);
+  return dataUri;
 }
 
 Component({
@@ -216,19 +229,20 @@ Component({
   },
   observers: {
     "name, color, size"(name, color, size) {
-      this.setData({
-        src: resolveIconSrc(name, color),
-        sizeStyle: normalizeSize(size),
-      });
+      const src = resolveIconSrc(name, color);
+      const sizeStyle = normalizeSize(size);
+      if (src === this.data.src && sizeStyle === this.data.sizeStyle) return;
+      this.setData({ src, sizeStyle });
     },
   },
   lifetimes: {
     attached() {
+      if (this.data.src) return;
       const props = /** @type {any} */ (this.data);
-      this.setData({
-        src: resolveIconSrc(props.name, props.color),
-        sizeStyle: normalizeSize(props.size),
-      });
+      const src = resolveIconSrc(props.name, props.color);
+      const sizeStyle = normalizeSize(props.size);
+      if (src === this.data.src && sizeStyle === this.data.sizeStyle) return;
+      this.setData({ src, sizeStyle });
     },
   },
   methods: {

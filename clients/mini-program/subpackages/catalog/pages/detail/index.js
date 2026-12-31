@@ -212,7 +212,7 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
       return;
     }
-    this.loadDetail(id).finally(() => {
+    this.loadDetail(id, { forceRefresh: true }).finally(() => {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
@@ -227,12 +227,20 @@ Page({
     return this.loadDetail(id || this.data.id);
   },
 
-  async loadDetail(id) {
+  /**
+   * @param {string} id
+   * @param {{forceRefresh?: boolean}} [options]
+   */
+  async loadDetail(id, options) {
+    const reqOpts =
+      options && options.forceRefresh ? { forceRefresh: true } : undefined;
     this.setData({ loading: true, error: "", errorRef: "", authState: "" });
     try {
       const [raw, categories] = await Promise.all([
         ui.api.request("/api/catalog/" + encodeURIComponent(id)),
-        ui.api.request("/api/categories").catch(() => []),
+        ui.api
+          .request("/api/categories", "GET", undefined, {}, reqOpts)
+          .catch(() => []),
       ]);
       if (!raw || isListingStatusUnavailable(raw)) {
         this._rawItem = null;
@@ -284,10 +292,27 @@ Page({
       const singleWaived = !isTakeAll && detailModel.isSingleSkuMixedWaived(raw);
       const available = Number(raw.available || 0);
       const sliderMin = singleWaived ? stepQty : minQty;
+      const tierList = rawTiers
+        .map((t) => {
+          const rawThreshold = Number(t && t.threshold);
+          const rawPrice = Number(t && t.unitPriceCents);
+          const threshold =
+            Number.isFinite(rawThreshold) && rawThreshold >= 1
+              ? Math.floor(rawThreshold)
+              : 1;
+          const unitPriceCents =
+            Number.isFinite(rawPrice) && rawPrice >= 0
+              ? Math.floor(rawPrice)
+              : 0;
+          return {
+            threshold,
+            unitPriceCents,
+            priceText: ui.money(unitPriceCents),
+          };
+        })
+        .sort((a, b) => a.threshold - b.threshold);
       const topTierThreshold =
-        rawTiers.length > 0
-          ? Number(rawTiers[rawTiers.length - 1].threshold) || minQty
-          : minQty;
+        tierList.length > 0 ? tierList[tierList.length - 1].threshold : minQty;
       const desiredMax = Math.max(topTierThreshold * 2, minQty * 5, 100);
       const sliderMax =
         available >= sliderMin ? Math.min(available, Math.max(sliderMin, desiredMax)) : sliderMin;
@@ -325,11 +350,7 @@ Page({
           isClearance,
           isTakeAll,
           paramRows: buildParamRows(raw, decorated),
-          tierList: rawTiers.map((t) => ({
-            threshold: Number(t.threshold) || 1,
-            unitPriceCents: Number(t.unitPriceCents) || 0,
-            priceText: ui.money(t.unitPriceCents),
-          })),
+          tierList,
           sliderQty: Number(qtyState.qty) || sliderMin,
           sliderMin,
           sliderMax,
@@ -431,14 +452,13 @@ Page({
         ? e.currentTarget.dataset.index
         : undefined;
     const idx = rawIdx !== undefined ? Number(rawIdx) : this.data.swiperIndex;
-    const imgs = Array.isArray(this.data.images) ? this.data.images.slice() : [];
+    const imgs = Array.isArray(this.data.images) ? this.data.images : [];
     if (!imgs.length) {
       this.setData({ images: [fb] });
       return;
     }
     if (idx >= 0 && idx < imgs.length && imgs[idx] !== fb) {
-      imgs[idx] = fb;
-      this.setData({ images: imgs });
+      this.setData({ ["images[" + idx + "]"]: fb });
     }
   },
 

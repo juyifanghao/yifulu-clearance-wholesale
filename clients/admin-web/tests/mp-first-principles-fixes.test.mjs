@@ -77,10 +77,30 @@ function loadPageModule(relPath, wxOverrides) {
 
   assert.ok(capturedDef, `Page definition should be registered for ${relPath}`);
 
+  const applyPatchKey = (target, key, value) => {
+    if (!key.includes(".") && !key.includes("[")) {
+      target[key] = value;
+      return;
+    }
+    const tokens = key.replace(/\[(\d+)\]/g, ".$1").split(".").filter(Boolean);
+    let cur = target;
+    for (let i = 0; i < tokens.length - 1; i++) {
+      const tk = tokens[i];
+      const nextTk = tokens[i + 1];
+      if (cur[tk] === undefined || cur[tk] === null) {
+        cur[tk] = /^\d+$/.test(nextTk) ? [] : {};
+      }
+      cur = cur[tk];
+    }
+    cur[tokens[tokens.length - 1]] = value;
+  };
+
   const instance = Object.assign({}, capturedDef, {
     data: structuredClone(capturedDef.data || {}),
     setData(patch) {
-      Object.assign(this.data, patch || {});
+      for (const [k, v] of Object.entries(patch || {})) {
+        applyPatchKey(this.data, k, v);
+      }
     },
   });
 

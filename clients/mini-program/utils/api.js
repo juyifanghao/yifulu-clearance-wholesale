@@ -47,17 +47,25 @@ function classifyCommandOutcome(err) {
 function session() {
   return /** @type {Session} */ (wx.getStorageSync(SESSION)) || null;
 }
-const DEDUPE_GET_PATHS = new Set([
-  "/api/health",
-  "/api/categories",
-  "/api/portal/home",
-]);
+/** @type {Record<string, number>} */
+const PUBLIC_GET_TTL_MS = {
+  "/api/health": 60 * 1000,
+  "/api/categories": 120 * 1000,
+  "/api/portal/home": 30 * 1000,
+};
+const DEDUPE_GET_PATHS = new Set(Object.keys(PUBLIC_GET_TTL_MS));
 /** @type {Map<string, Promise<any>>} */
 const inflightPublicGets = new Map();
+/** @type {Map<string, {value: any, expiresAt: number}>} */
+const publicGetCache = new Map();
+/** @type {Map<string, number>} */
+const publicGetVersion = new Map();
 
 function setSession(value) {
   sessionEpoch += 1;
   inflightPublicGets.clear();
+  publicGetCache.clear();
+  publicGetVersion.clear();
   wx.setStorageSync(SESSION, value);
 }
 const orderMediaTempCache = new Map();
@@ -68,6 +76,8 @@ function clearSession() {
   const prev = session();
   sessionEpoch += 1;
   inflightPublicGets.clear();
+  publicGetCache.clear();
+  publicGetVersion.clear();
   pendingCommandKeys.clear();
   orderMediaTempCache.clear();
   orderMediaInflight.clear();
@@ -179,24 +189,44 @@ function buildApiBaseUnconfiguredError() {
  * @param {WxMethod} [method]
  * @param {unknown} [data]
  * @param {Record<string, string>} [headers]
- * @param {{strictCommandEnvelope?: boolean}} [options]
+ * @param {{strictCommandEnvelope?: boolean, forceRefresh?: boolean}} [options]
  * @returns {Promise<T>}
  */
 function request(path, method = "GET", data, headers = {}, options = {}) {
   if (isApiBaseUnconfigured()) {
     return Promise.reject(buildApiBaseUnconfiguredError());
   }
+  const forceRefresh = Boolean(options && options.forceRefresh === true);
   const canDedupe =
     method === "GET" &&
     data === undefined &&
     DEDUPE_GET_PATHS.has(path) &&
     (!headers || Object.keys(headers).length === 0) &&
     (!options || !options.strictCommandEnvelope);
-  const dedupeKey = canDedupe ? sessionEpoch + ":" + path : "";
+  const ttlMs = canDedupe ? PUBLIC_GET_TTL_MS[path] || 0 : 0;
+  const reqEpoch = sessionEpoch;
+  const dedupeKey = canDedupe ? reqEpoch + ":" + path : "";
+  let reqVersion = 0;
   if (dedupeKey) {
-    const existing = inflightPublicGets.get(dedupeKey);
-    if (existing) return existing;
+    if (forceRefresh) {
+      reqVersion = (publicGetVersion.get(dedupeKey) || 0) + 1;
+      publicGetVersion.set(dedupeKey, reqVersion);
+      publicGetCache.delete(dedupeKey);
+      inflightPublicGets.delete(dedupeKey);
+    } else {
+      if (ttlMs > 0) {
+        const cached = publicGetCache.get(dedupeKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          return Promise.resolve(cached.value);
+        }
+        if (cached) publicGetCache.delete(dedupeKey);
+      }
+      const existing = inflightPublicGets.get(dedupeKey);
+      if (existing) return existing;
+      reqVersion = publicGetVersion.get(dedupeKey) || 0;
+    }
   }
+  let lastStatusCode = 0;
   const promise = new Promise((resolve, reject) => {
     const s = session();
     const capturedToken = s && s.token ? s.token : "";
@@ -215,6 +245,7 @@ function request(path, method = "GET", data, headers = {}, options = {}) {
       timeout: 20000,
       /** @param {{statusCode: number, data: { data?: T, code?: string, requestId?: string }}} r */
       success(r) {
+        lastStatusCode = r.statusCode;
         if (r.statusCode >= 200 && r.statusCode < 300) {
           if (options && options.strictCommandEnvelope) {
             const payload = r.data;
@@ -265,7 +296,19 @@ function request(path, method = "GET", data, headers = {}, options = {}) {
   if (dedupeKey) {
     inflightPublicGets.set(dedupeKey, promise);
     promise.then(
-      () => {
+      (value) => {
+        if (
+          ttlMs > 0 &&
+          lastStatusCode >= 200 &&
+          lastStatusCode < 300 &&
+          reqEpoch === sessionEpoch &&
+          reqVersion === (publicGetVersion.get(dedupeKey) || 0)
+        ) {
+          publicGetCache.set(dedupeKey, {
+            value,
+            expiresAt: Date.now() + ttlMs,
+          });
+        }
         if (inflightPublicGets.get(dedupeKey) === promise) {
           inflightPublicGets.delete(dedupeKey);
         }
@@ -727,8 +770,12 @@ async function openEvidencePdf(evidenceId) {
   );
   return downloaded.tempFilePath;
 }
-function portalHome() {
-  return request("/api/portal/home");
+/**
+ * @param {{forceRefresh?: boolean}} [options]
+ * @returns {Promise<any>}
+ */
+function portalHome(options) {
+  return request("/api/portal/home", "GET", undefined, {}, options);
 }
 function approvalSheet(payload) {
   return request("/api/buyer/approval-sheet", "POST", payload);

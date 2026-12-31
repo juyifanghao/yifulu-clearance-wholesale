@@ -54,7 +54,6 @@ Page({
     taxText: "",
     taxPolicySummary: "",
     pickupPoints: [],
-    names: {},
     sceneTabs: SCENE_TABS,
     activeScene: "ALL",
     items: [],
@@ -64,9 +63,15 @@ Page({
 
   /** @type {Array<any>} */
   _rawItems: [],
+  /** @type {Record<string, string>} */
+  _names: {},
+  /** @type {number} */
+  _catalogSeq: 0,
 
   onLoad(options) {
     this._rawItems = [];
+    this._names = {};
+    this._catalogSeq = 0;
     const merchantId =
       options && options.merchantId
         ? decodeURIComponent(String(options.merchantId))
@@ -85,7 +90,7 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
       return;
     }
-    this.bootstrap(id).finally(() => {
+    this.bootstrap(id, { forceRefresh: true }).finally(() => {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
@@ -104,14 +109,22 @@ Page({
     return buildShopSharePayload(shop, { apiBase: config.apiBase });
   },
 
-  async bootstrap(merchantId) {
+  /**
+   * @param {string} merchantId
+   * @param {{forceRefresh?: boolean}} [options]
+   */
+  async bootstrap(merchantId, options) {
     this.setData({ loading: true, error: "" });
+    const reqOpts =
+      options && options.forceRefresh ? { forceRefresh: true } : undefined;
+    const catalogTask = this.loadCatalog("");
     try {
       const [shop, categories] = await Promise.all([
         ui.api.request("/api/shops/" + encodeURIComponent(merchantId)),
-        ui.api.request("/api/categories").catch(() => []),
+        ui.api.request("/api/categories", "GET", undefined, {}, reqOpts).catch(() => []),
       ]);
       const names = ui.categoryNames(Array.isArray(categories) ? categories : []);
+      this._names = names;
       const shopCategories = ui.resolveShopCategories(
         shop && shop.categories,
         names,
@@ -126,20 +139,29 @@ Page({
           ? ui.api.url("/api/shops/" + encodeURIComponent(merchantId) + "/logo")
           : "";
       const taxPolicySummary = shop && shop.taxPolicy ? summarizeTaxPolicy(shop.taxPolicy) : "";
-      this.setData({
+      /** @type {Record<string, any>} */
+      const patch = {
         shop: shop || null,
-        names,
         shopCategories,
         pickupPoints,
         shopLogoSrc,
         taxText: taxPolicySummary || buildTaxText(shop),
         taxPolicySummary,
         loading: false,
-      });
+      };
+      if (Array.isArray(this._rawItems) && this._rawItems.length > 0) {
+        this._rawItems = this._rawItems.map((it) =>
+          Object.assign({}, it, {
+            categoryText: ui.resolveCategoryText(it.category, this._names),
+          }),
+        );
+        patch.items = this._rawItems;
+      }
+      this.setData(patch);
       if (shop && shop.shopName && typeof wx.setNavigationBarTitle === "function") {
         wx.setNavigationBarTitle({ title: shop.shopName });
       }
-      await this.loadCatalog("");
+      await catalogTask;
     } catch (e) {
       this.setData({
         loading: false,
@@ -152,6 +174,7 @@ Page({
     const merchantId = this.data.merchantId;
     if (!merchantId) return;
     const isFirst = !cursor;
+    const seq = (this._catalogSeq = (this._catalogSeq || 0) + 1);
     if (isFirst) {
       this.setData({ listLoading: true });
     } else {
@@ -164,20 +187,35 @@ Page({
       }
       if (cursor) params.cursor = cursor;
       const res = await ui.api.request("/api/catalog?" + ui.query(params));
+      if (seq !== this._catalogSeq) return;
       const rows = ((res && res.items) || []).map((raw) =>
-        decorateShopItem(raw, this.data.names),
+        decorateShopItem(raw, this._names || {}),
       );
       const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
       const rawItems = ui.routes.markMultiSpecItems(isFirst ? rows : prevRaw.concat(rows));
       this._rawItems = rawItems;
-      this.setData({
-        items: rawItems,
+      /** @type {Record<string, any>} */
+      const patch = {
         cursor: (res && res.nextCursor) || "",
         loaded: true,
         listLoading: false,
         loadingMore: false,
-      });
+      };
+      if (!isFirst && prevRaw.length > 0) {
+        for (let i = 0; i < prevRaw.length; i += 1) {
+          if (rawItems[i] && Boolean(rawItems[i].multiSpec) !== Boolean(prevRaw[i].multiSpec)) {
+            patch["items[" + i + "].multiSpec"] = Boolean(rawItems[i].multiSpec);
+          }
+        }
+        for (let i = prevRaw.length; i < rawItems.length; i += 1) {
+          patch["items[" + i + "]"] = rawItems[i];
+        }
+      } else {
+        patch.items = rawItems;
+      }
+      this.setData(patch);
     } catch (e) {
+      if (seq !== this._catalogSeq) return;
       this.setData({
         listLoading: false,
         loadingMore: false,

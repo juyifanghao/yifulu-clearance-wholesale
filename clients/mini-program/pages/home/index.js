@@ -332,13 +332,14 @@ Page({
     cursor: "",
     feedLoading: false,
     feedLoaded: false,
-    names: {},
 
     sheetType: "",
   },
 
   /** @type {Array<any>} */
   _rawItems: [],
+  /** @type {Record<string, string>} */
+  _names: {},
   /** @type {number} */
   _flashEndsAtEpochMs: 0,
   /** @type {number} */
@@ -394,10 +395,18 @@ Page({
       patch.flashRemainMs = Math.max(0, this._flashEndsAtEpochMs - syncedNow);
     }
     this.setData(patch);
+    if (patch.flashRemainMs > 0) {
+      const self = /** @type {any} */ (this);
+      const cd = typeof self.selectComponent === "function" ? self.selectComponent("#flashCountDown") : null;
+      if (cd && typeof cd.start === "function") cd.start();
+    }
     ui.refreshCartBadge();
   },
 
   onHide() {
+    const self = /** @type {any} */ (this);
+    const cd = typeof self.selectComponent === "function" ? self.selectComponent("#flashCountDown") : null;
+    if (cd && typeof cd.pause === "function") cd.pause();
     this.clearTimers();
   },
 
@@ -438,9 +447,10 @@ Page({
     if (!this.data.loaded || isRefresh) {
       this.setData({ loading: !this.data.loaded, error: "", feedError: "" });
     }
+    const reqOpts = isRefresh ? { forceRefresh: true } : undefined;
     // 非阻塞辅助请求独立回填，不拖慢首屏主内容渲染
     ui.api
-      .request("/api/health")
+      .request("/api/health", "GET", undefined, {}, reqOpts)
       .then((health) => {
         if (health && typeof health === "object") {
           capabilities.persistHealthCapabilities(health);
@@ -449,20 +459,20 @@ Page({
       })
       .catch(() => {});
     ui.api
-      .request("/api/categories")
+      .request("/api/categories", "GET", undefined, {}, reqOpts)
       .then((cats) => {
         const list = Array.isArray(cats) ? cats : [];
         const currentCategory = this.data.category || "";
         const stillValid =
           !currentCategory || list.some((c) => c && c.code === currentCategory);
+        this._names = ui.categoryNames(list);
         this.setData({
           categories: list,
-          names: ui.categoryNames(list),
           category: stillValid ? currentCategory : "",
         });
       })
       .catch(() => {});
-    const homeTask = ui.api.portalHome();
+    const homeTask = ui.api.portalHome(reqOpts);
     const catTask = ui.api.request("/api/catalog?limit=12");
 
     return Promise.allSettled([homeTask, catTask]).then((results) => {
@@ -492,7 +502,7 @@ Page({
         const quickRebuy = (Array.isArray(home.quickRebuy) ? home.quickRebuy : []).map(
           decorateQuickRebuy,
         );
-        const names = ui.categoryNames(home.kingkongCategories || []);
+        this._names = ui.categoryNames(home.kingkongCategories || []);
 
         Object.assign(patch, {
           loading: false,
@@ -514,7 +524,6 @@ Page({
           hotPreview: hotRankings.slice(0, 2),
           quickRebuy,
           rebuyPreview: quickRebuy.slice(0, 2),
-          names,
         });
       } else if (catRes.status === "rejected") {
         const err = homeRes.status === "rejected" ? homeRes.reason : null;
@@ -532,7 +541,7 @@ Page({
 
       if (catRes.status === "fulfilled" && catRes.value) {
         const payload = catRes.value;
-        const catNames = patch.names || this.data.names;
+        const catNames = this._names || {};
         const list = ui.routes.markMultiSpecItems(
           (Array.isArray(payload.items) ? payload.items : []).map((row) =>
             decorateFeedItem(row, catNames),
@@ -615,17 +624,30 @@ Page({
       .request("/api/catalog?" + ui.query(params))
       .then((res) => {
         const rows = (res && Array.isArray(res.items) ? res.items : []).map((row) =>
-          decorateFeedItem(row, this.data.names),
+          decorateFeedItem(row, this._names || {}),
         );
         const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
         const rawItems = ui.routes.markMultiSpecItems(cursor ? prevRaw.concat(rows) : rows);
         this._rawItems = rawItems;
-        this.setData({
-          items: this.applyFeedFilter(rawItems, tabKey),
+        /** @type {Record<string, any>} */
+        const patch = {
           cursor: (res && res.nextCursor) || "",
           feedLoading: false,
           feedLoaded: true,
-        });
+        };
+        if (cursor && prevRaw.length > 0 && tabKey !== "INVOICE") {
+          for (let i = 0; i < prevRaw.length; i += 1) {
+            if (rawItems[i] && Boolean(rawItems[i].multiSpec) !== Boolean(prevRaw[i].multiSpec)) {
+              patch["items[" + i + "].multiSpec"] = Boolean(rawItems[i].multiSpec);
+            }
+          }
+          for (let i = prevRaw.length; i < rawItems.length; i += 1) {
+            patch["items[" + i + "]"] = rawItems[i];
+          }
+        } else {
+          patch.items = this.applyFeedFilter(rawItems, tabKey);
+        }
+        this.setData(patch);
       })
       .catch((err) => {
         this.setData({
@@ -679,7 +701,7 @@ Page({
         .then((res) => {
           if (String(this.data.q || "").trim() !== kw) return;
           const matches = (res && Array.isArray(res.items) ? res.items : []).map((row) => {
-            const d = decorateFeedItem(row, this.data.names);
+            const d = decorateFeedItem(row, this._names || {});
             return {
               id: d.id,
               title: String((row && row.title) || ""),

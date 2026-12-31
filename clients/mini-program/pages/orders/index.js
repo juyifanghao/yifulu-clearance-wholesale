@@ -149,7 +149,6 @@ function decorateOrderRow(raw, invoiceByOrderId, pickupByOrderId) {
       : "采购订单",
     totalQty,
     lineCount: lines.length,
-    lines,
     previewLines,
     thumbs: thumbEntries,
     createdText: ui.timeText(o.createdAt),
@@ -283,7 +282,9 @@ Page({
     if (!api || typeof api.request !== "function") return Promise.resolve();
     let req;
     try {
-      req = api.request("/api/health");
+      req = force
+        ? api.request("/api/health", "GET", undefined, {}, { forceRefresh: true })
+        : api.request("/api/health");
     } catch (ignored) {
       return Promise.resolve();
     }
@@ -591,20 +592,31 @@ Page({
       const decorated = rawList.map((row) =>
         decorateOrderRow(row, this._invoiceMap || {}, this._pickupMap || {}),
       );
-      const merged = token.more
-        ? ordersHub.appendUniqueOrders(this.data.items, decorated)
-        : decorated;
       const nextCursor = (p && p.nextCursor) || "";
-      this.setData({
+      /** @type {Record<string, any>} */
+      const patch = {
         loading: false,
         loadingMore: false,
         busy: false,
         loaded: true,
-        items: merged,
         cursor: nextCursor,
         nextCursor,
         hasMore: Boolean(nextCursor),
-      });
+      };
+      if (token.more && this.data.items.length > 0) {
+        const existingIds = new Set(this.data.items.map((x) => x && x.id));
+        let nextIdx = this.data.items.length;
+        for (const row of decorated) {
+          if (row && row.id && !existingIds.has(row.id)) {
+            existingIds.add(row.id);
+            patch["items[" + nextIdx + "]"] = row;
+            nextIdx += 1;
+          }
+        }
+      } else {
+        patch.items = decorated;
+      }
+      this.setData(patch);
       this.prefetchMediaForOrders(decorated, token);
     } catch (e) {
       if (!guard.isCurrentList(token)) return;
@@ -647,34 +659,34 @@ Page({
     const live = ui.api.session && ui.api.session();
     if (!live || (live.userId || "") !== token.userId) return;
     if (this.data.stateFilter !== token.stateFilter) return;
+    /** @type {Record<string, string>} */
+    const patch = {};
     let changed = false;
-    const mapRow = (o) => {
-      let rowChanged = false;
-      const nextPreview = (o.previewLines || []).map((ln) => {
+    const list = this.data.items || [];
+    for (let i = 0; i < list.length; i += 1) {
+      const o = list[i];
+      if (!o) continue;
+      const preview = o.previewLines || [];
+      for (let j = 0; j < preview.length; j += 1) {
+        const ln = preview[j];
         const key = ln.orderId + ":" + ln.evidenceId;
         if (resolved[key] && resolved[key] !== ln.thumb) {
-          rowChanged = true;
+          patch["items[" + i + "].previewLines[" + j + "].thumb"] = resolved[key];
           changed = true;
-          return Object.assign({}, ln, { thumb: resolved[key] });
         }
-        return ln;
-      });
-      const nextThumbs = (o.thumbs || []).map((th) => {
+      }
+      const thumbs = o.thumbs || [];
+      for (let k = 0; k < thumbs.length; k += 1) {
+        const th = thumbs[k];
         const key = th.orderId + ":" + th.evidenceId;
         if (resolved[key] && resolved[key] !== th.thumb) {
-          rowChanged = true;
+          patch["items[" + i + "].thumbs[" + k + "].thumb"] = resolved[key];
           changed = true;
-          return Object.assign({}, th, { thumb: resolved[key] });
         }
-        return th;
-      });
-      return rowChanged
-        ? Object.assign({}, o, { previewLines: nextPreview, thumbs: nextThumbs })
-        : o;
-    };
-    const nextItems = (this.data.items || []).map(mapRow);
+      }
+    }
     if (changed && guard.isCurrentList(token)) {
-      this.setData({ items: nextItems });
+      this.setData(patch);
     }
   },
 
@@ -741,36 +753,34 @@ Page({
     const idx = Number(ds.index);
     if (!orderId || Number.isNaN(idx) || idx < 0) return;
     const EMPTY_BOX = "/assets/icons/empty-box.png";
+    /** @type {Record<string, any>} */
+    const patch = {};
     let changed = false;
-    const patchList = (list) =>
-      (list || []).map((o) => {
-        if (!o || o.id !== orderId) return o;
-        const thumbs = Array.isArray(o.thumbs) ? o.thumbs : [];
-        const th = thumbs[idx];
-        if (!th) return o;
-        let nextThumb = "";
-        if (!th._fallbackTried) {
-          const resolved = ui.resolveFallbackProductImage(
-            { title: th.title, scene: o.scene },
-            o.scene,
-          );
-          nextThumb = resolved && resolved !== th.thumb ? resolved : EMPTY_BOX;
-        } else if (th.thumb !== EMPTY_BOX) {
-          nextThumb = EMPTY_BOX;
-        } else {
-          return o;
-        }
-        changed = true;
-        const nextThumbs = thumbs.slice();
-        nextThumbs[idx] = Object.assign({}, th, {
-          thumb: nextThumb,
-          _fallbackTried: true,
-        });
-        return Object.assign({}, o, { thumbs: nextThumbs });
-      });
-    const nextItems = patchList(this.data.items);
+    const list = this.data.items || [];
+    for (let i = 0; i < list.length; i += 1) {
+      const o = list[i];
+      if (!o || o.id !== orderId) continue;
+      const thumbs = Array.isArray(o.thumbs) ? o.thumbs : [];
+      const th = thumbs[idx];
+      if (!th) continue;
+      let nextThumb = "";
+      if (!th._fallbackTried) {
+        const resolved = ui.resolveFallbackProductImage(
+          { title: th.title, scene: o.scene },
+          o.scene,
+        );
+        nextThumb = resolved && resolved !== th.thumb ? resolved : EMPTY_BOX;
+      } else if (th.thumb !== EMPTY_BOX) {
+        nextThumb = EMPTY_BOX;
+      } else {
+        continue;
+      }
+      patch["items[" + i + "].thumbs[" + idx + "].thumb"] = nextThumb;
+      patch["items[" + i + "].thumbs[" + idx + "]._fallbackTried"] = true;
+      changed = true;
+    }
     if (changed) {
-      this.setData({ items: nextItems });
+      this.setData(patch);
     }
   },
 

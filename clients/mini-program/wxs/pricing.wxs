@@ -17,10 +17,36 @@ function formatYuan(cents) {
 }
 
 function normalizeTiers(tiers) {
-  var out = [];
   if (!tiers || !tiers.length) {
-    return out;
+    return [];
   }
+  var sorted = true;
+  var prevThreshold = 0;
+  for (var j = 0; j < tiers.length; j++) {
+    var item = tiers[j];
+    if (
+      !item ||
+      typeof item.threshold !== "number" ||
+      typeof item.unitPriceCents !== "number" ||
+      isNaN(item.threshold) ||
+      !isFinite(item.threshold) ||
+      isNaN(item.unitPriceCents) ||
+      !isFinite(item.unitPriceCents) ||
+      Math.floor(item.threshold) !== item.threshold ||
+      Math.floor(item.unitPriceCents) !== item.unitPriceCents ||
+      item.threshold < 1 ||
+      item.unitPriceCents < 0 ||
+      item.threshold < prevThreshold
+    ) {
+      sorted = false;
+      break;
+    }
+    prevThreshold = item.threshold;
+  }
+  if (sorted) {
+    return tiers;
+  }
+  var out = [];
   for (var i = 0; i < tiers.length; i++) {
     var t = tiers[i];
     if (!t) continue;

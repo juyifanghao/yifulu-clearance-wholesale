@@ -67,7 +67,6 @@ Page({
     sorts: SORTS,
     activeFilter: "ALL",
     activeSort: "DEFAULT",
-    names: {},
     categories: [],
     category: "",
     items: [],
@@ -77,9 +76,15 @@ Page({
 
   /** @type {Array<any>} */
   _rawItems: [],
+  /** @type {Record<string, string>} */
+  _names: {},
+  /** @type {number} */
+  _catalogSeq: 0,
 
   onLoad() {
     this._rawItems = [];
+    this._names = {};
+    this._catalogSeq = 0;
     this.bootstrap();
   },
 
@@ -96,25 +101,41 @@ Page({
   },
 
   async bootstrap() {
-    try {
-      const categories = await ui.api
-        .request("/api/categories?scene=CLEARANCE")
-        .catch(() => []);
-      const list = Array.isArray(categories) ? categories : [];
-      const currentCategory = this.data.category || "";
-      const stillValid =
-        !currentCategory || list.some((c) => c && c.code === currentCategory);
-      this.setData({
-        categories: list,
-        names: ui.categoryNames(list),
-        category: stillValid ? currentCategory : "",
-      });
-    } catch (ignored) {}
-    return this.load("");
+    const catTask = ui.api
+      .request("/api/categories?scene=CLEARANCE")
+      .then((categories) => {
+        const list = Array.isArray(categories) ? categories : [];
+        const currentCategory = this.data.category || "";
+        const stillValid =
+          !currentCategory || list.some((c) => c && c.code === currentCategory);
+        this._names = ui.categoryNames(list);
+        this.setData({
+          categories: list,
+          category: stillValid ? currentCategory : "",
+        });
+        if (Array.isArray(this._rawItems) && this._rawItems.length > 0) {
+          this._rawItems = this._rawItems.map((it) =>
+            Object.assign({}, it, {
+              categoryText: ui.resolveCategoryText(it.category, this._names),
+            }),
+          );
+          this.setData({
+            items: applyClientFilterAndSort(
+              this._rawItems,
+              this.data.activeFilter,
+              this.data.activeSort,
+            ),
+          });
+        }
+      })
+      .catch(() => {});
+    const loadTask = this.load("");
+    await Promise.allSettled([catTask, loadTask]);
   },
 
   async load(cursor) {
     const isFirst = !cursor;
+    const seq = (this._catalogSeq = (this._catalogSeq || 0) + 1);
     if (isFirst) {
       this.setData({ loading: true, error: "" });
     } else {
@@ -138,8 +159,9 @@ Page({
         params.cursor = cursor;
       }
       const res = await ui.api.request("/api/catalog?" + ui.query(params));
+      if (seq !== this._catalogSeq) return;
       const rows = ((res && res.items) || []).map((raw) =>
-        enrichClearanceCard(raw, this.data.names),
+        enrichClearanceCard(raw, this._names || {}),
       );
       const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
       const rawItems = isFirst ? rows : prevRaw.concat(rows);
@@ -157,6 +179,7 @@ Page({
         loadingMore: false,
       });
     } catch (e) {
+      if (seq !== this._catalogSeq) return;
       this.setData({
         loading: false,
         loadingMore: false,

@@ -473,12 +473,18 @@ Page({
       this.data.scene === "CLEARANCE"
         ? "/assets/flagship/prod-rack.png"
         : "/assets/flagship/prod-box.png";
-    const previewItems = (this.data.previewItems || []).map((it) =>
-      it.listingId === id && it.thumb !== fallback
-        ? Object.assign({}, it, { thumb: fallback })
-        : it,
-    );
-    this.setData({ previewItems });
+    const items = this.data.previewItems || [];
+    /** @type {Record<string, string>} */
+    const patch = {};
+    let changed = false;
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      if (it && it.listingId === id && it.thumb !== fallback) {
+        patch["previewItems[" + i + "].thumb"] = fallback;
+        changed = true;
+      }
+    }
+    if (changed) this.setData(patch);
   },
 
   toggleDisclosureAck() {
