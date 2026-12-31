@@ -121,7 +121,26 @@ function loadMiniProgramOrdersPage(initialUserId = "u_buyer_1") {
     ...pageConfig,
     data: structuredClone(pageConfig!.data),
     setData(patch: Record<string, unknown>) {
-      Object.assign(this.data, patch);
+      for (const [k, v] of Object.entries(patch || {})) {
+        if (!k.includes(".") && !k.includes("[")) {
+          this.data[k] = v;
+          continue;
+        }
+        const tokens = k
+          .replace(/\[(\d+)\]/g, ".$1")
+          .split(".")
+          .filter(Boolean);
+        let cur: any = this.data;
+        for (let i = 0; i < tokens.length - 1; i += 1) {
+          const tk = tokens[i];
+          const nextTk = tokens[i + 1];
+          if (cur[tk] === undefined || cur[tk] === null) {
+            cur[tk] = /^\d+$/.test(nextTk) ? [] : {};
+          }
+          cur = cur[tk];
+        }
+        cur[tokens[tokens.length - 1]] = v;
+      }
     },
   };
   if (typeof instance.onLoad === "function") {

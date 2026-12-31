@@ -60,11 +60,21 @@ Component({
       const curCents = Number(cents);
       const showOrig = origNum > 0 && (!Number.isFinite(curCents) || curCents < 0 || origNum > curCents);
       const digitsOnly = iTxt.replace(/[^0-9]/g, "");
+      const origText = showOrig ? money(origNum) : "";
+      const isLong = digitsOnly.length >= 5;
+      if (
+        iTxt === this.data.resolvedInt &&
+        dTxt === this.data.resolvedDec &&
+        origText === this.data.originalText &&
+        isLong === this.data.isLong
+      ) {
+        return;
+      }
       this.setData({
         resolvedInt: iTxt,
         resolvedDec: dTxt,
-        originalText: showOrig ? money(origNum) : "",
-        isLong: digitsOnly.length >= 5,
+        originalText: origText,
+        isLong,
       });
     },
   },

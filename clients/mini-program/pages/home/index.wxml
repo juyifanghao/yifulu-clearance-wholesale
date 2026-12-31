@@ -230,7 +230,7 @@
             <t-icon name="discount" size="34rpx" color="#F35B14" />
             <text class="flash-h-text">限时特价</text>
             <view class="countdown-wrap tnum">
-              <t-count-down time="{{flashRemainMs}}" theme="square" size="small" />
+              <t-count-down id="flashCountDown" time="{{flashRemainMs}}" theme="square" size="small" />
             </view>
           </view>
           <view class="more-link" hover-class="tap-fade" hover-stay-time="70" bindtap="onMoreFlashDeals">

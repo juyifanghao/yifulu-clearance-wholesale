@@ -20,17 +20,15 @@ Component({
       type: Number,
       value: 4,
       observer(newVal) {
-        this.setData({ rowItems: buildRowItems(newVal) });
+        const next = buildRowItems(newVal);
+        if (Array.isArray(this.data.rowItems) && this.data.rowItems.length === next.length) {
+          return;
+        }
+        this.setData({ rowItems: next });
       },
     },
   },
   data: {
     rowItems: buildRowItems(4),
-  },
-  lifetimes: {
-    attached() {
-      const props = /** @type {any} */ (this.data);
-      this.setData({ rowItems: buildRowItems(props.rows) });
-    },
   },
 });

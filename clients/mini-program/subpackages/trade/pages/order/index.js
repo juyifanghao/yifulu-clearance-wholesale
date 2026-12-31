@@ -19,6 +19,7 @@ const {
   normalizeOrderDocument,
   buildOrderDocumentCopyText,
 } = require("../../../../utils/orderDocument");
+const { nextExpiryDelayMs } = require("../../../../utils/clearanceValidity");
 
 function formatPickupCodeDisplay(raw) {
   const code = String(raw || "").trim();
@@ -43,6 +44,7 @@ function formatCountdown(deadlineIso) {
 
 Page({
   _unloaded: false,
+  _hidden: false,
   _timer: null,
   _expiryTimer: null,
 
@@ -103,6 +105,7 @@ Page({
   },
 
   onLoad(options) {
+    this._hidden = false;
     this._unloaded = false;
     this._timer = null;
     const id = (options && options.id) || "";
@@ -120,6 +123,7 @@ Page({
   },
 
   onShow() {
+    this._hidden = false;
     if (this._unloaded) return;
     if (!api.session()) {
       this.setData({ loggedIn: false, loading: false });
@@ -134,6 +138,7 @@ Page({
   },
 
   onHide() {
+    this._hidden = true;
     this.clearCountdownTimer();
   },
 
@@ -143,7 +148,7 @@ Page({
   },
 
   onPullDownRefresh() {
-    this.loadOrder().finally(() => {
+    this.loadOrder({ forceRefresh: true }).finally(() => {
       if (typeof wx.stopPullDownRefresh === "function") {
         wx.stopPullDownRefresh();
       }
@@ -178,7 +183,6 @@ Page({
         deadlines.push(sh.pickupExpiresAt);
       }
     }
-    const { nextExpiryDelayMs } = require("../../../../utils/clearanceValidity");
     const delay = nextExpiryDelayMs(deadlines, now);
     if (delay !== null && delay > 0) {
       this._expiryTimer = setTimeout(() => {
@@ -233,6 +237,7 @@ Page({
   },
 
   startCountdownTimer() {
+    if (this._unloaded || this._hidden) return;
     this.scheduleExpiryRefresh(Date.now());
     const o = this.data.order;
     if (!o || o.state !== "PENDING_PAYMENT") {
@@ -245,7 +250,7 @@ Page({
     this.setData({ countdownText: text });
     if (!this._expiryTimer && text !== "已超过支付时限") {
       this._timer = setTimeout(() => {
-        if (!this._unloaded) this.startCountdownTimer();
+        if (!this._unloaded && !this._hidden) this.startCountdownTimer();
       }, 1000);
       this._expiryTimer = this._timer;
     }
@@ -255,41 +260,53 @@ Page({
     return this.loadOrder();
   },
 
-  async loadOrder() {
+  /**
+   * @param {{forceRefresh?: boolean}} [options]
+   */
+  async loadOrder(options) {
     const apiRef = ui.api;
     const id = this.data.orderId;
     if (!id) return;
+    const reqOpts =
+      options && options.forceRefresh ? { forceRefresh: true } : undefined;
     this.setData({ loading: !this.data.order, error: "", authState: "" });
     try {
-      const order = await apiRef.request("/api/resources/orders/" + encodeURIComponent(id));
-      if (this._unloaded) return;
       const [
+        orderRes,
         healthRes,
         shipRes,
         payRes,
         asRes,
         invRes,
         profRes,
-        vouchRes,
-        shopRes,
       ] = await Promise.allSettled([
-        apiRef.request("/api/health"),
+        apiRef.request("/api/resources/orders/" + encodeURIComponent(id)),
+        apiRef.request("/api/health", "GET", undefined, {}, reqOpts),
         apiRef.all("shipments", { orderId: id }),
         apiRef.all("payments", { orderId: id }),
         apiRef.all("aftersales", { orderId: id }),
         apiRef.all("invoices", { orderId: id }),
         apiRef.all("invoiceProfiles"),
-        apiRef.all("vouchers"),
+      ]);
+      if (this._unloaded) return;
+      if (orderRes.status === "rejected") {
+        throw orderRes.reason;
+      }
+      const order = orderRes.value;
+      const health = healthRes.status === "fulfilled" ? healthRes.value : {};
+      const shipments = shipRes.status === "fulfilled" ? shipRes.value : [];
+      const payments = payRes.status === "fulfilled" ? payRes.value : [];
+      const aftersales = asRes.status === "fulfilled" ? asRes.value : [];
+      const hasBankPayment = Array.isArray(payments)
+        ? payments.some((p) => p && p.channel === "BANK")
+        : false;
+      const [vouchRes, shopRes] = await Promise.allSettled([
+        hasBankPayment ? apiRef.all("vouchers") : Promise.resolve([]),
         order && order.merchantId
           ? apiRef.request("/api/shops/" + encodeURIComponent(order.merchantId))
           : Promise.resolve(null),
       ]);
       if (this._unloaded) return;
-
-      const health = healthRes.status === "fulfilled" ? healthRes.value : {};
-      const shipments = shipRes.status === "fulfilled" ? shipRes.value : [];
-      const payments = payRes.status === "fulfilled" ? payRes.value : [];
-      const aftersales = asRes.status === "fulfilled" ? asRes.value : [];
       const vouchers = vouchRes.status === "fulfilled" ? vouchRes.value : [];
       const shop = shopRes.status === "fulfilled" ? shopRes.value : null;
       const invData = unpackSettledInvoiceData(invRes, profRes);
@@ -417,19 +434,21 @@ Page({
     if (!entries.length) return;
     const resolved = await ui.prefetchOrderMedia(entries);
     if (this._unloaded || !this.data.order) return;
+    const lines = this.data.order.lines || [];
+    /** @type {Record<string, string>} */
+    const patch = {};
     let changed = false;
-    const nextLines = (this.data.order.lines || []).map((ln) => {
+    for (let i = 0; i < lines.length; i += 1) {
+      const ln = lines[i];
+      if (!ln) continue;
       const key = order.id + ":" + ln.evidenceId;
       if (resolved[key] && resolved[key] !== ln.thumb) {
+        patch["order.lines[" + i + "].thumb"] = resolved[key];
         changed = true;
-        return Object.assign({}, ln, { thumb: resolved[key] });
       }
-      return ln;
-    });
+    }
     if (changed) {
-      this.setData({
-        order: Object.assign({}, this.data.order, { lines: nextLines }),
-      });
+      this.setData(patch);
     }
   },
 
@@ -442,11 +461,7 @@ Page({
     const line = order.lines[idx];
     const fallback = ui.resolveFallbackProductImage(line, order.scene || line.scene);
     if (!fallback || line.thumb === fallback) return;
-    const nextLines = order.lines.slice();
-    nextLines[idx] = Object.assign({}, line, { thumb: fallback });
-    this.setData({
-      order: Object.assign({}, order, { lines: nextLines }),
-    });
+    this.setData({ ["order.lines[" + idx + "].thumb"]: fallback });
   },
 
   async code(e) {

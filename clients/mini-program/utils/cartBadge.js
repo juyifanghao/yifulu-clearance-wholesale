@@ -8,6 +8,18 @@ const { stepQuantity, resolveCartAddDelta } = require("./catalog");
 const CART_BADGE_KEY = "market.cart.badge";
 const CART_TAB_INDEX = 2;
 
+/** @type {number | null} */
+let cachedBadgeCount = null;
+/** @type {string} */
+let cachedBadgeSessionKey = "";
+
+/** @returns {string} */
+function currentSessionKey() {
+  const s = api && typeof api.session === "function" ? api.session() : null;
+  if (!s) return "";
+  return String(s.token || s.userId || "");
+}
+
 /* TabBar 进货车角标与缓存计数 */
 function applyTabBarBadge(count) {
   const n = Number(count || 0);
@@ -27,12 +39,21 @@ function applyTabBarBadge(count) {
   }
 }
 function getCartBadgeCount() {
-  if (api && typeof api.session === "function" && !api.session()) {
+  const sessKey = currentSessionKey();
+  if (!sessKey) {
+    cachedBadgeCount = null;
+    cachedBadgeSessionKey = "";
     return 0;
+  }
+  if (cachedBadgeCount !== null && cachedBadgeSessionKey === sessKey) {
+    return cachedBadgeCount;
   }
   try {
     const val = wx.getStorageSync(CART_BADGE_KEY);
-    return Number(val || 0) || 0;
+    const count = Number(val || 0) || 0;
+    cachedBadgeCount = count;
+    cachedBadgeSessionKey = sessKey;
+    return count;
   } catch (ignored) {
     return 0;
   }
@@ -49,6 +70,9 @@ function syncCartBadge(cartOrCount) {
       0,
     );
   }
+  const sessKey = currentSessionKey();
+  cachedBadgeCount = sessKey ? count : null;
+  cachedBadgeSessionKey = sessKey;
   try {
     wx.setStorageSync(CART_BADGE_KEY, count);
   } catch (ignored) {}
@@ -59,12 +83,19 @@ function syncCartBadge(cartOrCount) {
  * @returns {number} Cached count, or zero while an uncached cart loads.
  */
 function refreshCartBadge() {
-  if (api && typeof api.session === "function" && !api.session()) {
+  const sessKey = currentSessionKey();
+  if (!sessKey) {
+    cachedBadgeCount = null;
+    cachedBadgeSessionKey = "";
     try {
       wx.removeStorageSync(CART_BADGE_KEY);
     } catch (ignored) {}
     applyTabBarBadge(0);
     return 0;
+  }
+  if (cachedBadgeCount !== null && cachedBadgeSessionKey === sessKey) {
+    applyTabBarBadge(cachedBadgeCount);
+    return cachedBadgeCount;
   }
   let cached = null;
   try {
@@ -72,14 +103,17 @@ function refreshCartBadge() {
   } catch (ignored) {}
   if (cached !== null && cached !== undefined && cached !== "") {
     const count = Number(cached) || 0;
+    cachedBadgeCount = count;
+    cachedBadgeSessionKey = sessKey;
     applyTabBarBadge(count);
     return count;
   }
   if (api && typeof api.request === "function") {
+    const reqSessKey = sessKey;
     Promise.resolve()
       .then(() => api.request("/api/cart"))
       .then((c) => {
-        if (c) syncCartBadge(c);
+        if (c && currentSessionKey() === reqSessKey) syncCartBadge(c);
       })
       .catch(() => {});
   }

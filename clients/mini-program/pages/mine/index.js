@@ -101,6 +101,36 @@ function buildEmptyDashboard() {
   };
 }
 
+function buildPrivateDataResetPatch() {
+  return {
+    loading: false,
+    frequentLoading: false,
+    favoriteLoading: false,
+    accountDisplayName: "企业采购会员",
+    accountSubHandle: "",
+    rawLogin: "",
+    userIdShort: "",
+    phone: "",
+    maskedPhone: "",
+    hasPcLogin: false,
+    pwdMode: "bind",
+    accountLogin: "",
+    isWechatUnbound: false,
+    bindLogin: "",
+    pwdLogin: "",
+    dashboard: buildEmptyDashboard(),
+    frequentItems: [],
+    frequentPreviewItems: [],
+    frequentSheetOpen: false,
+    favoriteItems: [],
+    favoriteSheetOpen: false,
+    staleListingIds: [],
+    favoriteStaleCount: 0,
+    frequentError: "",
+    favoriteError: "",
+  };
+}
+
 function decorateFrequentItem(item) {
   const meta = resolveFrequentEffectiveMin(item);
   const unit = String(item.unit || "件").trim() || "件";
@@ -217,7 +247,6 @@ Page({
     dashboard: buildEmptyDashboard(),
 
     frequentScene: "",
-    allFrequentItems: [],
     frequentItems: [],
     frequentPreviewItems: [],
     frequentSheetOpen: false,
@@ -254,16 +283,24 @@ Page({
     deleteError: "",
   },
 
+  /** @type {Array<any>} */
+  _allFrequentItems: [],
   /** @type {boolean} */
   _hidden: false,
   /** @type {boolean} */
   _unloaded: false,
   /** @type {number | null} */
   _navTimer: null,
+  /** @type {number} */
+  _refreshSeq: 0,
+  /** @type {string} */
+  _sessionToken: "",
 
   onLoad() {
     this._hidden = false;
     this._unloaded = false;
+    this._refreshSeq = 0;
+    this._sessionToken = "";
     this.applyCaps(capabilities.readCachedCapabilities());
     this.syncSessionSnapshot();
   },
@@ -293,7 +330,7 @@ Page({
 
   async onPullDownRefresh() {
     try {
-      await this.refreshHealthAndData();
+      await this.refreshHealthAndData({ forceRefresh: true });
     } finally {
       if (typeof wx.stopPullDownRefresh === "function") {
         wx.stopPullDownRefresh();
@@ -301,8 +338,8 @@ Page({
     }
   },
 
-  applyCaps(caps) {
-    if (!caps) return;
+  applyCaps(caps, batch) {
+    if (!caps) return null;
     const browseTarget = resolveEmptyBrowseTarget(
       caps.wholesaleEnabled,
       caps.clearanceEnabled,
@@ -318,38 +355,39 @@ Page({
     if (!caps.clearanceEnabled && this.data.frequentScene === "CLEARANCE") {
       patch.frequentScene = "";
     }
+    if (batch) return patch;
     this.setData(patch);
+    return patch;
   },
 
   syncSessionSnapshot() {
     const sess = api.session();
     const loggedIn = Boolean(sess && sess.token);
+    const currentToken = loggedIn ? String(sess.token) : "";
     if (!loggedIn) {
-      this.setData({
-        loggedIn: false,
-        accountDisplayName: "企业采购会员",
-        accountSubHandle: "",
-        rawLogin: "",
-        userIdShort: "",
-        phone: "",
-        maskedPhone: "",
-        hasPcLogin: false,
-        dashboard: buildEmptyDashboard(),
-        allFrequentItems: [],
-        frequentItems: [],
-        frequentPreviewItems: [],
-        frequentSheetOpen: false,
-        favoriteItems: [],
-        favoriteSheetOpen: false,
-        staleListingIds: [],
-        favoriteStaleCount: 0,
-        frequentError: "",
-        favoriteError: "",
-      });
+      this._sessionToken = "";
+      this._refreshSeq = (this._refreshSeq || 0) + 1;
+      this._allFrequentItems = [];
+      this.setData(Object.assign({ loggedIn: false }, buildPrivateDataResetPatch()));
       return;
     }
+    const switchedAccount = this._sessionToken !== currentToken;
+    this._sessionToken = currentToken;
     const shortId = ui.shortId(sess.userId);
     const header = resolveMemberHeaderDisplay(sess, "", shortId);
+    if (switchedAccount) {
+      this._refreshSeq = (this._refreshSeq || 0) + 1;
+      this._allFrequentItems = [];
+      this.setData(
+        Object.assign({}, buildPrivateDataResetPatch(), {
+          loggedIn: true,
+          userIdShort: shortId,
+          accountDisplayName: header.accountDisplayName,
+          accountSubHandle: header.accountSubHandle,
+        }),
+      );
+      return;
+    }
     this.setData({
       loggedIn: true,
       userIdShort: shortId,
@@ -362,43 +400,114 @@ Page({
     });
   },
 
-  async refreshHealthAndData() {
+  /**
+   * @param {{forceRefresh?: boolean}} [options]
+   */
+  async refreshHealthAndData(options) {
+    const seq = (this._refreshSeq = (this._refreshSeq || 0) + 1);
     const apiRef = ui.api;
+    const reqOpts =
+      options && options.forceRefresh ? { forceRefresh: true } : undefined;
     const healthTask = apiRef
-      .request("/api/health")
+      .request("/api/health", "GET", undefined, {}, reqOpts)
       .then((health) => {
         capabilities.persistHealthCapabilities(health);
-        this.applyCaps(capabilities.resolveDeploymentCapabilities(health));
+        return this.applyCaps(capabilities.resolveDeploymentCapabilities(health), true);
       })
-      .catch(() => {});
+      .catch(() => null);
 
     const sess = apiRef.session();
     if (!sess || !sess.token) {
-      await healthTask;
+      const capPatch = await healthTask;
+      if (this._unloaded || seq !== this._refreshSeq) return;
+      if (capPatch) this.setData(capPatch);
       return;
     }
 
-    this.setData({ loading: true, error: "" });
-    await Promise.allSettled([
+    this.setData({ loading: true, error: "", frequentLoading: true, favoriteLoading: true, frequentError: "", favoriteError: "" });
+    const results = await Promise.allSettled([
       healthTask,
-      this.loadProfile(),
-      this.loadDashboard(),
-      this.loadFrequentItems(),
-      this.loadFavorites(),
+      this.loadProfile(true),
+      this.loadDashboard(true),
+      this.loadFrequentItems(true),
+      this.loadFavorites(true),
     ]);
-    this.setData({ loading: false });
+    if (this._unloaded || seq !== this._refreshSeq) return;
+
+    const healthPatch = results[0].status === "fulfilled" ? results[0].value : null;
+    const profileVal = results[1].status === "fulfilled" ? results[1].value : null;
+    const live = apiRef.session();
+    const profileExpired = Boolean(profileVal && profileVal.__expired);
+    const sessionInvalid =
+      profileExpired ||
+      !live ||
+      live.token !== sess.token;
+    if (sessionInvalid) {
+      this._allFrequentItems = [];
+      const liveToken = live && live.token ? String(live.token) : "";
+      const nextLoggedIn = profileExpired ? false : Boolean(liveToken);
+      this._sessionToken = nextLoggedIn ? liveToken : "";
+      /** @type {Record<string, any>} */
+      const resetPatch = Object.assign(
+        {},
+        buildPrivateDataResetPatch(),
+        healthPatch || {},
+        { loggedIn: nextLoggedIn },
+      );
+      if (nextLoggedIn && live) {
+        const shortId = ui.shortId(live.userId);
+        const header = resolveMemberHeaderDisplay(live, "", shortId);
+        resetPatch.userIdShort = shortId;
+        resetPatch.accountDisplayName = header.accountDisplayName;
+        resetPatch.accountSubHandle = header.accountSubHandle;
+      }
+      this.setData(resetPatch);
+      return;
+    }
+
+    /** @type {Record<string, any>} */
+    const mergedPatch = { loading: false, frequentLoading: false, favoriteLoading: false };
+    /** @type {Array<any> | null} */
+    let nextAllFrequent = null;
+    for (let i = 0; i < results.length; i += 1) {
+      const r = results[i];
+      if (r.status !== "fulfilled" || !r.value) continue;
+      if (i === 3 && Object.prototype.hasOwnProperty.call(r.value, "__allFrequentItems")) {
+        const { __allFrequentItems, ...rest } = r.value;
+        nextAllFrequent = __allFrequentItems;
+        Object.assign(mergedPatch, rest);
+      } else {
+        Object.assign(mergedPatch, r.value);
+      }
+    }
+    if (nextAllFrequent !== null) {
+      this._allFrequentItems = nextAllFrequent;
+    }
+    if (nextAllFrequent !== null || mergedPatch.frequentScene !== undefined) {
+      const effectiveScene =
+        mergedPatch.frequentScene !== undefined
+          ? mergedPatch.frequentScene
+          : this.data.frequentScene;
+      const refiltered = this.filterFrequent(
+        this._allFrequentItems || [],
+        effectiveScene,
+      );
+      mergedPatch.frequentItems = refiltered;
+      mergedPatch.frequentPreviewItems = refiltered.slice(0, 2);
+    }
+    this.setData(mergedPatch);
   },
 
-  async loadProfile() {
+  async loadProfile(batch) {
     try {
       const me = await api.request("/api/me");
-      if (!me) return;
+      if (!me) return null;
       const phone = typeof me.phone === "string" ? me.phone.trim() : "";
       const rawLogin = typeof me.login === "string" ? me.login.trim() : "";
       const hasPcLogin = Boolean(rawLogin && !rawLogin.startsWith("wx_"));
       const userIdShort = ui.shortId(me.id);
       const header = resolveMemberHeaderDisplay(me, rawLogin, userIdShort);
-      this.setData({
+      const patch = {
         accountDisplayName: header.accountDisplayName,
         accountSubHandle: header.accountSubHandle,
         rawLogin,
@@ -408,53 +517,71 @@ Page({
         hasPcLogin,
         pwdMode: hasPcLogin ? "change" : "bind",
         pwdLogin: hasPcLogin ? rawLogin : this.data.pwdLogin,
-      });
+      };
+      if (batch) return patch;
+      this.setData(patch);
+      return patch;
     } catch (e) {
       if (e && e.loginRequired) {
+        if (batch) return { __expired: true };
         this.syncSessionSnapshot();
       }
+      return null;
     }
   },
 
-  async loadDashboard() {
+  async loadDashboard(batch) {
     try {
       const res = await api.buyerDashboard("all");
-      if (!res) return;
+      if (!res) return null;
       const pendingPay = Number(res.pendingPay || res.pendingPaymentOrders || 0);
       const pendingReceivePickup =
         Number(res.pendingReceive || 0) + Number(res.pendingPickup || 0);
       const pendingQuotesAppts =
         Number(res.pendingQuotes || 0) + Number(res.pendingAppointments || 0);
       const invoiceCount = Number(res.invoiceCount || 0);
-      this.setData({
+      const patch = {
         dashboard: {
           pendingPay,
           pendingReceivePickup,
           pendingQuotesAppts,
           invoiceCount,
         },
-      });
-    } catch (ignored) {}
+      };
+      if (batch) return patch;
+      this.setData(patch);
+      return patch;
+    } catch (ignored) {
+      return null;
+    }
   },
 
-  async loadFrequentItems() {
-    this.setData({ frequentLoading: true, frequentError: "" });
+  async loadFrequentItems(batch) {
+    if (!batch) this.setData({ frequentLoading: true, frequentError: "" });
     try {
       const res = await ui.api.request("/api/frequent-items?limit=20");
       const raw = res && Array.isArray(res.items) ? res.items : [];
       const decorated = raw.map(decorateFrequentItem);
       const filtered = this.filterFrequent(decorated, this.data.frequentScene);
-      this.setData({
-        allFrequentItems: decorated,
+      const patch = {
         frequentItems: filtered,
         frequentPreviewItems: filtered.slice(0, 2),
-      });
+      };
+      if (batch) {
+        return Object.assign({}, patch, { __allFrequentItems: decorated });
+      }
+      this._allFrequentItems = decorated;
+      this.setData(patch);
+      return patch;
     } catch (e) {
-      this.setData({
+      const errPatch = {
         frequentError: (e && e.message) || "常购清单暂未加载成功",
-      });
+      };
+      if (batch) return errPatch;
+      this.setData(errPatch);
+      return errPatch;
     } finally {
-      this.setData({ frequentLoading: false });
+      if (!batch) this.setData({ frequentLoading: false });
     }
   },
 
@@ -539,7 +666,7 @@ Page({
 
   onFrequentSceneTap(e) {
     const scene = (e && e.currentTarget && e.currentTarget.dataset.scene) || "";
-    const filtered = this.filterFrequent(this.data.allFrequentItems, scene);
+    const filtered = this.filterFrequent(this._allFrequentItems || [], scene);
     this.setData({
       frequentScene: scene,
       frequentItems: filtered,
@@ -589,23 +716,37 @@ Page({
   onFrequentImgError(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset.id;
     if (!id) return;
-    const patchList = (list) =>
-      list.map((it) =>
+    if (Array.isArray(this._allFrequentItems)) {
+      this._allFrequentItems = this._allFrequentItems.map((it) =>
         it.listingId === id ? Object.assign({}, it, { imageSrc: it.fallbackImg }) : it,
       );
-    const nextAll = patchList(this.data.allFrequentItems);
-    const nextFiltered = patchList(this.data.frequentItems);
-    this.setData({
-      allFrequentItems: nextAll,
-      frequentItems: nextFiltered,
-      frequentPreviewItems: nextFiltered.slice(0, 2),
-    });
+    }
+    /** @type {Record<string, string>} */
+    const patch = {};
+    let changed = false;
+    const freq = this.data.frequentItems || [];
+    for (let i = 0; i < freq.length; i += 1) {
+      const it = freq[i];
+      if (it && it.listingId === id && it.imageSrc !== it.fallbackImg) {
+        patch["frequentItems[" + i + "].imageSrc"] = it.fallbackImg;
+        changed = true;
+      }
+    }
+    const prev = this.data.frequentPreviewItems || [];
+    for (let i = 0; i < prev.length; i += 1) {
+      const it = prev[i];
+      if (it && it.listingId === id && it.imageSrc !== it.fallbackImg) {
+        patch["frequentPreviewItems[" + i + "].imageSrc"] = it.fallbackImg;
+        changed = true;
+      }
+    }
+    if (changed) this.setData(patch);
   },
 
   async onQuickRebuy(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset.id;
     if (!id) return;
-    const item = this.data.allFrequentItems.find((x) => x.listingId === id);
+    const item = (this._allFrequentItems || []).find((x) => x.listingId === id);
     if (!item) return;
     if (!item.purchasable) {
       wx.showToast({ title: "该商品当前暂不可售", icon: "none" });
@@ -638,35 +779,48 @@ Page({
     });
   },
 
-  async loadFavorites() {
-    this.setData({ favoriteLoading: true, favoriteError: "" });
+  async loadFavorites(batch) {
+    if (!batch) this.setData({ favoriteLoading: true, favoriteError: "" });
     try {
       const res = await api.request("/api/buyer/favorites");
       const rawItems = res && Array.isArray(res.items) ? res.items : [];
       const staleIds =
         res && Array.isArray(res.staleListingIds) ? res.staleListingIds : [];
-      this.setData({
+      const patch = {
         favoriteItems: rawItems.map(decorateFavoriteItem),
         staleListingIds: staleIds,
         favoriteStaleCount: staleIds.length,
-      });
+      };
+      if (batch) return patch;
+      this.setData(patch);
+      return patch;
     } catch (e) {
-      this.setData({
+      const errPatch = {
         favoriteError: (e && e.message) || "我的收藏暂未加载成功",
-      });
+      };
+      if (batch) return errPatch;
+      this.setData(errPatch);
+      return errPatch;
     } finally {
-      this.setData({ favoriteLoading: false });
+      if (!batch) this.setData({ favoriteLoading: false });
     }
   },
 
   onFavoriteImgError(e) {
     const id = e && e.currentTarget && e.currentTarget.dataset.id;
     if (!id) return;
-    this.setData({
-      favoriteItems: this.data.favoriteItems.map((it) =>
-        it.listingId === id ? Object.assign({}, it, { imageSrc: it.fallbackImg }) : it,
-      ),
-    });
+    const favs = this.data.favoriteItems || [];
+    /** @type {Record<string, string>} */
+    const patch = {};
+    let changed = false;
+    for (let i = 0; i < favs.length; i += 1) {
+      const it = favs[i];
+      if (it && it.listingId === id && it.imageSrc !== it.fallbackImg) {
+        patch["favoriteItems[" + i + "].imageSrc"] = it.fallbackImg;
+        changed = true;
+      }
+    }
+    if (changed) this.setData(patch);
   },
 
   async onToggleFavorite(e) {

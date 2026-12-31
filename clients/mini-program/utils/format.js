@@ -419,22 +419,28 @@ function prefetchOrderMedia(entries) {
     }
   }
   if (!unique.size) return Promise.resolve({});
-  const tasks = Array.from(unique.entries()).map(([key, item]) =>
-    Promise.resolve()
+  const CONCURRENCY = 5;
+  const items = Array.from(unique.entries());
+  /** @type {Record<string, string>} */
+  const resolved = {};
+  let cursor = 0;
+  const runNext = () => {
+    if (cursor >= items.length) return Promise.resolve();
+    const [key, item] = items[cursor++];
+    return Promise.resolve()
       .then(() => api.downloadOrderMedia(item.orderId, item.evidenceId))
-      .then((tempPath) => ({ key, tempPath: tempPath || "" }))
-      .catch(() => ({ key, tempPath: "" })),
-  );
-  return Promise.all(tasks).then((results) => {
-    /** @type {Record<string, string>} */
-    const resolved = {};
-    for (const item of results) {
-      if (item && item.tempPath) {
-        resolved[item.key] = item.tempPath;
-      }
-    }
-    return resolved;
-  });
+      .then((tempPath) => {
+        if (tempPath) resolved[key] = tempPath;
+      })
+      .catch(() => {})
+      .then(runNext);
+  };
+  const workerCount = Math.min(CONCURRENCY, items.length);
+  const workers = [];
+  for (let i = 0; i < workerCount; i += 1) {
+    workers.push(runNext());
+  }
+  return Promise.all(workers).then(() => resolved);
 }
 function fallbackOrderThumb(e, onResolved) {
   const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};

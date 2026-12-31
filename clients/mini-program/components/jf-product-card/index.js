@@ -21,12 +21,14 @@ Component({
   observers: {
     item(val) {
       if (!val || typeof val !== "object") {
+        if (this.data.imgSrc === "" && this.data.fallbackUsed === false) return;
         this.setData({ imgSrc: "", fallbackUsed: false });
         return;
       }
       const raw = val.image || val.thumb || "";
       const resolved =
         raw || routes.resolveFallbackProductImage(val, val.scene || (val.isClearance ? "CLEARANCE" : "WHOLESALE"));
+      if (resolved === this.data.imgSrc && this.data.fallbackUsed === false) return;
       this.setData({
         imgSrc: resolved,
         fallbackUsed: false,

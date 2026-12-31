@@ -171,11 +171,12 @@ function extractTouchPoint(e) {
   return { x: 300, y: 380 };
 }
 
-function fetchCategorySourceList() {
+function fetchCategorySourceList(forceRefresh) {
+  const reqOpts = forceRefresh ? { forceRefresh: true } : undefined;
   // /api/categories?scene=... omits listingCount and onPickScene does not filter the sidebar;
   // keep portalHome().kingkongCategories as the single authoritative source (fallback /api/categories).
   return ui.api
-    .portalHome()
+    .portalHome(reqOpts)
     .then((home) => {
       if (
         home &&
@@ -190,7 +191,7 @@ function fetchCategorySourceList() {
     .then((list) => {
       if (list) return list;
       return ui.api
-        .request("/api/categories")
+        .request("/api/categories", "GET", undefined, {}, reqOpts)
         .then((cats) => (Array.isArray(cats) ? cats : null))
         .catch(() => null);
     });
@@ -295,7 +296,7 @@ Page({
   },
 
   refreshCategoriesAndCatalog() {
-    return fetchCategorySourceList()
+    return fetchCategorySourceList(true)
       .then((list) => {
         if (!Array.isArray(list)) return;
         const currentCategory = this.data.activeCategoryCode || "";
@@ -343,7 +344,7 @@ Page({
       return sortCategoryItems(redecorated, this.data.sortBy);
     };
 
-    const metaTask = fetchCategorySourceList().then((list) => {
+    const metaTask = fetchCategorySourceList(false).then((list) => {
       const sourceList = Array.isArray(list) ? list : [];
 
       const sidebar = buildSidebarCategories(sourceList);
@@ -429,18 +430,38 @@ Page({
           decorateCategoryItem(row, this.data.names),
         );
         const prevRaw = Array.isArray(this._rawItems) ? this._rawItems : [];
+        const prevItems = Array.isArray(this.data.items) ? this.data.items : [];
         const rawItems = ui.routes.markMultiSpecItems(isMore ? prevRaw.concat(rows) : rows);
         this._rawItems = rawItems;
         const items = sortCategoryItems(rawItems, this.data.sortBy);
-        this.setData({
-          items,
+        /** @type {Record<string, any>} */
+        const patch = {
           cursor: (res && res.nextCursor) || "",
           loading: false,
           loadingMore: false,
           refreshing: false,
           loaded: true,
           error: "",
-        });
+        };
+        const canAppend =
+          isMore &&
+          this.data.sortBy !== "MOQ_ASC" &&
+          prevItems.length > 0 &&
+          items.length >= prevItems.length &&
+          prevItems.every((it, idx) => items[idx] && items[idx].id === it.id);
+        if (canAppend) {
+          for (let i = 0; i < prevItems.length; i += 1) {
+            if (Boolean(items[i].multiSpec) !== Boolean(prevItems[i].multiSpec)) {
+              patch["items[" + i + "].multiSpec"] = Boolean(items[i].multiSpec);
+            }
+          }
+          for (let i = prevItems.length; i < items.length; i += 1) {
+            patch["items[" + i + "]"] = items[i];
+          }
+        } else {
+          patch.items = items;
+        }
+        this.setData(patch);
       })
       .catch((err) => {
         if (seq !== this._catalogSeq) return;
