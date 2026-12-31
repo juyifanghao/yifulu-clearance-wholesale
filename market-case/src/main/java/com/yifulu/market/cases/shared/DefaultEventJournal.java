@@ -44,13 +44,16 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class DefaultEventJournal implements EventJournal, AutoCloseable {
     private static final int ASYNC_QUEUE_CAPACITY = 256;
+    private static final long FALLBACK_AWAIT_TERMINATION_SECONDS = 5L;
     private static final AtomicInteger WORKER_SEQ = new AtomicInteger(1);
 
+    private final Object fallbackExecutorLock = new Object();
     private final CaseRuntime runtime;
     private final ReviewRecordStore reviewRecords;
     private final InboxStore inboxStore;
-    private final ExecutorService ownedAsyncExecutor;
-    private volatile Executor asyncDispatchExecutor;
+    private volatile ExecutorService ownedAsyncExecutor;
+    private volatile Executor attachedAsyncExecutor;
+    private volatile boolean closed;
     private volatile WechatShippingSyncCases wechatShipping;
     private volatile WechatSubscriptionNotifyPort wechatSubscriptionNotifier;
 
@@ -78,20 +81,6 @@ public class DefaultEventJournal implements EventJournal, AutoCloseable {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.reviewRecords = Objects.requireNonNull(reviewRecords, "reviewRecords");
         this.inboxStore = Objects.requireNonNull(inboxStore, "inboxStore");
-        this.ownedAsyncExecutor = new ThreadPoolExecutor(
-                1,
-                2,
-                60L,
-                TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(ASYNC_QUEUE_CAPACITY),
-                runnable -> {
-                    Thread thread = new Thread(
-                            runnable, "wechat-subscribe-notify-" + WORKER_SEQ.getAndIncrement());
-                    thread.setDaemon(true);
-                    return thread;
-                },
-                new ThreadPoolExecutor.AbortPolicy());
-        this.asyncDispatchExecutor = this.ownedAsyncExecutor;
     }
 
     public void attachWechatShipping(WechatShippingSyncCases service) {
@@ -103,14 +92,79 @@ public class DefaultEventJournal implements EventJournal, AutoCloseable {
         this.wechatSubscriptionNotifier = notifier;
     }
 
-    /** 允许测试注入确定性执行器以验证 {@code afterCommit} 与队列满降级边界。 */
+    /** 挂载 Spring 托管执行器或测试确定性执行器；传 {@code null} 时回退至惰性有界自建池。 */
     public void attachAsyncExecutor(Executor executor) {
-        this.asyncDispatchExecutor = executor != null ? executor : this.ownedAsyncExecutor;
+        this.attachedAsyncExecutor = executor;
+    }
+
+    public Executor attachedAsyncExecutor() {
+        return this.attachedAsyncExecutor;
+    }
+
+    public boolean hasOwnedAsyncExecutor() {
+        return this.ownedAsyncExecutor != null;
+    }
+
+    private Executor resolveAsyncExecutor() {
+        Executor attached = this.attachedAsyncExecutor;
+        if (attached != null) {
+            return attached;
+        }
+        if (this.closed) {
+            return null;
+        }
+        ExecutorService fallback = this.ownedAsyncExecutor;
+        if (fallback != null && !fallback.isShutdown()) {
+            return fallback;
+        }
+        synchronized (this.fallbackExecutorLock) {
+            attached = this.attachedAsyncExecutor;
+            if (attached != null) {
+                return attached;
+            }
+            if (this.closed) {
+                return null;
+            }
+            if (this.ownedAsyncExecutor == null || this.ownedAsyncExecutor.isShutdown()) {
+                this.ownedAsyncExecutor = new ThreadPoolExecutor(
+                        1,
+                        2,
+                        60L,
+                        TimeUnit.SECONDS,
+                        new ArrayBlockingQueue<>(ASYNC_QUEUE_CAPACITY),
+                        runnable -> {
+                            Thread thread = new Thread(
+                                    runnable, "wechat-subscribe-notify-" + WORKER_SEQ.getAndIncrement());
+                            thread.setDaemon(true);
+                            return thread;
+                        },
+                        new ThreadPoolExecutor.AbortPolicy());
+            }
+            return this.ownedAsyncExecutor;
+        }
     }
 
     @Override
     public void close() {
-        this.ownedAsyncExecutor.shutdownNow();
+        ExecutorService fallback;
+        synchronized (this.fallbackExecutorLock) {
+            this.closed = true;
+            fallback = this.ownedAsyncExecutor;
+            if (fallback != null) {
+                fallback.shutdown();
+            }
+        }
+        if (fallback == null) {
+            return;
+        }
+        try {
+            if (!fallback.awaitTermination(FALLBACK_AWAIT_TERMINATION_SECONDS, TimeUnit.SECONDS)) {
+                fallback.shutdownNow();
+            }
+        } catch (InterruptedException interrupted) {
+            fallback.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override
@@ -255,7 +309,15 @@ public class DefaultEventJournal implements EventJournal, AutoCloseable {
 
     private void dispatchBatchAsync(
             WechatSubscriptionNotifyPort notifier, List<PendingSubscriptionNotification> batch) {
-        Executor executor = this.asyncDispatchExecutor;
+        Executor executor = resolveAsyncExecutor();
+        if (executor == null) {
+            PendingSubscriptionNotification sample = batch.get(0);
+            runtime.log().warn("wechat.subscribe.journal_closed", Map.of(
+                    "eventType", sample.eventType(),
+                    "targetId", sample.targetId() == null ? "" : sample.targetId(),
+                    "batchSize", String.valueOf(batch.size())));
+            return;
+        }
         try {
             executor.execute(() -> deliverBatch(notifier, batch));
         } catch (RejectedExecutionException rejected) {

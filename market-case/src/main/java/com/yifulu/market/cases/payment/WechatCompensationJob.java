@@ -4,47 +4,66 @@ import com.yifulu.market.cases.shared.CaseRuntime;
 import com.yifulu.market.cases.shared.JobLeaseCoordinator;
 import com.yifulu.market.cases.shared.JobProgress;
 import com.yifulu.market.cases.shared.LeaseLostException;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
-import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
-import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
-import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
-public final class WechatCompensationJob {
+public final class WechatCompensationJob implements AutoCloseable {
     public static final String LEASE_WECHAT_SWEEP = "job:wechat.sweep";
     private static final int BATCH_SIZE = 50;
     private static final int MAX_BATCH_ROUNDS = 20;
     static final int QUERY_POOL_SIZE = 4;
+    static final int FALLBACK_QUEUE_CAPACITY = 64;
+    private static final long FALLBACK_AWAIT_TERMINATION_SECONDS = 5L;
+    private static final AtomicInteger FALLBACK_WORKER_SEQ = new AtomicInteger(1);
 
     record PaymentTarget(PaymentOrder payment, TradeOrder order) {}
 
     record RefundTarget(RefundOrder refund, PaymentOrder payment) {}
 
     @FunctionalInterface
+    interface QueryPrefetcher {
+        <T, R> Map<String, R> prefetch(
+                List<T> targets,
+                Function<T, String> keyExtractor,
+                Function<T, R> queryAction);
+    }
+
+    @FunctionalInterface
     interface BatchHandler<T> {
         void handle(
                 List<T> batch,
-                Supplier<ExecutorService> queryPoolSupplier,
+                QueryPrefetcher queryPrefetcher,
                 AtomicInteger checked,
                 AtomicInteger failures);
     }
 
-    private final java.util.concurrent.locks.ReentrantLock sweepLock = new java.util.concurrent.locks.ReentrantLock();
+    private final ReentrantLock sweepLock = new ReentrantLock();
+    private final Object fallbackExecutorLock = new Object();
     private final CaseRuntime runtime;
     private final WechatPayPort port;
     private final BatchHandler<PaymentTarget> paymentBatchHandler;
@@ -52,6 +71,9 @@ public final class WechatCompensationJob {
     private final boolean preloadOrders;
     private final JobLeaseCoordinator leaseCoordinator;
     private final Duration leaseTtl;
+    private volatile Executor attachedQueryExecutor;
+    private volatile ExecutorService ownedAsyncExecutor;
+    private volatile boolean closed;
 
     public WechatCompensationJob(CaseRuntime runtime, WechatPayPort port, Consumer<PaymentOrder> reconcilePayment,
             BiConsumer<RefundOrder, PaymentOrder> reconcileRefund) {
@@ -91,9 +113,87 @@ public final class WechatCompensationJob {
         this.leaseTtl = Objects.requireNonNull(leaseTtl, "leaseTtl");
     }
 
+    /** 挂载 Spring 托管共享查单线程池（或单测执行器）；传 {@code null} 时回退至惰性有界自建池。 */
+    public void attachQueryExecutor(Executor executor) {
+        this.attachedQueryExecutor = executor;
+    }
+
+    public Executor attachedQueryExecutor() {
+        return this.attachedQueryExecutor;
+    }
+
+    public boolean hasOwnedAsyncExecutor() {
+        return this.ownedAsyncExecutor != null;
+    }
+
+    private Executor resolveQueryExecutor() {
+        Executor attached = this.attachedQueryExecutor;
+        if (attached != null) {
+            return attached;
+        }
+        if (this.closed) {
+            return null;
+        }
+        ExecutorService fallback = this.ownedAsyncExecutor;
+        if (fallback != null && !fallback.isShutdown()) {
+            return fallback;
+        }
+        synchronized (this.fallbackExecutorLock) {
+            attached = this.attachedQueryExecutor;
+            if (attached != null) {
+                return attached;
+            }
+            if (this.closed) {
+                return null;
+            }
+            if (this.ownedAsyncExecutor == null || this.ownedAsyncExecutor.isShutdown()) {
+                var pool = new ThreadPoolExecutor(
+                        QUERY_POOL_SIZE,
+                        QUERY_POOL_SIZE,
+                        60L,
+                        TimeUnit.SECONDS,
+                        new ArrayBlockingQueue<>(FALLBACK_QUEUE_CAPACITY),
+                        runnable -> {
+                            Thread thread = new Thread(
+                                    runnable,
+                                    "wechat-reconcile-query-" + FALLBACK_WORKER_SEQ.getAndIncrement());
+                            thread.setDaemon(true);
+                            return thread;
+                        },
+                        new ThreadPoolExecutor.AbortPolicy());
+                pool.allowCoreThreadTimeOut(true);
+                this.ownedAsyncExecutor = pool;
+            }
+            return this.ownedAsyncExecutor;
+        }
+    }
+
+    @Override
+    public void close() {
+        ExecutorService fallback;
+        synchronized (this.fallbackExecutorLock) {
+            this.closed = true;
+            fallback = this.ownedAsyncExecutor;
+            if (fallback != null) {
+                fallback.shutdown();
+            }
+        }
+        if (fallback == null) {
+            return;
+        }
+        try {
+            if (!fallback.awaitTermination(FALLBACK_AWAIT_TERMINATION_SECONDS, TimeUnit.SECONDS)) {
+                fallback.shutdownNow();
+            }
+        } catch (InterruptedException interrupted) {
+            fallback.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private static BatchHandler<PaymentTarget> defaultPaymentBatchHandler(
             CaseRuntime runtime, Consumer<PaymentOrder> reconcilePayment) {
-        return (batch, queryPoolSupplier, checked, failures) -> {
+        return (batch, queryPrefetcher, checked, failures) -> {
             for (PaymentTarget target : batch) {
                 JobProgress.advanced();
                 var payment = target.payment();
@@ -118,7 +218,7 @@ public final class WechatCompensationJob {
 
     private static BatchHandler<RefundTarget> defaultRefundBatchHandler(
             CaseRuntime runtime, BiConsumer<RefundOrder, PaymentOrder> reconcileRefund) {
-        return (batch, queryPoolSupplier, checked, failures) -> {
+        return (batch, queryPrefetcher, checked, failures) -> {
             for (RefundTarget target : batch) {
                 JobProgress.advanced();
                 var refund = target.refund();
@@ -143,13 +243,107 @@ public final class WechatCompensationJob {
         };
     }
 
-    private static ExecutorService newBoundedQueryPool() {
-        var seq = new AtomicInteger();
-        return Executors.newFixedThreadPool(QUERY_POOL_SIZE, runnable -> {
-            Thread thread = new Thread(runnable, "wechat-reconcile-query-" + seq.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        });
+    private static final class SweepInterruptedException extends RuntimeException {
+        private SweepInterruptedException(InterruptedException cause) {
+            super("WeChat compensation sweep interrupted", cause);
+        }
+    }
+
+    <T, R> Map<String, R> prefetchBatch(
+            List<T> targets,
+            Function<T, String> keyExtractor,
+            Function<T, R> queryAction) {
+        if (targets.isEmpty()) {
+            return Map.of();
+        }
+        if (targets.size() == 1 && this.attachedQueryExecutor == null) {
+            T single = targets.get(0);
+            var singleResult = new LinkedHashMap<String, R>(1);
+            singleResult.put(keyExtractor.apply(single), queryAction.apply(single));
+            JobProgress.advanced();
+            return singleResult;
+        }
+        Executor executor = resolveQueryExecutor();
+        if (executor == null) {
+            var closedFallbackResults = new LinkedHashMap<String, R>(targets.size());
+            for (T target : targets) {
+                closedFallbackResults.put(keyExtractor.apply(target), queryAction.apply(target));
+                JobProgress.advanced();
+            }
+            return closedFallbackResults;
+        }
+        int total = targets.size();
+        int initialWindow = Math.min(total, QUERY_POOL_SIZE);
+        var submitted = new ArrayList<CompletableFuture<R>>(total);
+        var rejectedCount = new AtomicInteger();
+        var results = new LinkedHashMap<String, R>(total);
+        try {
+            for (int i = 0; i < initialWindow; i++) {
+                submitted.add(trySubmitQuery(executor, targets.get(i), queryAction, rejectedCount));
+            }
+            int nextToSubmit = initialWindow;
+            for (int i = 0; i < total; i++) {
+                T target = targets.get(i);
+                CompletableFuture<R> future = submitted.get(i);
+                R outcome = future != null ? awaitQueryFuture(future) : queryAction.apply(target);
+                results.put(keyExtractor.apply(target), outcome);
+                JobProgress.advanced();
+                if (nextToSubmit < total) {
+                    submitted.add(trySubmitQuery(
+                            executor, targets.get(nextToSubmit), queryAction, rejectedCount));
+                    nextToSubmit++;
+                }
+            }
+            return results;
+        } finally {
+            for (CompletableFuture<R> future : submitted) {
+                if (future != null && !future.isDone()) {
+                    future.cancel(false);
+                }
+            }
+            if (rejectedCount.get() > 0) {
+                runtime.log().warn(
+                        "job.wechat_reconcile.query_queue_full",
+                        Map.of(
+                                "rejectedCount", rejectedCount.get(),
+                                "batchSize", total,
+                                "fallback", "caller_thread"));
+            }
+        }
+    }
+
+    private static <T, R> CompletableFuture<R> trySubmitQuery(
+            Executor executor,
+            T target,
+            Function<T, R> queryAction,
+            AtomicInteger rejectedCount) {
+        try {
+            return CompletableFuture.supplyAsync(() -> queryAction.apply(target), executor);
+        } catch (RejectedExecutionException rejected) {
+            rejectedCount.incrementAndGet();
+            return null;
+        }
+    }
+
+    private static <R> R awaitQueryFuture(CompletableFuture<R> future) {
+        try {
+            return future.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new SweepInterruptedException(interrupted);
+        } catch (ExecutionException ee) {
+            Throwable cause = ee.getCause();
+            if (cause instanceof LeaseLostException lost) {
+                throw lost;
+            }
+            if (cause instanceof RuntimeException runtimeEx) {
+                throw runtimeEx;
+            }
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            throw new IllegalStateException("Unexpected checked exception in WeChat query task", cause);
+        }
     }
 
     /** 持久化意图扫描，可被多实例重复执行；数据库调度租约互斥 + 外部原单号幂等 + 本地事务/CAS去重。只扫描已获财务授权(EXECUTING/UNKNOWN)的微信退款，绝不绕过审批触发 REQUESTED 退款。 */
@@ -171,45 +365,32 @@ public final class WechatCompensationJob {
                     "checkedBeforeLoss", checked.get(),
                     "failuresBeforeLoss", failures.get()));
             return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", 0);
+        } catch (SweepInterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            runtime.log().warn("job.wechat_reconcile.interrupted", Map.of(
+                    "checkedBeforeInterrupt", checked.get(),
+                    "failuresBeforeInterrupt", failures.get()));
+            return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", 0);
         } finally {
             sweepLock.unlock();
         }
     }
 
     private Map<String, Integer> reconcileDue(AtomicInteger checked, AtomicInteger failures) {
-        var poolRef = new AtomicReference<ExecutorService>();
-        Supplier<ExecutorService> queryPoolSupplier = () -> {
-            ExecutorService existing = poolRef.get();
-            if (existing != null) {
-                return existing;
-            }
-            ExecutorService created = newBoundedQueryPool();
-            if (poolRef.compareAndSet(null, created)) {
-                return created;
-            }
-            created.shutdownNow();
-            return poolRef.get();
-        };
-        try {
-            reconcilePendingWechatPayments(queryPoolSupplier, checked, failures);
-            for (RefundOrderState state : List.of(RefundOrderState.EXECUTING, RefundOrderState.UNKNOWN)) {
-                reconcileWechatRefundsInState(state, queryPoolSupplier, checked, failures);
-            }
-            int abnormalRefunds = countAbnormal();
-            if (abnormalRefunds > 0) {
-                runtime.log().warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
-            }
-            return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", abnormalRefunds);
-        } finally {
-            ExecutorService pool = poolRef.getAndSet(null);
-            if (pool != null) {
-                pool.shutdownNow();
-            }
+        QueryPrefetcher queryPrefetcher = this::prefetchBatch;
+        reconcilePendingWechatPayments(queryPrefetcher, checked, failures);
+        for (RefundOrderState state : List.of(RefundOrderState.EXECUTING, RefundOrderState.UNKNOWN)) {
+            reconcileWechatRefundsInState(state, queryPrefetcher, checked, failures);
         }
+        int abnormalRefunds = countAbnormal();
+        if (abnormalRefunds > 0) {
+            runtime.log().warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
+        }
+        return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", abnormalRefunds);
     }
 
     private void reconcilePendingWechatPayments(
-            Supplier<ExecutorService> queryPoolSupplier, AtomicInteger checked, AtomicInteger failures) {
+            QueryPrefetcher queryPrefetcher, AtomicInteger checked, AtomicInteger failures) {
         String afterId = "";
         for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
             final String cursor = afterId;
@@ -252,7 +433,7 @@ public final class WechatCompensationJob {
                 targets.add(new PaymentTarget(payment, order));
             }
             if (!targets.isEmpty()) {
-                paymentBatchHandler.handle(targets, queryPoolSupplier, checked, failures);
+                paymentBatchHandler.handle(targets, queryPrefetcher, checked, failures);
             }
             if (paymentIds.size() < BATCH_SIZE) {
                 break;
@@ -263,7 +444,7 @@ public final class WechatCompensationJob {
 
     private void reconcileWechatRefundsInState(
             RefundOrderState state,
-            Supplier<ExecutorService> queryPoolSupplier,
+            QueryPrefetcher queryPrefetcher,
             AtomicInteger checked,
             AtomicInteger failures) {
         String afterId = "";
@@ -296,7 +477,7 @@ public final class WechatCompensationJob {
                 targets.add(new RefundTarget(refund, payment));
             }
             if (!targets.isEmpty()) {
-                refundBatchHandler.handle(targets, queryPoolSupplier, checked, failures);
+                refundBatchHandler.handle(targets, queryPrefetcher, checked, failures);
             }
             if (refundIds.size() < BATCH_SIZE) {
                 break;
