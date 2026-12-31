@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class IsolatedFulfillmentDatabase {
@@ -47,7 +48,10 @@ final class IsolatedFulfillmentDatabase {
                     sql.execute("SET FOREIGN_KEY_CHECKS = 1");
                 }
             }
-            try (var fixture = new MarketTestWorld(RelationalEngineFactory.createUnitOfWork(pool, TEST_ENGINE_ENV))) {
+            // Wrap pool in a non-AutoCloseable DelegatingDataSource so MarketTestWorld.close()
+            // does not shut down the shared HikariDataSource between scenarios; ReusableSchema.close() owns it.
+            try (var fixture = new MarketTestWorld(
+                    RelationalEngineFactory.createUnitOfWork(new DelegatingDataSource(pool), TEST_ENGINE_ENV))) {
                 scenario.run(fixture);
             }
         }
@@ -118,7 +122,10 @@ final class IsolatedFulfillmentDatabase {
     static void verify(Scenario scenario) throws Exception {
         withSchema(pool -> {
             MarketFlywayMigrator.migrateRelationalV2(pool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
-            try (var fixture = new MarketTestWorld(RelationalEngineFactory.createUnitOfWork(pool, TEST_ENGINE_ENV))) {
+            // Wrap pool in a non-AutoCloseable DelegatingDataSource so MarketTestWorld.close()
+            // does not shut down the shared HikariDataSource between scenarios; ReusableSchema.close() owns it.
+            try (var fixture = new MarketTestWorld(
+                    RelationalEngineFactory.createUnitOfWork(new DelegatingDataSource(pool), TEST_ENGINE_ENV))) {
                 scenario.run(fixture);
             }
         });
