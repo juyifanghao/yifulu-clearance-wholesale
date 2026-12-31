@@ -1,33 +1,24 @@
 package com.yifulu.market.infrastructure.logging;
 
-import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.sql.SQLException;
-import java.time.Clock;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
- * 纯 JDK 结构化单行 JSON 日志实现，供本地 JDK 宿主与无框架验收套件使用；
- * Spring Boot 正式宿主由 Slf4jDiagnosticLogAdapter 委托 SLF4J + MDC 输出，并复用本类的字段与异常栈脱敏器。
+ * 纯 JDK 日志敏感字段与异常链脱敏工具（零框架、无手写 JSON 序列化）。
  */
-public final class StructuredJsonLogger implements DiagnosticLogPort {
-    private static final int MAX_STACK_CHARS = 16_384;
+public final class LogRedactor {
     private static final int MAX_NESTED_DEPTH = 8;
+    private static final int MAX_THROWABLE_DEPTH = 16;
     private static final int MAX_SENSITIVE_KEY_CACHE_SIZE = 512;
     private static final ConcurrentHashMap<String, Boolean> SENSITIVE_KEY_CACHE = new ConcurrentHashMap<>();
-    private static final Set<String> RESERVED_ENVELOPE_KEYS = Set.of(
-            "timestamp", "level", "event", "exception", "errormessage", "sqlstate", "sqlerrorcode", "stacktrace");
     private static final Set<String> EXACT_REDACTED_KEYS = Set.of(
             "openid", "cookie", "setcookie",
             "receiver", "phone", "contactphone", "registerphone", "servicephone", "pickuppointphone",
@@ -44,8 +35,17 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
             "((?:jdbc:)?[a-zA-Z][a-zA-Z0-9+.-]*://)([^\\s/@\"']+):([^\\s@\"']+)@");
     private static final Pattern JDBC_QUERY_PATTERN = Pattern.compile(
             "(jdbc:[a-zA-Z0-9]+://[^\\s?\"']+)\\?([^\\s\"')\\]]+)");
+    private static final String WECHAT_QUOTED_PARAM = "[a-zA-Z0-9_.-]++=\"[^\"\\r\\n]*+\"";
+    private static final String WECHAT_CONT_SEGMENT = WECHAT_QUOTED_PARAM
+            + "|(?:mchid|sp_mchid|sub_mchid|nonce_str|timestamp|serial_no|signature|sig)=[^\\s\",;)\\]}]++";
+    private static final String WECHAT_FIRST_SEGMENT = WECHAT_QUOTED_PARAM
+            + "|(?!\\[REDACTED\\](?:$|[\\s\",;)\\]}]))(?:\\[REDACTED\\])?[^\\s\",;)\\]}]++";
+    private static final Pattern WECHATPAY_AUTH_PATTERN = Pattern.compile(
+            "(?i)\\b(WECHATPAY2-SHA256-RSA2048)[ \\t]++"
+                    + "(?:\\[REDACTED\\](?:,[ \\t]*+(?:" + WECHAT_CONT_SEGMENT + "))++"
+                    + "|(?:" + WECHAT_FIRST_SEGMENT + ")(?:,[ \\t]*+(?:" + WECHAT_CONT_SEGMENT + "))*+)");
     private static final Pattern AUTH_SCHEME_PATTERN = Pattern.compile(
-            "(?i)\\b(Bearer|Basic|WECHATPAY2-SHA256-RSA2048)\\s+([^\\s\"',;)\\]]+)");
+            "(?i)\\b(Bearer|Basic)\\s+(?!\\[REDACTED\\](?:$|[\\s\"',;)\\]}]))((?:\\[REDACTED\\])?[^\\s\"',;)\\]}]+)");
     private static final Pattern JSON_SECRET_KV_PATTERN = Pattern.compile(
             "(?i)\"([a-z0-9_.-]*(?:password|passwd|pwd|secret|token|apikey|api_key|privatekey|private_key|"
                     + "v3key|v3_key|pickupcode|pickup_code|authcode|wechatcode|verifycode|oauthcode|openid|"
@@ -55,57 +55,9 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
             "(?i)\\b([a-z0-9_.-]*(?:password|passwd|pwd|secret|token|apikey|api_key|privatekey|private_key|"
                     + "v3key|v3_key|pickupcode|pickup_code|authcode|wechatcode|verifycode|oauthcode|"
                     + "pii_keys|piikeys|backup_encryption_key|backupencryptionkey|"
-                    + "x-supplier-key|authorization))[ \\t]*([=:])[ \\t]*([^\\s&,;\"')\\]]+)");
+                    + "x-supplier-key|authorization))[ \\t]*([=:])[ \\t]*(?!\\[REDACTED\\](?:$|[\\s&,;\"')\\]}]))((?:\\[REDACTED\\])?[^\\s&,;\"')\\]}]+)");
 
-    private final Clock clock;
-    private final Consumer<String> sink;
-
-    public StructuredJsonLogger(Clock clock, Consumer<String> sink) {
-        this.clock = Objects.requireNonNull(clock, "clock");
-        this.sink = Objects.requireNonNull(sink, "sink");
-    }
-
-    @Override
-    public void info(String event, Map<String, Object> fields) {
-        emit("INFO", event, fields, null);
-    }
-
-    @Override
-    public void warn(String event, Map<String, Object> fields, Throwable error) {
-        emit("WARN", event, fields, error);
-    }
-
-    @Override
-    public void error(String event, Map<String, Object> fields, Throwable error) {
-        emit("ERROR", event, fields, error);
-    }
-
-    private void emit(String level, String event, Map<String, Object> fields, Throwable error) {
-        var root = new LinkedHashMap<String, Object>();
-        root.put("timestamp", clock.instant().toString());
-        root.put("level", level);
-        root.put("event", event == null ? "unknown" : event);
-        if (fields != null && !fields.isEmpty()) {
-            sanitizeFields(fields).forEach((k, v) -> {
-                String outKey = RESERVED_ENVELOPE_KEYS.contains(k.toLowerCase(Locale.ROOT)) ? "field_" + k : k;
-                root.put(outKey, v);
-            });
-        }
-        if (error != null) {
-            root.put("exception", error.getClass().getName());
-            if (error.getMessage() != null && !error.getMessage().isBlank()) {
-                root.put("errorMessage", redactSensitiveText(error.getMessage()));
-            }
-            SQLException sql = findSqlException(error);
-            if (sql != null) {
-                if (sql.getSQLState() != null) {
-                    root.put("sqlState", sql.getSQLState());
-                }
-                root.put("sqlErrorCode", sql.getErrorCode());
-            }
-            root.put("stackTrace", formatStackTrace(sanitizeThrowable(error)));
-        }
-        sink.accept(encodeJsonObject(root));
+    private LogRedactor() {
     }
 
     public static String redactSensitiveText(String text) {
@@ -150,6 +102,9 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
             scrubbed = JDBC_QUERY_PATTERN.matcher(scrubbed).replaceAll("$1?[REDACTED_JDBC_PARAMS]");
         }
         if (hasWhitespace && mayContainAuthScheme(scrubbed)) {
+            if (containsIgnoreCase(scrubbed, "wechatpay2")) {
+                scrubbed = WECHATPAY_AUTH_PATTERN.matcher(scrubbed).replaceAll("$1 [REDACTED]");
+            }
             scrubbed = AUTH_SCHEME_PATTERN.matcher(scrubbed).replaceAll("$1 [REDACTED]");
         }
         if (hasQuote && hasColon) {
@@ -198,7 +153,7 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
 
     private static Throwable sanitizeThrowableRecursive(Throwable error,
             IdentityHashMap<Throwable, Throwable> seen, int depth) {
-        if (error == null || depth >= 16) {
+        if (error == null || depth >= MAX_THROWABLE_DEPTH) {
             return null;
         }
         Throwable existing = seen.get(error);
@@ -333,107 +288,17 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
             return "";
         }
         Object clean = sanitizeValue(value, 0);
-        String raw = clean instanceof Map<?, ?> map ? encodeJsonObject(castStringMap(map)) : clean.toString();
-        return redactSensitiveText(raw).replace("\r", "\\r").replace("\n", "\\n");
-    }
-
-    private static Map<String, Object> castStringMap(Map<?, ?> map) {
-        var copy = new LinkedHashMap<String, Object>();
-        map.forEach((k, v) -> {
-            if (k != null) {
-                copy.put(k.toString(), v);
-            }
-        });
-        return copy;
+        String raw = clean instanceof CharSequence ? clean.toString() : redactSensitiveText(clean.toString());
+        return raw.replace("\r", "\\r").replace("\n", "\\n");
     }
 
     public static SQLException findSqlException(Throwable error) {
         int depth = 0;
-        for (Throwable cur = error; cur != null && depth < 16; cur = cur.getCause(), depth++) {
+        for (Throwable cur = error; cur != null && depth < MAX_THROWABLE_DEPTH; cur = cur.getCause(), depth++) {
             if (cur instanceof SQLException sql) {
                 return sql;
             }
         }
         return null;
-    }
-
-    private static String formatStackTrace(Throwable error) {
-        var sw = new StringWriter(1024);
-        try (var pw = new PrintWriter(sw)) {
-            error.printStackTrace(pw);
-        }
-        String text = sw.toString();
-        return text.length() <= MAX_STACK_CHARS ? text : text.substring(0, MAX_STACK_CHARS) + "\n...[truncated]";
-    }
-
-    private static String encodeJsonObject(Map<String, Object> map) {
-        var sb = new StringBuilder(256);
-        sb.append('{');
-        boolean first = true;
-        for (var entry : map.entrySet()) {
-            if (!first) {
-                sb.append(',');
-            }
-            first = false;
-            appendJsonString(sb, entry.getKey());
-            sb.append(':');
-            appendJsonValue(sb, entry.getValue());
-        }
-        sb.append('}');
-        return sb.toString();
-    }
-
-    private static void appendJsonValue(StringBuilder sb, Object value) {
-        if (value == null) {
-            sb.append("null");
-        } else if (value instanceof Boolean || value instanceof Integer || value instanceof Long) {
-            sb.append(value);
-        } else if (value instanceof Number n) {
-            double d = n.doubleValue();
-            if (Double.isFinite(d)) {
-                sb.append(n);
-            } else {
-                appendJsonString(sb, n.toString());
-            }
-        } else if (value instanceof Map<?, ?> nested) {
-            sb.append(encodeJsonObject(castStringMap(nested)));
-        } else if (value instanceof Iterable<?> items) {
-            sb.append('[');
-            boolean first = true;
-            for (Object item : items) {
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                appendJsonValue(sb, item);
-            }
-            sb.append(']');
-        } else {
-            appendJsonString(sb, value.toString());
-        }
-    }
-
-    private static void appendJsonString(StringBuilder sb, String s) {
-        sb.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            switch (ch) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\b' -> sb.append("\\b");
-                case '\f' -> sb.append("\\f");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (ch < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) ch));
-                    } else {
-                        sb.append(ch);
-                    }
-                }
-            }
-        }
-        sb.append('"');
     }
 }

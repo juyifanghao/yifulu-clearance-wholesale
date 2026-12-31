@@ -35,8 +35,8 @@ import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
+import com.yifulu.market.app.spring.Slf4jDiagnosticLogAdapter;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
-import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import java.nio.file.Path;
@@ -79,7 +79,7 @@ final class StandaloneRuntimeAssembler {
             var clock = Clock.systemUTC();
             DiagnosticLogPort log = logOverride != null
                     ? logOverride
-                    : new StructuredJsonLogger(clock, System.err::println);
+                    : new Slf4jDiagnosticLogAdapter();
             var proxyResolver = TrustedProxyResolver.fromEnvironment(env);
             var codec = new StrictJacksonJsonCodec();
             var security = new SecurityAdapter(secret);
@@ -118,7 +118,7 @@ final class StandaloneRuntimeAssembler {
                     ? new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"), codec, clock)
                     : WechatV3Gateway.fromEnvironment(env, codec, clock);
             ObjectStorageAccessPort objectStorage = MarketRuntimeConfig.resolveObjectStorage(
-                    env, dataDir, objectStorageOverride);
+                    env, dataDir, objectStorageOverride, log);
             WechatShippingPort shippingPort = shippingPortOverride != null
                     ? shippingPortOverride
                     : WechatShippingAdapter.fromEnvironment(env, live, codec, clock);

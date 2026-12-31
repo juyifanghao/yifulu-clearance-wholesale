@@ -1,5 +1,13 @@
 package com.yifulu.market.infrastructure.mybatis;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.StreamReadConstraints;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -31,7 +39,23 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * </ol>
  */
 public final class MyBatisExplainGate {
+    private static final int MAX_EXPLAIN_JSON_DEPTH = 64;
+    private static final int MAX_EXPLAIN_JSON_LENGTH = 4_000_000;
+    private static final ObjectMapper EXPLAIN_JSON_MAPPER = createExplainJsonMapper();
+
     private MyBatisExplainGate() {
+    }
+
+    private static ObjectMapper createExplainJsonMapper() {
+        var jsonFactory = JsonFactory.builder()
+                .streamReadConstraints(StreamReadConstraints.builder()
+                        .maxNestingDepth(MAX_EXPLAIN_JSON_DEPTH)
+                        .maxDocumentLength(MAX_EXPLAIN_JSON_LENGTH)
+                        .build())
+                .build();
+        return JsonMapper.builder(jsonFactory)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .build();
     }
 
     /** 对 SqlSessionFactory 中注册的全部 SELECT/UPDATE/DELETE 语句执行真实 MySQL EXPLAIN 校验。 */
@@ -66,10 +90,29 @@ public final class MyBatisExplainGate {
 
     /** 递归提取 MySQL EXPLAIN FORMAT=JSON 中的全部表访问计划节点（同时供单元测试直接校验）。 */
     public static List<TableAccessPlan> extractTablePlans(String explainJson) {
-        Object root = ExplainJsonParser.parse(explainJson);
+        JsonNode root = parseExplainJson(explainJson);
         var plans = new ArrayList<TableAccessPlan>();
         collectTableNodes(root, plans);
         return List.copyOf(plans);
+    }
+
+    private static JsonNode parseExplainJson(String explainJson) {
+        if (explainJson == null || explainJson.isBlank()) {
+            throw new MyBatisGuardException("EXPLAIN FORMAT=JSON 返回内容为空");
+        }
+        try (JsonParser parser = EXPLAIN_JSON_MAPPER.createParser(explainJson)) {
+            JsonNode root = EXPLAIN_JSON_MAPPER.readTree(parser);
+            if (root == null) {
+                throw new MyBatisGuardException("EXPLAIN FORMAT=JSON 返回内容为空");
+            }
+            if (parser.nextToken() != null) {
+                throw new MyBatisGuardException(
+                        "EXPLAIN JSON 尾部存在未解析字符，位置=" + parser.currentLocation().getCharOffset());
+            }
+            return root;
+        } catch (IOException ex) {
+            throw new MyBatisGuardException("EXPLAIN JSON 解析失败: " + ex.getMessage(), ex);
+        }
     }
 
     private static List<MappedStatement> collectExplainableStatements(Configuration configuration) {
@@ -154,51 +197,55 @@ public final class MyBatisExplainGate {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private static void collectTableNodes(Object node, List<TableAccessPlan> sink) {
-        if (node instanceof List<?> items) {
-            for (Object item : items) {
+    private static void collectTableNodes(JsonNode node, List<TableAccessPlan> sink) {
+        if (node == null || node.isNull() || node.isValueNode()) {
+            return;
+        }
+        if (node.isArray()) {
+            for (JsonNode item : node) {
                 collectTableNodes(item, sink);
             }
             return;
         }
-        if (!(node instanceof Map<?, ?> rawMap)) {
+        if (!node.isObject()) {
             return;
         }
-        Map<String, Object> objectMap = (Map<String, Object>) rawMap;
-        Object tableNode = objectMap.get("table");
-        if (tableNode instanceof Map<?, ?> rawTableMap) {
-            Map<String, Object> tableMap = (Map<String, Object>) rawTableMap;
-            sink.add(toTableAccessPlan(tableMap));
+        JsonNode tableNode = node.get("table");
+        if (tableNode != null && tableNode.isObject()) {
+            sink.add(toTableAccessPlan(tableNode));
             // 递归扫描 table 节点内部嵌套的 materialized_from_subquery / attached_subqueries 等子树，
             // 防止外层走索引、内层子查询或派生表全表扫描逃逸门禁。
-            for (Object nestedValue : tableMap.values()) {
-                collectTableNodes(nestedValue, sink);
+            for (var nestedEntry : tableNode.properties()) {
+                collectTableNodes(nestedEntry.getValue(), sink);
             }
         }
-        for (var entry : objectMap.entrySet()) {
+        for (var entry : node.properties()) {
             if (!"table".equals(entry.getKey())) {
                 collectTableNodes(entry.getValue(), sink);
             }
         }
     }
 
-    private static TableAccessPlan toTableAccessPlan(Map<String, Object> tableMap) {
-        String tableName = asString(tableMap.get("table_name"));
-        String accessType = asString(tableMap.get("access_type"));
-        String key = asString(tableMap.get("key"));
-        long rowsExamined = asLong(tableMap.get("rows_examined_per_scan"));
-        boolean usingIndex = Boolean.TRUE.equals(tableMap.get("using_index"));
+    private static TableAccessPlan toTableAccessPlan(JsonNode tableNode) {
+        String tableName = asText(tableNode.get("table_name"));
+        String accessType = asText(tableNode.get("access_type"));
+        String key = asText(tableNode.get("key"));
+        long rowsExamined = asLong(tableNode.get("rows_examined_per_scan"));
+        JsonNode usingIndexNode = tableNode.get("using_index");
+        boolean usingIndex = usingIndexNode != null && usingIndexNode.isBoolean() && usingIndexNode.booleanValue();
         return new TableAccessPlan(tableName, accessType, key, rowsExamined, usingIndex);
     }
 
-    private static String asString(Object value) {
-        return value == null ? null : value.toString();
+    private static String asText(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        return node.isTextual() ? node.textValue() : node.asText();
     }
 
-    private static long asLong(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
+    private static long asLong(JsonNode node) {
+        if (node != null && node.isNumber()) {
+            return node.longValue();
         }
         return -1L;
     }
