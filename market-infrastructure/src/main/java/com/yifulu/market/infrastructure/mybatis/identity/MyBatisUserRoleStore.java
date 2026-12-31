@@ -9,6 +9,7 @@ import com.yifulu.market.domain.identity.model.valobj.SupplierScope;
 import com.yifulu.market.domain.identity.model.valobj.UserRole;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.types.Checks;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -29,13 +30,21 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 public final class MyBatisUserRoleStore implements UserRoleStore {
     private static final Set<String> ALL_MERCHANT_PERMISSIONS = PermissionCatalog.merchantAll();
+    private static final String USER_TABLE_NAME = "user_account";
+    private static final String PHONE_COLUMN = "phone_enc";
 
     private final SqlSessionTemplate sqlSession;
     private final Clock clock;
+    private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisUserRoleStore(SqlSessionTemplate sqlSession, Clock clock) {
+        this(sqlSession, clock, null);
+    }
+
+    public MyBatisUserRoleStore(SqlSessionTemplate sqlSession, Clock clock, FieldCryptoSupport cryptoSupport) {
         this.sqlSession = Objects.requireNonNull(sqlSession, "sqlSession");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.cryptoSupport = cryptoSupport;
     }
 
     @Override
@@ -154,7 +163,7 @@ public final class MyBatisUserRoleStore implements UserRoleStore {
             List<AccessBindingDetailRow> roleRows = mapper.selectAccessRolesByUser(normalizedUserId);
             List<OwnedMerchantAccessRow> ownedRows = mapper.selectOwnedMerchantsByUser(normalizedUserId);
             List<ActiveSupplierAccessRow> supplierRows = mapper.selectActiveSuppliersByUser(normalizedUserId);
-            return Optional.of(assembleAccessContext(userRow, roleRows, ownedRows, supplierRows));
+            return Optional.of(assembleAccessContext(userRow, roleRows, ownedRows, supplierRows, cryptoSupport));
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -164,7 +173,8 @@ public final class MyBatisUserRoleStore implements UserRoleStore {
             AccessUserRow userRow,
             List<AccessBindingDetailRow> roleRows,
             List<OwnedMerchantAccessRow> ownedRows,
-            List<ActiveSupplierAccessRow> supplierRows) {
+            List<ActiveSupplierAccessRow> supplierRows,
+            FieldCryptoSupport cryptoSupport) {
         var platformRoles = new TreeSet<String>();
         var platformPermissions = new TreeSet<String>();
         var merchantBuckets = new TreeMap<String, MerchantBucket>();
@@ -229,9 +239,11 @@ public final class MyBatisUserRoleStore implements UserRoleStore {
         }
 
         boolean admin = platformRoles.contains(PermissionCatalog.ROLE_ADMIN);
+        String phone = decryptPhone(userRow.id(), userRow.phoneEnc(), cryptoSupport);
         return new RelationalAccessContext(
                 userRow.id(),
                 userRow.login(),
+                phone,
                 userRow.enabled(),
                 admin,
                 0L,
@@ -239,6 +251,16 @@ public final class MyBatisUserRoleStore implements UserRoleStore {
                 platformPermissions,
                 merchants,
                 suppliers);
+    }
+
+    private static String decryptPhone(String userId, String phoneEnc, FieldCryptoSupport cryptoSupport) {
+        if (phoneEnc == null || phoneEnc.isBlank()) {
+            return "";
+        }
+        if (cryptoSupport == null) {
+            throw new IllegalStateException("FieldCryptoSupport is required to decrypt user_account.phone_enc");
+        }
+        return cryptoSupport.decryptField(USER_TABLE_NAME, userId, PHONE_COLUMN, phoneEnc);
     }
 
     private static List<UserRole> toDomainList(List<UserRoleRow> rows) {

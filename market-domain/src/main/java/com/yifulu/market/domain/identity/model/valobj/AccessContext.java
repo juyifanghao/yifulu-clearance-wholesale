@@ -14,6 +14,7 @@ import java.util.Set;
 public record AccessContext(
         String userId,
         String login,
+        String phone,
         boolean admin,
         Set<String> platformRoles,
         Set<String> platformPermissions,
@@ -23,6 +24,7 @@ public record AccessContext(
     public AccessContext {
         Checks.text(userId, "USER_ID", 80);
         Checks.text(login, "LOGIN", 100);
+        phone = phone == null ? "" : phone.strip();
         platformRoles = Set.copyOf(platformRoles);
         platformPermissions = Set.copyOf(platformPermissions);
         merchants = Collections.unmodifiableMap(new LinkedHashMap<>(merchants));
@@ -36,8 +38,20 @@ public record AccessContext(
             Set<String> platformRoles,
             Set<String> platformPermissions,
             long platformRevision,
+            Map<String, MerchantScope> merchants,
+            Map<String, SupplierScope> suppliers) {
+        this(userId, login, "", admin, platformRoles, platformPermissions, platformRevision, merchants, suppliers);
+    }
+
+    public AccessContext(
+            String userId,
+            String login,
+            boolean admin,
+            Set<String> platformRoles,
+            Set<String> platformPermissions,
+            long platformRevision,
             Map<String, MerchantScope> merchants) {
-        this(userId, login, admin, platformRoles, platformPermissions, platformRevision, merchants, Map.of());
+        this(userId, login, "", admin, platformRoles, platformPermissions, platformRevision, merchants, Map.of());
     }
 
     public boolean hasPlatformPermission(String permission) {

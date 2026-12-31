@@ -3,6 +3,7 @@ package com.yifulu.market.app.mybatis;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -131,7 +132,7 @@ class IdentityRbacRelationalMySqlIT {
                 UserAccountRelationalRepository userRepo = new MyBatisUserAccountRelationalRepository(
                         sessionFactory, crypto, fixedClock);
                 UserSessionStore sessionStore = new MyBatisUserSessionStore(sqlSessionTemplate, fixedClock);
-                UserRoleStore userRoleStore = new MyBatisUserRoleStore(sqlSessionTemplate, fixedClock);
+                UserRoleStore userRoleStore = new MyBatisUserRoleStore(sqlSessionTemplate, fixedClock, crypto);
 
                 // 1) 在 200 商家 / 60 供应商 / 300 用户 / 1,000 绑定规模下实测 /api/me SQL 预算与防泄漏
                 verifyLoadAccessContextSqlBudgetAndIsolation(countingDataSource, userRoleStore, anchors);
@@ -141,6 +142,8 @@ class IdentityRbacRelationalMySqlIT {
                 UserAccount targetWithPhone = userRepo.updateWithOptimisticLock(
                         targetUser.bindPhone("13800138000"), targetUser.version());
                 assertEquals("13800138000", userRepo.findById(anchors.targetUserId()).orElseThrow().phone());
+                assertEquals("13800138000",
+                        userRoleStore.loadAccessContext(anchors.targetUserId()).orElseThrow().phone());
                 String seededPhoneBidx = crypto.blindIndex(BlindIndexScope.PHONE, "13800138000");
                 verifyAllIdentityStatementsExplainGate(
                         sessionFactory, rawPool, anchors, seededPhoneBidx, targetWithPhone.version());
@@ -274,6 +277,7 @@ class IdentityRbacRelationalMySqlIT {
                 "expectedVersion", targetVersion));
 
         sampleParams.put(sessionPrefix + "selectById", Map.of("id", anchors.sampleSessionId()));
+        sampleParams.put(sessionPrefix + "selectAuthSnapshotById", Map.of("id", anchors.sampleSessionId()));
         sampleParams.put(sessionPrefix + "revokeById", Map.of(
                 "id", anchors.sampleSessionId(),
                 "updatedAt", anchors.anchorTime()));
@@ -313,8 +317,8 @@ class IdentityRbacRelationalMySqlIT {
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, rawDataSource, sampleParams);
-        assertEquals(23, report.statements().size(),
-                "identity 域全部 23 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(24, report.statements().size(),
+                "identity 域全部 24 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
         assertTrue(report.requireStatement(userPrefix + "selectIdByPhoneBidx").tablePlans().stream()
                 .anyMatch(p -> "uk_user_account_phone_bidx".equals(p.key())));
         assertTrue(report.requireStatement(userPrefix + "selectByEnabledPage").tablePlans().stream()
@@ -416,6 +420,29 @@ class IdentityRbacRelationalMySqlIT {
         Session loadedOther = sessionStore.findById(otherUserTokenHash).orElseThrow();
         assertEquals("u_bg_202", loadedOther.ownerId());
         assertFalse(loadedOther.revoked());
+
+        // 单句 LEFT JOIN AuthSnapshot 实查：覆盖正常启用账号、停用账号（TINYINT 0 -> Boolean.FALSE）与孤儿会话（LEFT JOIN NULL）
+        UserSessionStore.AuthSnapshot activeSnap = sessionStore.findAuthSnapshotById(otherUserTokenHash).orElseThrow();
+        assertEquals(otherUserTokenHash, activeSnap.sessionId());
+        assertEquals("u_bg_202", activeSnap.userId());
+        assertFalse(activeSnap.revoked());
+        assertTrue(activeSnap.userPresent());
+        assertEquals(Boolean.TRUE, activeSnap.userEnabled());
+
+        String disabledUserTokenHash = sha256HexPlaceholder("de", 7);
+        sessionStore.insert(new Session(disabledUserTokenHash, 0L, "u_bg_271", ANCHOR_NOW.plusSeconds(3600), false));
+        UserSessionStore.AuthSnapshot disabledSnap = sessionStore.findAuthSnapshotById(disabledUserTokenHash)
+                .orElseThrow();
+        assertTrue(disabledSnap.userPresent());
+        assertEquals(Boolean.FALSE, disabledSnap.userEnabled());
+
+        String orphanUserTokenHash = sha256HexPlaceholder("ef", 8);
+        sessionStore
+                .insert(new Session(orphanUserTokenHash, 0L, "u_ghost_missing", ANCHOR_NOW.plusSeconds(3600), false));
+        UserSessionStore.AuthSnapshot orphanSnap = sessionStore.findAuthSnapshotById(orphanUserTokenHash).orElseThrow();
+        assertFalse(orphanSnap.userPresent());
+        assertNull(orphanSnap.userEnabled());
+
         Session shortPaddedSession = new Session("sess_short_pad", 0L, "u_bg_202", ANCHOR_NOW.plusSeconds(3600), false);
         sessionStore.insert(shortPaddedSession);
         assertEquals("sess_short_pad", sessionStore.findById("  sess_short_pad  ").orElseThrow().id());

@@ -10,6 +10,21 @@
         WHERE id = #{id}
     </select>
 
+    <select id="selectAuthSnapshotById"
+            resultType="com.yifulu.market.infrastructure.mybatis.identity.UserSessionAuthRow">
+        SELECT s.id,
+               s.version,
+               s.user_id,
+               s.expires_at,
+               s.revoked,
+               u.enabled AS user_enabled,
+               u.login AS user_login
+        FROM user_session s
+        LEFT JOIN user_account u
+               ON u.id = s.user_id
+        WHERE s.id = #{id}
+    </select>
+
     <insert id="insert">
         INSERT INTO user_session (
             id, version, user_id, expires_at, revoked, created_at, updated_at

@@ -360,4 +360,18 @@
           AND owner_id = #{ownerId}
     </select>
 
+    <select id="selectWechatShippingSyncsByIds"
+            resultType="com.yifulu.market.infrastructure.mybatis.fulfillment.WechatShippingSyncRow">
+        SELECT id, version, buyer_user_id, merchant_id, order_id, shipment_id,
+               payment_id, transaction_id, logistics_type, express_company, tracking_no,
+               state, attempts, last_error, provider_trace_id, next_attempt_at, synced_at,
+               updated_at, payer_open_id, reported_split_delivery,
+               last_upload_all_delivered, final_report_only
+        FROM wechat_shipping_sync
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
 </mapper>

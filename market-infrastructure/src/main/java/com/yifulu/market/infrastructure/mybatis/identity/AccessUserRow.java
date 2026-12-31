@@ -5,4 +5,5 @@ public record AccessUserRow(
         String id,
         long version,
         String login,
-        boolean enabled) {}
+        boolean enabled,
+        String phoneEnc) {}

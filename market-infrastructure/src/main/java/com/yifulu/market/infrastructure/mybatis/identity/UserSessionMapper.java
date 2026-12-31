@@ -14,6 +14,9 @@ public interface UserSessionMapper {
     /** 按令牌摘要主键点查会话：命中 PRIMARY。 */
     UserSessionRow selectById(@Param("id") String id);
 
+    /** 单句鉴权关联点查：命中 user_session PRIMARY + user_account PRIMARY，零 phone_enc 读取。 */
+    UserSessionAuthRow selectAuthSnapshotById(@Param("id") String id);
+
     /** 写入新会话记录。 */
     int insert(
             @Param("id") String id,

@@ -10,6 +10,7 @@ import com.yifulu.market.infrastructure.mybatis.fulfillment.AfterSalesCaseRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestRow;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.WechatShippingSyncRow;
 import com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow;
 import com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow;
 import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow;
@@ -104,6 +105,9 @@ public interface RelationalBatchMapper {
 
     /** 批量按主键查询资金对账报告主表（命中 PRIMARY；差异明细已内聚为 mismatches_json）。 */
     List<ReconciliationRow> selectReconciliationsByIds(@Param("ids") List<String> ids);
+
+    /** 批量按主键查询微信小程序发货信息同步状态（命中 PRIMARY）。 */
+    List<WechatShippingSyncRow> selectWechatShippingSyncsByIds(@Param("ids") List<String> ids);
 
     /** 按订单 ID 集合批量查询买家发运单（命中 ix_shipment_order_id）。 */
     List<ShipmentRow> selectShipmentsByOrderIds(

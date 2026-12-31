@@ -38,7 +38,7 @@ public class WechatReconcileJob {
     @Scheduled(fixedDelayString = "${market.jobs.wechat-reconcile-delay:${market.jobs.delay:30000}}")
     public void run() {
         if (wechat == null || !wechat.enabled()) {
-            heartbeat.beat();
+            heartbeat.beat("wechat.sweep");
             return;
         }
         heartbeat.runIsolated("wechat.sweep", () -> {

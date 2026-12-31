@@ -70,6 +70,31 @@ public final class MyBatisUserSessionStore implements UserSessionStore {
     }
 
     @Override
+    public Optional<AuthSnapshot> findAuthSnapshotById(String tokenHash) {
+        if (tokenHash == null || tokenHash.isBlank()) {
+            return Optional.empty();
+        }
+        String normalizedId = tokenHash.strip();
+        try {
+            UserSessionAuthRow row = sqlSession.getMapper(UserSessionMapper.class)
+                    .selectAuthSnapshotById(normalizedId);
+            if (row == null || !normalizedId.equals(row.id())) {
+                return Optional.empty();
+            }
+            return Optional.of(new AuthSnapshot(
+                    row.id(),
+                    row.version(),
+                    row.userId(),
+                    IdentityMyBatisSupport.fromUtcDateTime(row.expiresAt()),
+                    row.revoked(),
+                    row.userEnabled(),
+                    row.userLogin()));
+        } catch (RuntimeException ex) {
+            throw IdentityMyBatisSupport.translatePersistenceError(ex);
+        }
+    }
+
+    @Override
     public boolean revokeById(String tokenHash) {
         requireWritableTransaction();
         String normalizedId = Checks.text(tokenHash, "SESSION_ID", 64);

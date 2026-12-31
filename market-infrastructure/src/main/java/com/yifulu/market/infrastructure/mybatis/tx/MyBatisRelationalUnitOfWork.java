@@ -175,7 +175,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, Inf
         this.evidenceStore = new MyBatisEvidenceStore(this.tx.sqlSession());
         this.reviewRecordStore = new ReviewRecordDao(this.tx.sqlSession(), this.cryptoSupport);
         this.userSessionStore = new MyBatisUserSessionStore(this.tx.sqlSession(), this.clock);
-        this.userRoleStore = new MyBatisUserRoleStore(this.tx.sqlSession(), this.clock);
+        this.userRoleStore = new MyBatisUserRoleStore(this.tx.sqlSession(), this.clock, this.cryptoSupport);
         this.buyerAddressStore = new MyBatisBuyerAddressStore(this.tx.sqlSession(), this.cryptoSupport);
         this.buyerFavoriteStore = new MyBatisBuyerFavoriteStore(this.tx.sqlSession());
         this.closer = closer;

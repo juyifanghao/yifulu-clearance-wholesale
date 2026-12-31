@@ -1,6 +1,7 @@
 package com.yifulu.market.cases.catalog;
 
 import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.shared.Settings;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -21,8 +22,18 @@ public final class MarketCacheNames {
     public static final String SHOP = "shop";
     public static final String CATALOG_DETAIL = "catalogDetail";
     public static final String CATALOG_LIST = "catalogList";
+    public static final String PORTAL_HOME = "portalHome";
 
     private MarketCacheNames() {
+    }
+
+    public static String portalHomeKey(Settings settings) {
+        if (settings == null) {
+            return "default";
+        }
+        return (settings.liveMode() ? "live" : "nonlive")
+                + "|" + String.join(",", settings.enabledSceneNames())
+                + "|" + String.join(",", settings.allowedSellerTypeNames());
     }
 
     public static String categoriesKey(String scene) {
@@ -145,6 +156,7 @@ public final class MarketCacheNames {
         }
         safeClear(cacheManager, CATALOG_LIST);
         safeClear(cacheManager, CATALOG_DETAIL);
+        safeClear(cacheManager, PORTAL_HOME);
     }
 
     /** 后台超时关单/释放库存提交后清空目录列表与详情缓存（严格 Fail-Open）。 */

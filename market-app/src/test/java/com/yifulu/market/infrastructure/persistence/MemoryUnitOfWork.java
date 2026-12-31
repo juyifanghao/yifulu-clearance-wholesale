@@ -114,6 +114,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     private final BuyerFavoriteStore buyerFavoriteStore = new InMemoryBuyerFavoriteStore();
 
     private record InfraTxFrame(
+            Map<String, Aggregate> aggregates,
             Map<String, AuditEntry> auditLogs,
             Map<String, InboxEntry> inboxEntries,
             Map<String, Evidence> evidences,
@@ -267,7 +268,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         var nextUserRoles = new HashMap<>(userRoles);
         InfraTxFrame previous = activeInfraFrame.get();
         activeInfraFrame.set(new InfraTxFrame(
-                nextAudits, nextInboxes, nextEvidences, nextReviews, nextSessions, nextUserRoles, false));
+                next, nextAudits, nextInboxes, nextEvidences, nextReviews, nextSessions, nextUserRoles, false));
         try {
             T result = work.apply(new Tx(next, unique, nextUpdated, false));
             commit(next, unique, nextUpdated);
@@ -291,7 +292,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     public synchronized <T> T readCatalog(Function<CatalogReadRepository, T> work) {
         InfraTxFrame previous = activeInfraFrame.get();
         activeInfraFrame.set(
-                new InfraTxFrame(auditLogs, inboxEntries, evidences, reviewRecords, sessions, userRoles, true));
+                new InfraTxFrame(data, auditLogs, inboxEntries, evidences, reviewRecords, sessions, userRoles, true));
         try {
             return work.apply(new Tx(data, claims, updatedAt, true));
         } finally {
@@ -567,6 +568,32 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                 InfraTxFrame frame = activeInfraFrame.get();
                 Map<String, Session> source = frame != null ? frame.sessions() : sessions;
                 return Optional.ofNullable(source.get(tokenHash.strip()));
+            }
+        }
+
+        @Override
+        public Optional<AuthSnapshot> findAuthSnapshotById(String tokenHash) {
+            if (tokenHash == null || tokenHash.isBlank()) {
+                return Optional.empty();
+            }
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, Session> source = frame != null ? frame.sessions() : sessions;
+                Session session = source.get(tokenHash.strip());
+                if (session == null) {
+                    return Optional.empty();
+                }
+                Map<String, Aggregate> aggSource = frame != null ? frame.aggregates() : data;
+                Aggregate rawUser = aggSource.get(Aggregate.typeCode(UserAccount.class) + ":" + session.ownerId());
+                UserAccount user = rawUser instanceof UserAccount u ? u : null;
+                return Optional.of(new AuthSnapshot(
+                        session.id(),
+                        session.version(),
+                        session.ownerId(),
+                        session.expiresAt(),
+                        session.revoked(),
+                        user != null ? user.enabled() : null,
+                        user != null ? user.login() : null));
             }
         }
 
@@ -1842,13 +1869,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
         }
 
         @Override
-        public List<String> findDueWechatShippingSyncIds(String state, Instant now, int limit) {
+        public List<String> findDueWechatShippingSyncIds(
+                String state, Instant now, Instant afterTime, String afterId, int limit) {
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(now, "now");
             return allOf(WechatShippingSync.class).stream()
                     .filter(s -> state.equals(s.state())
                             && s.nextAttemptAt() != null
-                            && !s.nextAttemptAt().isAfter(now))
+                            && !s.nextAttemptAt().isAfter(now)
+                            && afterDueCursor(s.nextAttemptAt(), s.id(), afterTime, afterId))
                     .sorted(Comparator.comparing(WechatShippingSync::nextAttemptAt)
                             .thenComparing(WechatShippingSync::id))
                     .limit(limit)

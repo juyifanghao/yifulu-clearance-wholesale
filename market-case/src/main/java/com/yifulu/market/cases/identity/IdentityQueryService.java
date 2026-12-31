@@ -2,7 +2,6 @@ package com.yifulu.market.cases.identity;
 
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
-import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.List;
 import java.util.Objects;
@@ -66,9 +65,7 @@ public class IdentityQueryService {
     public IdentityView me(Actor actor) {
         return runtime.readOnly(tx -> {
             var context = authorization.accessContext(tx, actor);
-            String phone = tx.find(UserAccount.class, context.userId())
-                    .map(UserAccount::phone)
-                    .orElse("");
+            String phone = context.phone();
             var merchants = context.merchants().values().stream()
                     .map(merchant -> new MerchantAccessView(
                             merchant.merchantId(),

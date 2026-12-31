@@ -1,6 +1,8 @@
 package com.yifulu.market.app.spring;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yifulu.market.app.MarketRuntimeConfig;
+import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.operations.adapter.port.WechatSubscriptionNotifyPort;
@@ -31,6 +33,8 @@ import com.yifulu.market.types.Codec;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -39,7 +43,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.cache.CacheManager;
-import org.springframework.cache.support.CompositeCacheManager;
+import org.springframework.cache.caffeine.CaffeineCache;
+import org.springframework.cache.support.SimpleCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
@@ -204,11 +209,15 @@ class MarketDefaultPortsConfig {
     @ConditionalOnMissingBean(UserRoleStore.class)
     UserRoleStore userRoleStore(
             ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<RelationalEngineFactory.CryptoComponents> cryptoProvider,
             ObjectProvider<CatalogUnitOfWork> uowProvider,
+            MarketEnvironment marketEnv,
             Clock clock) {
         SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
         if (template != null) {
-            return new MyBatisUserRoleStore(template, clock);
+            RelationalEngineFactory.CryptoComponents crypto = cryptoProvider.getIfAvailable(
+                    () -> RelationalEngineFactory.createCryptoComponents(marketEnv.env()));
+            return new MyBatisUserRoleStore(template, clock, crypto.cryptoSupport());
         }
         return requireInfraStoreProvider(uowProvider).userRoleStore();
     }
@@ -296,22 +305,62 @@ class MarketDefaultPortsConfig {
 
     @Bean
     @ConditionalOnMissingBean(CacheManager.class)
-    CacheManager defaultNoOpCacheManager() {
-        var manager = new CompositeCacheManager();
-        manager.setFallbackToNoOpCache(true);
+    CacheManager defaultCaffeineCacheManager() {
+        var manager = new SimpleCacheManager();
+        manager.setCaches(List.of(
+                buildCaffeineCache(MarketCacheNames.CATEGORIES, Duration.ofMinutes(10),
+                        MarketCacheConfig.CATEGORIES_MAX_SIZE),
+                buildCaffeineCache(MarketCacheNames.SHOP, Duration.ofMinutes(3),
+                        MarketCacheConfig.SHOP_MAX_SIZE),
+                buildCaffeineCache(MarketCacheNames.CATALOG_DETAIL, Duration.ofSeconds(30),
+                        MarketCacheConfig.CATALOG_DETAIL_MAX_SIZE),
+                buildCaffeineCache(MarketCacheNames.CATALOG_LIST, Duration.ofSeconds(30),
+                        MarketCacheConfig.CATALOG_LIST_MAX_SIZE),
+                buildCaffeineCache(MarketCacheNames.PORTAL_HOME, Duration.ofSeconds(30),
+                        MarketCacheConfig.PORTAL_HOME_MAX_SIZE)));
+        manager.afterPropertiesSet();
         return manager;
     }
 
-    private static HikariDataSource buildHikariPool(Map<String, String> env) {
+    private static CaffeineCache buildCaffeineCache(String name, Duration ttl, long maxSize) {
+        return new CaffeineCache(
+                name,
+                Caffeine.newBuilder()
+                        .maximumSize(maxSize)
+                        .expireAfterWrite(ttl)
+                        .build(),
+                false);
+    }
+
+    static HikariConfig buildHikariConfig(Map<String, String> env) {
         var cfg = new HikariConfig();
         cfg.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(MarketRuntimeConfig.required(env, "JDBC_URL")));
         cfg.setUsername(MarketRuntimeConfig.required(env, "DB_USER"));
         cfg.setPassword(MarketRuntimeConfig.required(env, "DB_PASSWORD"));
         cfg.setPoolName("yifulu-relational-v2-hikari");
-        cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "20")));
+        cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "12")));
         cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE", "4")));
         cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS", "5000")));
-        return new HikariDataSource(cfg);
+        cfg.setKeepaliveTime(300_000L);
+        cfg.setIdleTimeout(300_000L);
+        cfg.setMaxLifetime(1_500_000L);
+        cfg.addDataSourceProperty("cachePrepStmts", "true");
+        cfg.addDataSourceProperty("prepStmtCacheSize", "250");
+        cfg.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
+        cfg.addDataSourceProperty("useServerPrepStmts", "true");
+        cfg.addDataSourceProperty("rewriteBatchedStatements", "true");
+        cfg.addDataSourceProperty("maintainTimeStats", "false");
+        cfg.addDataSourceProperty("cacheResultSetMetadata", "true");
+        cfg.addDataSourceProperty("cacheServerConfiguration", "true");
+        cfg.addDataSourceProperty("useLocalSessionState", "true");
+        cfg.addDataSourceProperty("elideSetAutoCommits", "true");
+        cfg.addDataSourceProperty("connectTimeout", "3000");
+        cfg.addDataSourceProperty("socketTimeout", "15000");
+        return cfg;
+    }
+
+    private static HikariDataSource buildHikariPool(Map<String, String> env) {
+        return new HikariDataSource(buildHikariConfig(env));
     }
 
     /** 仅当显式配置了非空 {@code JDBC_URL} 时才创建默认 HikariCP 数据源，避免纯内存测试模式受阻。 */

@@ -149,31 +149,36 @@ class BackgroundJobsExplainAndCleanupMySqlIT {
         String sessPrefix = UserSessionMapper.class.getName() + ".";
         String rcptPrefix = CommandReceiptMapper.class.getName() + ".";
 
-        var statementsToCheck = new LinkedHashMap<String, Object>();
-        statementsToCheck.put(tradePrefix + "selectDueIdsByState",
-                Map.of("state", "PENDING_PAYMENT", "now", nowUtc, "limit", 200));
-        statementsToCheck.put(afterPrefix + "selectDueTimeoutIds",
-                Map.of("state", "APPLIED", "now", nowUtc, "limit", 200));
-        statementsToCheck.put(shipPrefix + "selectDueExpressAutoConfirmIds",
-                Map.of("state", "SHIPPED", "shippedBefore", shippedCutoffUtc, "limit", 200));
-        statementsToCheck.put(shipPrefix + "selectDueReadyPickupIds",
-                Map.of("now", nowUtc, "limit", 200));
-        statementsToCheck.put(syncPrefix + "selectDueIds",
-                Map.of("state", "PENDING", "now", nowUtc, "limit", 50));
-        statementsToCheck.put(payPrefix + "selectIdsByChannelAndState",
-                Map.of("channel", "WECHAT", "state", "PENDING", "afterId", "", "limit", 50));
-        statementsToCheck.put(refPrefix + "selectIdsByPaymentChannelAndState",
-                Map.of("channel", "WECHAT", "state", "EXECUTING", "afterId", "", "limit", 50));
-        statementsToCheck.put(refPrefix + "countByPaymentChannelAndState",
-                Map.of("channel", "WECHAT", "state", "ABNORMAL"));
-        statementsToCheck.put(sessPrefix + "deleteExpiredBefore",
-                Map.of("cutoff", nowUtc.minusSeconds(950), "limit", 500));
-        statementsToCheck.put(rcptPrefix + "deleteCreatedBefore",
-                Map.of("cutoff", receiptCutoffUtc.minusSeconds(950), "limit", 500));
+        var statementsToCheck = new ArrayList<Map.Entry<String, Map<String, Object>>>();
+        statementsToCheck.add(Map.entry(tradePrefix + "selectDueIdsByState",
+                Map.of("state", "PENDING_PAYMENT", "now", nowUtc, "limit", 200)));
+        statementsToCheck.add(Map.entry(afterPrefix + "selectDueTimeoutIds",
+                Map.of("state", "APPLIED", "now", nowUtc, "limit", 200)));
+        statementsToCheck.add(Map.entry(shipPrefix + "selectDueExpressAutoConfirmIds",
+                Map.of("state", "SHIPPED", "shippedBefore", shippedCutoffUtc, "limit", 200)));
+        statementsToCheck.add(Map.entry(shipPrefix + "selectDueReadyPickupIds",
+                Map.of("now", nowUtc, "limit", 200)));
+        statementsToCheck.add(Map.entry(syncPrefix + "selectDueIds",
+                Map.of("state", "PENDING", "now", nowUtc, "limit", 50)));
+        statementsToCheck.add(Map.entry(syncPrefix + "selectDueIds",
+                Map.of("state", "PENDING", "now", nowUtc,
+                        "afterTime", nowUtc.minusMinutes(10),
+                        "afterId", "wxs_0001",
+                        "limit", 50)));
+        statementsToCheck.add(Map.entry(payPrefix + "selectIdsByChannelAndState",
+                Map.of("channel", "WECHAT", "state", "PENDING", "afterId", "", "limit", 50)));
+        statementsToCheck.add(Map.entry(refPrefix + "selectIdsByPaymentChannelAndState",
+                Map.of("channel", "WECHAT", "state", "EXECUTING", "afterId", "", "limit", 50)));
+        statementsToCheck.add(Map.entry(refPrefix + "countByPaymentChannelAndState",
+                Map.of("channel", "WECHAT", "state", "ABNORMAL")));
+        statementsToCheck.add(Map.entry(sessPrefix + "deleteExpiredBefore",
+                Map.of("cutoff", nowUtc.minusSeconds(950), "limit", 500)));
+        statementsToCheck.add(Map.entry(rcptPrefix + "deleteCreatedBefore",
+                Map.of("cutoff", receiptCutoffUtc.minusSeconds(950), "limit", 500)));
 
         // 逐条通过真实 MySQL EXPLAIN FORMAT=JSON 零全表/零全索引扫描与零 filesort 断言
         try (Connection conn = rawPool.getConnection()) {
-            for (var entry : statementsToCheck.entrySet()) {
+            for (var entry : statementsToCheck) {
                 String stmtId = entry.getKey();
                 var ms = factory.getConfiguration().getMappedStatement(stmtId);
                 assertNotNull(ms, "Missing MappedStatement: " + stmtId);

@@ -395,6 +395,11 @@ public interface ReadRepository {
      * P1-5：按同步状态与下次调度时间索引直查已到期微信发货同步任务主键（命中 {@code ix_wx_ship_sync_poll}）。
      */
     default List<String> findDueWechatShippingSyncIds(String state, Instant now, int limit) {
+        return findDueWechatShippingSyncIds(state, now, null, null, limit);
+    }
+
+    default List<String> findDueWechatShippingSyncIds(
+            String state, Instant now, Instant afterTime, String afterId, int limit) {
         return List.of();
     }
 

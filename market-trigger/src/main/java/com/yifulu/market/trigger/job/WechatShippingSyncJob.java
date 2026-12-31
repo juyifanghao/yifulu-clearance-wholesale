@@ -38,7 +38,7 @@ public class WechatShippingSyncJob {
     @Scheduled(fixedDelayString = "${market.jobs.wechat-shipping-delay:${market.jobs.delay:30000}}")
     public void run() {
         if (wechatShipping == null) {
-            heartbeat.beat();
+            heartbeat.beat("wechatShipping.sweep");
             return;
         }
         heartbeat.runIsolated("wechatShipping.sweep", () -> {
