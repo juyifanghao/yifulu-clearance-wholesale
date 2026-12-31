@@ -28,8 +28,8 @@ class CipherGovernanceBehaviorTest {
         byte[] key = BackupArchiveCipher.parseKey(BACKUP_KEY);
         String aad = "market_2026.sql.gz";
 
-        // Round-trips: empty (0), exact 1-chunk (1024), exact 2-chunk (2048), multi-chunk non-boundary (2500)
-        for (int len : new int[]{0, 1024, 2048, 2500}) {
+        // Round-trips: empty (0), exact 1-chunk (1024), exact 2-chunk (2048), multi-chunk non-boundary (2500), 5-chunk (5300)
+        for (int len : new int[]{0, 1024, 2048, 2500, 5300}) {
             byte[] plain = new byte[len];
             for (int i = 0; i < len; i++) {
                 plain[i] = (byte) ((i * 31 + 7) & 0xFF);

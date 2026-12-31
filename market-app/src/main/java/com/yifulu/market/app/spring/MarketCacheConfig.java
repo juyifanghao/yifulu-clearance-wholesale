@@ -12,6 +12,7 @@ import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import com.yifulu.market.cases.catalog.MarketCacheNames;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatAccessTokenManager;
+import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.trigger.LruRateLimiter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -26,11 +27,16 @@ import java.util.Collection;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import org.redisson.Redisson;
 import org.redisson.api.EvictionMode;
@@ -88,10 +94,14 @@ public class MarketCacheConfig implements CachingConfigurer {
     private static final int REDISSON_THREADS = 4;
     private static final int REDISSON_NETTY_THREADS = 4;
     private static final int REDISSON_SUB_POOL_SIZE = 4;
+    private static final long CIRCUIT_COOLDOWN_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private static final long WARN_LOG_THROTTLE_NANOS = TimeUnit.SECONDS.toNanos(5);
     private static final Pattern SAFE_PREFIX_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{1,64}$");
 
     private final ObjectProvider<DiagnosticLogPort> logProvider;
     private final ObjectProvider<MeterRegistry> meterRegistryProvider;
+    private final FailOpenCircuitBreaker circuitBreaker = new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS);
+    private final ConcurrentHashMap<String, AtomicLong> lastWarnLogNanosByKey = new ConcurrentHashMap<>();
 
     public MarketCacheConfig(
             ObjectProvider<DiagnosticLogPort> logProvider,
@@ -105,6 +115,7 @@ public class MarketCacheConfig implements CachingConfigurer {
         private boolean enabled = false;
         private String keyPrefix = "yifulu:cache:";
         private int poolMax = 16;
+        private int retryAttempts = 0;
 
         public boolean isEnabled() {
             return enabled;
@@ -128,6 +139,14 @@ public class MarketCacheConfig implements CachingConfigurer {
 
         public void setPoolMax(int poolMax) {
             this.poolMax = poolMax;
+        }
+
+        public int getRetryAttempts() {
+            return retryAttempts;
+        }
+
+        public void setRetryAttempts(int retryAttempts) {
+            this.retryAttempts = retryAttempts;
         }
     }
 
@@ -177,12 +196,13 @@ public class MarketCacheConfig implements CachingConfigurer {
         config.setThreads(REDISSON_THREADS);
         config.setNettyThreads(REDISSON_NETTY_THREADS);
         config.setCodec(createCacheCodec());
+        int retryAttempts = Math.max(0, Math.min(3, marketRedisProperties.getRetryAttempts()));
         SingleServerConfig single = config.useSingleServer()
                 .setAddress(scheme + host + ":" + port)
                 .setDatabase(database)
                 .setTimeout(timeoutMs)
                 .setConnectTimeout(timeoutMs)
-                .setRetryAttempts(1)
+                .setRetryAttempts(retryAttempts)
                 .setRetryInterval(100)
                 .setConnectionPoolSize(poolMax)
                 .setConnectionMinimumIdleSize(Math.min(2, poolMax))
@@ -219,16 +239,24 @@ public class MarketCacheConfig implements CachingConfigurer {
     @ConditionalOnBean(RedissonClient.class)
     @ConditionalOnMissingBean(CacheManager.class)
     CacheManager redissonCacheManager(RedissonClient redissonClient) {
-        return createRedissonCacheManager(redissonClient, this::recordDegraded);
+        return createRedissonCacheManager(redissonClient, this::recordDegraded, circuitBreaker);
     }
 
     public static RedissonSpringCacheManager createRedissonCacheManager(RedissonClient redissonClient) {
         return createRedissonCacheManager(redissonClient, (op, cache, ex) -> {
-        });
+        }, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
     }
 
     static RedissonSpringCacheManager createRedissonCacheManager(
             RedissonClient redissonClient, DegradedObserver degradedObserver) {
+        return createRedissonCacheManager(
+                redissonClient, degradedObserver, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+    }
+
+    static RedissonSpringCacheManager createRedissonCacheManager(
+            RedissonClient redissonClient,
+            DegradedObserver degradedObserver,
+            FailOpenCircuitBreaker breaker) {
         Map<String, CacheConfig> configs = new LinkedHashMap<>();
         configs.put(MarketCacheNames.CATEGORIES, boundedCacheConfig(Duration.ofMinutes(10), CATEGORIES_MAX_SIZE));
         configs.put(MarketCacheNames.SHOP, boundedCacheConfig(Duration.ofMinutes(3), SHOP_MAX_SIZE));
@@ -237,13 +265,33 @@ public class MarketCacheConfig implements CachingConfigurer {
         configs.put(MarketCacheNames.CATALOG_LIST, boundedCacheConfig(Duration.ofSeconds(30), CATALOG_LIST_MAX_SIZE));
         configs.put(MarketCacheNames.PORTAL_HOME, boundedCacheConfig(Duration.ofSeconds(30), PORTAL_HOME_MAX_SIZE));
         var manager = new RedissonSpringCacheManager(redissonClient, configs) {
+            private final ConcurrentHashMap<String, Cache> wrappedCaches = new ConcurrentHashMap<>();
+            private final ConcurrentHashMap<String, Cache> noOpCaches = new ConcurrentHashMap<>();
+
             @Override
             public Cache getCache(String name) {
+                if (name == null) {
+                    return null;
+                }
+                Cache existing = wrappedCaches.get(name);
+                if (existing != null) {
+                    return existing;
+                }
+                if (breaker.isOpen()) {
+                    degradedObserver.onDegraded("resolve", name, FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                    return noOpCaches.computeIfAbsent(name, NoOpCache::new);
+                }
                 try {
-                    return super.getCache(name);
+                    Cache delegate = super.getCache(name);
+                    if (delegate == null) {
+                        return null;
+                    }
+                    return wrappedCaches.computeIfAbsent(
+                            name, ignored -> new CircuitBreakingCache(delegate, breaker, degradedObserver));
                 } catch (RuntimeException ex) {
+                    breaker.recordFailure();
                     degradedObserver.onDegraded("resolve", name, ex);
-                    return new NoOpCache(name);
+                    return noOpCaches.computeIfAbsent(name, NoOpCache::new);
                 }
             }
         };
@@ -258,40 +306,222 @@ public class MarketCacheConfig implements CachingConfigurer {
     WechatAccessTokenManager.TokenStore redissonWechatTokenStore(
             RedissonClient redissonClient, ObjectProvider<Clock> clockProvider) {
         return createRedissonWechatTokenStore(
-                redissonClient, clockProvider.getIfAvailable(Clock::systemUTC), this::recordDegraded);
+                redissonClient, clockProvider.getIfAvailable(Clock::systemUTC), this::recordDegraded, circuitBreaker);
     }
 
     public static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
             RedissonClient redissonClient, Clock clock) {
         return createRedissonWechatTokenStore(redissonClient, clock, (op, cache, ex) -> {
-        });
+        }, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
     }
 
     public static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
             RedissonClient redissonClient, Clock clock, DegradedObserver degradedObserver) {
-        return new RedissonWechatTokenStore(redissonClient, clock, degradedObserver);
+        return createRedissonWechatTokenStore(
+                redissonClient, clock, degradedObserver, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+    }
+
+    static WechatAccessTokenManager.TokenStore createRedissonWechatTokenStore(
+            RedissonClient redissonClient,
+            Clock clock,
+            DegradedObserver degradedObserver,
+            FailOpenCircuitBreaker breaker) {
+        return new RedissonWechatTokenStore(redissonClient, clock, degradedObserver, breaker);
     }
 
     @Bean
     @ConditionalOnBean(RedissonClient.class)
     @ConditionalOnMissingBean(LruRateLimiter.RateLimitBackend.class)
     LruRateLimiter.RateLimitBackend redissonRateLimitBackend(RedissonClient redissonClient) {
-        return createRedissonRateLimitBackend(redissonClient, this::recordDegraded);
+        return createRedissonRateLimitBackend(redissonClient, this::recordDegraded, circuitBreaker);
     }
 
     public static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(RedissonClient redissonClient) {
         return createRedissonRateLimitBackend(redissonClient, (op, cache, ex) -> {
-        });
+        }, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
     }
 
     public static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(
             RedissonClient redissonClient, DegradedObserver degradedObserver) {
-        return new RedissonRateLimitBackend(redissonClient, degradedObserver);
+        return createRedissonRateLimitBackend(
+                redissonClient, degradedObserver, new FailOpenCircuitBreaker(CIRCUIT_COOLDOWN_NANOS));
+    }
+
+    static LruRateLimiter.RateLimitBackend createRedissonRateLimitBackend(
+            RedissonClient redissonClient,
+            DegradedObserver degradedObserver,
+            FailOpenCircuitBreaker breaker) {
+        return new RedissonRateLimitBackend(redissonClient, degradedObserver, breaker);
     }
 
     @FunctionalInterface
     public interface DegradedObserver {
         void onDegraded(String operation, String cacheName, RuntimeException ex);
+    }
+
+    /** 极简 Redis Fail-Open 短冷却熔断器：故障后 5 秒内直接本地降级，防止每个请求重复等待超时放大尾延迟。 */
+    static final class FailOpenCircuitBreaker {
+        static final RuntimeException CIRCUIT_OPEN_EXCEPTION = new IllegalStateException(
+                "Redis fail-open circuit breaker is open");
+
+        private final long cooldownNanos;
+        private final LongSupplier nanoTimeSupplier;
+        private final AtomicLong degradedUntilNanos = new AtomicLong(0L);
+
+        FailOpenCircuitBreaker(long cooldownNanos) {
+            this(cooldownNanos, System::nanoTime);
+        }
+
+        FailOpenCircuitBreaker(long cooldownNanos, LongSupplier nanoTimeSupplier) {
+            this.cooldownNanos = Math.max(0L, cooldownNanos);
+            this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
+        }
+
+        boolean isOpen() {
+            if (cooldownNanos == 0L) {
+                return false;
+            }
+            long until = degradedUntilNanos.get();
+            if (until == 0L) {
+                return false;
+            }
+            return until - nanoTimeSupplier.getAsLong() > 0L;
+        }
+
+        void recordFailure() {
+            if (cooldownNanos > 0L) {
+                long until = nanoTimeSupplier.getAsLong() + cooldownNanos;
+                degradedUntilNanos.set(until == 0L ? 1L : until);
+            }
+        }
+
+        void recordSuccess() {
+            if (degradedUntilNanos.get() != 0L) {
+                degradedUntilNanos.set(0L);
+            }
+        }
+    }
+
+    static final class CircuitBreakingCache implements Cache {
+        private final Cache delegate;
+        private final FailOpenCircuitBreaker breaker;
+        private final DegradedObserver degradedObserver;
+
+        CircuitBreakingCache(
+                Cache delegate, FailOpenCircuitBreaker breaker, DegradedObserver degradedObserver) {
+            this.delegate = delegate;
+            this.breaker = breaker;
+            this.degradedObserver = degradedObserver;
+        }
+
+        @Override
+        public String getName() {
+            return delegate.getName();
+        }
+
+        @Override
+        public Object getNativeCache() {
+            return delegate.getNativeCache();
+        }
+
+        @Override
+        public ValueWrapper get(Object key) {
+            if (breaker.isOpen()) {
+                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return null;
+            }
+            try {
+                ValueWrapper value = delegate.get(key);
+                breaker.recordSuccess();
+                return value;
+            } catch (RuntimeException ex) {
+                breaker.recordFailure();
+                throw ex;
+            }
+        }
+
+        @Override
+        public <T> T get(Object key, Class<T> type) {
+            if (breaker.isOpen()) {
+                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return null;
+            }
+            try {
+                T value = delegate.get(key, type);
+                breaker.recordSuccess();
+                return value;
+            } catch (RuntimeException ex) {
+                breaker.recordFailure();
+                throw ex;
+            }
+        }
+
+        @Override
+        public <T> T get(Object key, Callable<T> valueLoader) {
+            if (breaker.isOpen()) {
+                degradedObserver.onDegraded("get", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                try {
+                    return valueLoader.call();
+                } catch (Exception ex) {
+                    throw new ValueRetrievalException(key, valueLoader, ex);
+                }
+            }
+            try {
+                T value = delegate.get(key, valueLoader);
+                breaker.recordSuccess();
+                return value;
+            } catch (ValueRetrievalException | BusinessException ex) {
+                throw ex;
+            } catch (RuntimeException ex) {
+                breaker.recordFailure();
+                throw ex;
+            }
+        }
+
+        @Override
+        public void put(Object key, Object value) {
+            if (breaker.isOpen()) {
+                degradedObserver.onDegraded("put", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return;
+            }
+            try {
+                delegate.put(key, value);
+                breaker.recordSuccess();
+            } catch (RuntimeException ex) {
+                breaker.recordFailure();
+                throw ex;
+            }
+        }
+
+        @Override
+        public void evict(Object key) {
+            if (breaker.isOpen()) {
+                degradedObserver.onDegraded("evict", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return;
+            }
+            try {
+                delegate.evict(key);
+                breaker.recordSuccess();
+            } catch (RuntimeException ex) {
+                breaker.recordFailure();
+                throw ex;
+            }
+        }
+
+        @Override
+        public void clear() {
+            if (breaker.isOpen()) {
+                degradedObserver.onDegraded("clear", getName(), FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return;
+            }
+            try {
+                delegate.clear();
+                breaker.recordSuccess();
+            } catch (RuntimeException ex) {
+                breaker.recordFailure();
+                throw ex;
+            }
+        }
     }
 
     /**
@@ -330,12 +560,21 @@ public class MarketCacheConfig implements CachingConfigurer {
                 return redis.call('ZREM', KEYS[1], ARGV[1])
                 """;
 
+        private static final String MINUTE_WINDOW_SHA1 = sha1Hex(MINUTE_WINDOW_SCRIPT);
+        private static final String SLIDING_RESERVE_SHA1 = sha1Hex(SLIDING_RESERVE_SCRIPT);
+        private static final String SLIDING_RELEASE_SHA1 = sha1Hex(SLIDING_RELEASE_SCRIPT);
+
         private final RedissonClient redissonClient;
         private final DegradedObserver degradedObserver;
+        private final FailOpenCircuitBreaker circuitBreaker;
 
-        RedissonRateLimitBackend(RedissonClient redissonClient, DegradedObserver degradedObserver) {
+        RedissonRateLimitBackend(
+                RedissonClient redissonClient,
+                DegradedObserver degradedObserver,
+                FailOpenCircuitBreaker circuitBreaker) {
             this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
             this.degradedObserver = Objects.requireNonNull(degradedObserver, "degradedObserver");
+            this.circuitBreaker = Objects.requireNonNull(circuitBreaker, "circuitBreaker");
         }
 
         @Override
@@ -344,19 +583,26 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (maxPerMinute <= 0) {
                 return false;
             }
+            if (circuitBreaker.isOpen()) {
+                degradedObserver.onDegraded("acquire", RATE_LIMIT_CACHE_NAME,
+                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                throw FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION;
+            }
             String key = "rl:m:" + bucketNamespace + ":" + epochMinute + ":" + sha256Hex(boundedKey);
             try {
-                Long count = redissonClient.getScript(StringCodec.INSTANCE).eval(
-                        RScript.Mode.READ_WRITE,
+                Long count = evalWithShaFallback(
+                        redissonClient.getScript(StringCodec.INSTANCE),
+                        MINUTE_WINDOW_SHA1,
                         MINUTE_WINDOW_SCRIPT,
-                        RScript.ReturnType.INTEGER,
                         List.<Object>of(key),
                         Long.toString(MINUTE_WINDOW_TTL_MS));
                 if (count == null) {
                     throw new IllegalStateException("Redis minute-window script returned null");
                 }
+                circuitBreaker.recordSuccess();
                 return count <= maxPerMinute;
             } catch (RuntimeException ex) {
+                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("acquire", RATE_LIMIT_CACHE_NAME, ex);
                 throw ex;
             }
@@ -368,16 +614,21 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (maxFailures <= 0) {
                 throw new BusinessException(CommonErrorCode.RATE_LIMITED);
             }
+            if (circuitBreaker.isOpen()) {
+                degradedObserver.onDegraded("reserve", RATE_LIMIT_CACHE_NAME,
+                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                throw FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION;
+            }
             String key = "rl:f:" + bucketNamespace + ":" + sha256Hex(boundedKey);
             long cutoffMs = nowMs - windowMs;
             long ttlMs = windowMs + SLIDING_TTL_PADDING_MS;
             String slotToken = nowMs + ":" + UUID.randomUUID();
             Long reserved;
             try {
-                reserved = redissonClient.getScript(StringCodec.INSTANCE).eval(
-                        RScript.Mode.READ_WRITE,
+                reserved = evalWithShaFallback(
+                        redissonClient.getScript(StringCodec.INSTANCE),
+                        SLIDING_RESERVE_SHA1,
                         SLIDING_RESERVE_SCRIPT,
-                        RScript.ReturnType.INTEGER,
                         List.<Object>of(key),
                         Long.toString(cutoffMs),
                         Long.toString(nowMs),
@@ -387,7 +638,9 @@ public class MarketCacheConfig implements CachingConfigurer {
                 if (reserved == null) {
                     throw new IllegalStateException("Redis sliding-window reserve script returned null");
                 }
+                circuitBreaker.recordSuccess();
             } catch (RuntimeException ex) {
+                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("reserve", RATE_LIMIT_CACHE_NAME, ex);
                 throw ex;
             }
@@ -398,44 +651,94 @@ public class MarketCacheConfig implements CachingConfigurer {
         }
 
         private void releaseSlotQuietly(String key, String slotToken) {
+            if (circuitBreaker.isOpen()) {
+                degradedObserver.onDegraded("release", RATE_LIMIT_CACHE_NAME,
+                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return;
+            }
             try {
-                redissonClient.getScript(StringCodec.INSTANCE).eval(
-                        RScript.Mode.READ_WRITE,
+                evalWithShaFallback(
+                        redissonClient.getScript(StringCodec.INSTANCE),
+                        SLIDING_RELEASE_SHA1,
                         SLIDING_RELEASE_SCRIPT,
-                        RScript.ReturnType.INTEGER,
                         List.<Object>of(key),
                         slotToken);
+                circuitBreaker.recordSuccess();
             } catch (RuntimeException ex) {
+                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("release", RATE_LIMIT_CACHE_NAME, ex);
             }
         }
 
-        private static String sha256Hex(String value) {
+        private static Long evalWithShaFallback(
+                RScript script, String sha1, String lua, List<Object> keys, Object... values) {
             try {
-                byte[] digest = MessageDigest.getInstance("SHA-256")
-                        .digest((value == null ? "unknown" : value).getBytes(StandardCharsets.UTF_8));
+                return script.evalSha(RScript.Mode.READ_WRITE, sha1, RScript.ReturnType.INTEGER, keys, values);
+            } catch (RuntimeException ex) {
+                if (isNoScriptError(ex)) {
+                    return script.eval(RScript.Mode.READ_WRITE, lua, RScript.ReturnType.INTEGER, keys, values);
+                }
+                throw ex;
+            }
+        }
+
+        private static boolean isNoScriptError(Throwable ex) {
+            Throwable cursor = ex;
+            int depth = 0;
+            while (cursor != null && depth < 6) {
+                String msg = cursor.getMessage();
+                if (msg != null && msg.toUpperCase(Locale.ROOT).contains("NOSCRIPT")) {
+                    return true;
+                }
+                cursor = cursor.getCause();
+                depth++;
+            }
+            return false;
+        }
+
+        private static String sha1Hex(String script) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-1")
+                        .digest(script.getBytes(StandardCharsets.UTF_8));
                 return HexFormat.of().formatHex(digest);
             } catch (NoSuchAlgorithmException ex) {
-                throw new IllegalStateException("SHA-256 unavailable", ex);
+                throw new IllegalStateException("SHA-1 unavailable", ex);
             }
+        }
+
+        private static String sha256Hex(String value) {
+            return Crypto.sha256(value == null ? "unknown" : value);
         }
     }
 
     /**
      * 基于 Redisson {@link RBucket}（{@link StringCodec}）的微信 {@code access_token} 分布式共享缓存。
-     * 任何 Redis 异常均触发 Fail-Open 降级至进程内快照，并仅上报操作名与逻辑缓存名，绝不记录明文 token 或键名。
+     * <ul>
+     *   <li>增加 15 秒有界本地读缓存（严格不超过 token 实际 {@code expiresAt}），写入/清理同步更新/失效；</li>
+     *   <li>任何 Redis 异常均触发 Fail-Open 降级至进程内快照并启动短冷却熔断，绝不记录明文 token 或键名。</li>
+     * </ul>
      */
     static final class RedissonWechatTokenStore implements WechatAccessTokenManager.TokenStore {
+        static final Duration LOCAL_READ_CACHE_TTL = Duration.ofSeconds(15);
+
+        private record LocalReadEntry(WechatAccessTokenManager.CachedToken token, Instant refreshAfter) {}
+
         private final RedissonClient redissonClient;
         private final Clock clock;
         private final DegradedObserver degradedObserver;
+        private final FailOpenCircuitBreaker circuitBreaker;
+        private final ConcurrentHashMap<String, LocalReadEntry> localReadCache = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<String, WechatAccessTokenManager.CachedToken> localFallback = new ConcurrentHashMap<>();
 
         RedissonWechatTokenStore(
-                RedissonClient redissonClient, Clock clock, DegradedObserver degradedObserver) {
+                RedissonClient redissonClient,
+                Clock clock,
+                DegradedObserver degradedObserver,
+                FailOpenCircuitBreaker circuitBreaker) {
             this.redissonClient = Objects.requireNonNull(redissonClient, "redissonClient");
             this.clock = Objects.requireNonNull(clock, "clock");
             this.degradedObserver = Objects.requireNonNull(degradedObserver, "degradedObserver");
+            this.circuitBreaker = Objects.requireNonNull(circuitBreaker, "circuitBreaker");
         }
 
         @Override
@@ -443,23 +746,52 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (cacheKey == null || cacheKey.isBlank()) {
                 return Optional.empty();
             }
+            Instant now = clock.instant();
+            LocalReadEntry hot = localReadCache.get(cacheKey);
+            if (hot != null) {
+                if (now.isBefore(hot.refreshAfter()) && now.isBefore(hot.token().expiresAt())) {
+                    return Optional.of(hot.token());
+                }
+                localReadCache.remove(cacheKey, hot);
+            }
+            return readFromRedis(cacheKey, now);
+        }
+
+        @Override
+        public Optional<WechatAccessTokenManager.CachedToken> getFresh(String cacheKey) {
+            if (cacheKey == null || cacheKey.isBlank()) {
+                return Optional.empty();
+            }
+            return readFromRedis(cacheKey, clock.instant());
+        }
+
+        private Optional<WechatAccessTokenManager.CachedToken> readFromRedis(String cacheKey, Instant now) {
+            if (circuitBreaker.isOpen()) {
+                degradedObserver.onDegraded("get", WECHAT_TOKEN_CACHE_NAME,
+                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return readLocalFallback(cacheKey);
+            }
             try {
                 RBucket<String> bucket = redissonClient.getBucket(cacheKey, StringCodec.INSTANCE);
                 String raw = bucket.get();
+                circuitBreaker.recordSuccess();
                 if (raw == null) {
+                    localReadCache.remove(cacheKey);
                     localFallback.remove(cacheKey);
                     return Optional.empty();
                 }
                 Optional<WechatAccessTokenManager.CachedToken> decoded = decodeToken(raw);
-                if (decoded.isEmpty() || !clock.instant().isBefore(decoded.get().expiresAt())) {
+                if (decoded.isEmpty() || !now.isBefore(decoded.get().expiresAt())) {
+                    localReadCache.remove(cacheKey);
                     localFallback.remove(cacheKey);
                     evictQuietly(bucket);
                     return Optional.empty();
                 }
                 WechatAccessTokenManager.CachedToken token = decoded.get();
-                localFallback.put(cacheKey, token);
+                cacheLocally(cacheKey, token, now);
                 return Optional.of(token);
             } catch (RuntimeException ex) {
+                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("get", WECHAT_TOKEN_CACHE_NAME, ex);
                 return readLocalFallback(cacheKey);
             }
@@ -470,17 +802,26 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (cacheKey == null || cacheKey.isBlank() || token == null) {
                 return;
             }
-            Duration ttl = Duration.between(clock.instant(), token.expiresAt());
+            Instant now = clock.instant();
+            Duration ttl = Duration.between(now, token.expiresAt());
             if (ttl.isZero() || ttl.isNegative()) {
+                localReadCache.remove(cacheKey);
                 localFallback.remove(cacheKey);
                 evict(cacheKey);
                 return;
             }
-            localFallback.put(cacheKey, token);
+            cacheLocally(cacheKey, token, now);
+            if (circuitBreaker.isOpen()) {
+                degradedObserver.onDegraded("put", WECHAT_TOKEN_CACHE_NAME,
+                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return;
+            }
             String payload = token.expiresAt().toEpochMilli() + "\n" + token.accessToken();
             try {
                 redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).set(payload, ttl);
+                circuitBreaker.recordSuccess();
             } catch (RuntimeException ex) {
+                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("put", WECHAT_TOKEN_CACHE_NAME, ex);
             }
         }
@@ -490,12 +831,27 @@ public class MarketCacheConfig implements CachingConfigurer {
             if (cacheKey == null || cacheKey.isBlank()) {
                 return;
             }
+            localReadCache.remove(cacheKey);
             localFallback.remove(cacheKey);
+            if (circuitBreaker.isOpen()) {
+                degradedObserver.onDegraded("evict", WECHAT_TOKEN_CACHE_NAME,
+                        FailOpenCircuitBreaker.CIRCUIT_OPEN_EXCEPTION);
+                return;
+            }
             try {
                 redissonClient.getBucket(cacheKey, StringCodec.INSTANCE).delete();
+                circuitBreaker.recordSuccess();
             } catch (RuntimeException ex) {
+                circuitBreaker.recordFailure();
                 degradedObserver.onDegraded("evict", WECHAT_TOKEN_CACHE_NAME, ex);
             }
+        }
+
+        private void cacheLocally(String cacheKey, WechatAccessTokenManager.CachedToken token, Instant now) {
+            localFallback.put(cacheKey, token);
+            Instant candidateRefresh = now.plus(LOCAL_READ_CACHE_TTL);
+            Instant refreshAfter = candidateRefresh.isBefore(token.expiresAt()) ? candidateRefresh : token.expiresAt();
+            localReadCache.put(cacheKey, new LocalReadEntry(token, refreshAfter));
         }
 
         private Optional<WechatAccessTokenManager.CachedToken> readLocalFallback(String cacheKey) {
@@ -544,8 +900,15 @@ public class MarketCacheConfig implements CachingConfigurer {
         if (registry != null) {
             registry.counter("market.cache.degraded", "operation", operation, "cache", safeCache).increment();
         }
-        DiagnosticLogPort log = logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP);
-        log.warn("cache.redisson.degraded", Map.of("operation", operation, "cache", safeCache), ex);
+        long now = System.nanoTime();
+        AtomicLong lastLogged = lastWarnLogNanosByKey.computeIfAbsent(
+                operation + ":" + safeCache, ignored -> new AtomicLong(0L));
+        long prev = lastLogged.get();
+        if ((prev == 0L || now - prev >= WARN_LOG_THROTTLE_NANOS)
+                && lastLogged.compareAndSet(prev, now)) {
+            DiagnosticLogPort log = logProvider.getIfAvailable(() -> DiagnosticLogPort.NOOP);
+            log.warn("cache.redisson.degraded", Map.of("operation", operation, "cache", safeCache), ex);
+        }
     }
 
     private static CacheConfig boundedCacheConfig(Duration ttl, int maxSize) {

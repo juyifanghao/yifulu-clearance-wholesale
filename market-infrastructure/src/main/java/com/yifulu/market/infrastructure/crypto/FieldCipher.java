@@ -31,7 +31,8 @@ public final class FieldCipher {
     private static final int GCM_TAG_BYTES = 16;
     private static final Pattern KEY_ID_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Pattern HEX_256_PATTERN = Pattern.compile("[0-9a-fA-F]{64}");
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final ThreadLocal<SecureRandom> SECURE_RANDOM = ThreadLocal.withInitial(SecureRandom::new);
+    private static final ThreadLocal<Cipher> AES_GCM_CIPHER = ThreadLocal.withInitial(FieldCipher::newAesGcmCipher);
 
     private final Map<String, SecretKeySpec> keyring;
     private final String activeKeyId;
@@ -154,19 +155,28 @@ public final class FieldCipher {
         if (plaintext == null) {
             throw new FieldCryptoException(FieldCryptoErrorCode.ENCRYPTION_FAILED, "明文不能为 null，请使用 encryptNullable");
         }
+        byte[] plainBytes = plaintext.getBytes(StandardCharsets.UTF_8);
         byte[] ivBytes = new byte[IV_BYTES];
-        SECURE_RANDOM.nextBytes(ivBytes);
+        SECURE_RANDOM.get().nextBytes(ivBytes);
+        byte[] combined = new byte[IV_BYTES + plainBytes.length + GCM_TAG_BYTES];
+        System.arraycopy(ivBytes, 0, combined, 0, IV_BYTES);
         try {
-            Cipher cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION);
+            Cipher cipher = AES_GCM_CIPHER.get();
             cipher.init(Cipher.ENCRYPT_MODE, activeKey, new GCMParameterSpec(GCM_TAG_BITS, ivBytes));
             cipher.updateAAD(aad.toBytes());
-            byte[] cipherAndTag = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-            byte[] combined = new byte[IV_BYTES + cipherAndTag.length];
-            System.arraycopy(ivBytes, 0, combined, 0, IV_BYTES);
-            System.arraycopy(cipherAndTag, 0, combined, IV_BYTES, cipherAndTag.length);
+            int written = cipher.doFinal(plainBytes, 0, plainBytes.length, combined, IV_BYTES);
+            if (written != combined.length - IV_BYTES) {
+                byte[] resized = new byte[IV_BYTES + written];
+                System.arraycopy(combined, 0, resized, 0, resized.length);
+                combined = resized;
+            }
             return CIPHER_VERSION + ":" + activeKeyId + ":" + Base64.getEncoder().encodeToString(combined);
         } catch (GeneralSecurityException ex) {
+            AES_GCM_CIPHER.remove();
             throw new FieldCryptoException(FieldCryptoErrorCode.ENCRYPTION_FAILED, "字段 AES-256-GCM 加密失败", ex);
+        } catch (RuntimeException ex) {
+            AES_GCM_CIPHER.remove();
+            throw ex;
         }
     }
 
@@ -195,17 +205,22 @@ public final class FieldCipher {
                     FieldCryptoErrorCode.UNKNOWN_KEY_ID,
                     "密文引用的密钥 ID 未注册: " + parsed.keyId());
         }
+        byte[] combined = parsed.combined();
         try {
-            Cipher cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, keySpec, new GCMParameterSpec(GCM_TAG_BITS, parsed.ivBytes()));
+            Cipher cipher = AES_GCM_CIPHER.get();
+            cipher.init(Cipher.DECRYPT_MODE, keySpec, new GCMParameterSpec(GCM_TAG_BITS, combined, 0, IV_BYTES));
             cipher.updateAAD(aad.toBytes());
-            byte[] plainBytes = cipher.doFinal(parsed.cipherAndTagBytes());
+            byte[] plainBytes = cipher.doFinal(combined, IV_BYTES, combined.length - IV_BYTES);
             return new String(plainBytes, StandardCharsets.UTF_8);
         } catch (GeneralSecurityException ex) {
+            AES_GCM_CIPHER.remove();
             throw new FieldCryptoException(
                     FieldCryptoErrorCode.DECRYPTION_FAILED,
                     "字段密文解密或 AAD 完整性校验失败（表=" + aad.tableName() + ", 列=" + aad.columnName() + "）",
                     ex);
+        } catch (RuntimeException ex) {
+            AES_GCM_CIPHER.remove();
+            throw ex;
         }
     }
 
@@ -227,7 +242,15 @@ public final class FieldCipher {
         return !activeKeyId.equals(extractKeyId(ciphertext));
     }
 
-    private record ParsedCiphertext(String keyId, byte[] ivBytes, byte[] cipherAndTagBytes) {}
+    private record ParsedCiphertext(String keyId, byte[] combined) {}
+
+    private static Cipher newAesGcmCipher() {
+        try {
+            return Cipher.getInstance(AES_GCM_TRANSFORMATION);
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("初始化 AES-GCM Cipher 失败", ex);
+        }
+    }
 
     private static ParsedCiphertext parseCiphertext(String ciphertext) {
         if (ciphertext == null || ciphertext.isBlank()) {
@@ -259,11 +282,7 @@ public final class FieldCipher {
         if (combined.length < IV_BYTES + GCM_TAG_BYTES) {
             throw new FieldCryptoException(FieldCryptoErrorCode.MALFORMED_CIPHERTEXT, "密文载荷长度不足（缺少 IV 或 GCM 标签）");
         }
-        byte[] ivBytes = new byte[IV_BYTES];
-        byte[] cipherAndTag = new byte[combined.length - IV_BYTES];
-        System.arraycopy(combined, 0, ivBytes, 0, IV_BYTES);
-        System.arraycopy(combined, IV_BYTES, cipherAndTag, 0, cipherAndTag.length);
-        return new ParsedCiphertext(keyId, ivBytes, cipherAndTag);
+        return new ParsedCiphertext(keyId, combined);
     }
 
     private static String validateKeyId(String keyId, String label) {

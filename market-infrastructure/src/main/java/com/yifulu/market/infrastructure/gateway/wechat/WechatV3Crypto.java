@@ -85,25 +85,50 @@ public final class WechatV3Crypto {
     public static void verify(Map<String, PublicKey> trusted, Map<String, String> h, String body, Clock clock) {
         try {
             String serial = h.get("wechatpay-serial");
-            String ts = h.get("wechatpay-timestamp");
-            String nonce = h.get("wechatpay-nonce");
-            String sig = h.get("wechatpay-signature");
-            if (serial == null || ts == null || nonce == null || sig == null || !trusted.containsKey(serial)
-                    || nonce.length() > 128 || sig.startsWith("WECHATPAY/SIGNTEST/")) {
+            PublicKey key = serial == null ? null : trusted.get(serial);
+            if (key == null) {
                 throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
             }
-            long time = Long.parseLong(ts);
-            long now = clock.instant().getEpochSecond();
-            if (time < now - 300 || time > now + 300) {
-                throw new BusinessException(GatewayErrorCode.WECHAT_TIMESTAMP_INVALID);
-            }
-            RSAVerifier verifier = new RSAVerifier(trusted.get(serial), serial);
-            if (!verifier.verify(serial, ts + "\n" + nonce + "\n" + body + "\n", sig)) {
-                throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
-            }
+            verifyWithVerifier(serial, new RSAVerifier(key, serial), h, body, clock);
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
+    }
+
+    /** 复用预构建的只读 {@link RSAVerifier} 映射执行回调/应答验签。 */
+    public static void verifyWithVerifiers(
+            Map<String, RSAVerifier> verifiers, Map<String, String> h, String body, Clock clock) {
+        try {
+            String serial = h.get("wechatpay-serial");
+            RSAVerifier verifier = serial == null ? null : verifiers.get(serial);
+            if (verifier == null) {
+                throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+            }
+            verifyWithVerifier(serial, verifier, h, body, clock);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
+    }
+
+    private static void verifyWithVerifier(
+            String serial, RSAVerifier verifier, Map<String, String> h, String body, Clock clock) {
+        String ts = h.get("wechatpay-timestamp");
+        String nonce = h.get("wechatpay-nonce");
+        String sig = h.get("wechatpay-signature");
+        if (ts == null || nonce == null || sig == null
+                || nonce.length() > 128 || sig.startsWith("WECHATPAY/SIGNTEST/")) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
+        }
+        long time = Long.parseLong(ts);
+        long now = clock.instant().getEpochSecond();
+        if (time < now - 300 || time > now + 300) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_TIMESTAMP_INVALID);
+        }
+        if (!verifier.verify(serial, ts + "\n" + nonce + "\n" + body + "\n", sig)) {
             throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
         }
     }
@@ -114,7 +139,17 @@ public final class WechatV3Crypto {
             if (rawKey.length != 32) {
                 throw new IllegalArgumentException();
             }
-            AeadAesCipher aeadCipher = new AeadAesCipher(rawKey);
+            return decrypt(new AeadAesCipher(rawKey), nonce, associated, cipher);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_DECRYPTION_FAILED);
+        }
+    }
+
+    /** 复用预构建的只读 {@link AeadAesCipher} 执行回调资源解密。 */
+    public static String decrypt(AeadAesCipher aeadCipher, String nonce, String associated, String cipher) {
+        try {
             byte[] associatedBytes = associated == null ? null : associated.getBytes(StandardCharsets.UTF_8);
             return aeadCipher.decrypt(
                     associatedBytes,

@@ -368,6 +368,109 @@ class WechatAccessTokenManagerTest {
         assertEquals(2, tokenCalls.get(), "Subscription notifier must reuse shared refreshed token");
     }
 
+    @Test
+    void forceRefreshUsesGetFreshToDiscoverPeerRefreshedTokenWithoutEvictingOrCallingWechat() {
+        var clock = new MutableClock(Instant.parse("2026-12-23T06:00:00Z"));
+        var codec = new StrictJacksonJsonCodec();
+        var staleToken = new WechatAccessTokenManager.CachedToken("tok_stale_local", clock.instant().plusSeconds(3600));
+        var peerToken = new WechatAccessTokenManager.CachedToken("tok_fresh_peer", clock.instant().plusSeconds(7200));
+        var getFreshCalls = new AtomicInteger();
+        var evictCalls = new AtomicInteger();
+        var transportCalls = new AtomicInteger();
+
+        WechatAccessTokenManager.TokenStore store = new WechatAccessTokenManager.TokenStore() {
+            @Override
+            public java.util.Optional<WechatAccessTokenManager.CachedToken> get(String cacheKey) {
+                // 模拟 15s 本地读缓存返回旧 token
+                return java.util.Optional.of(staleToken);
+            }
+
+            @Override
+            public java.util.Optional<WechatAccessTokenManager.CachedToken> getFresh(String cacheKey) {
+                getFreshCalls.incrementAndGet();
+                // 模拟回源 Redis 发现其他实例已刷新出的新 token
+                return java.util.Optional.of(peerToken);
+            }
+
+            @Override
+            public void put(String cacheKey, WechatAccessTokenManager.CachedToken token) {
+            }
+
+            @Override
+            public void evict(String cacheKey) {
+                evictCalls.incrementAndGet();
+            }
+        };
+
+        var manager = new WechatAccessTokenManager(clock, store);
+        String resolved = manager.forceRefreshAccessToken(
+                APP_ID,
+                APP_SECRET,
+                "tok_stale_local",
+                codec,
+                (url, body) -> {
+                    transportCalls.incrementAndGet();
+                    return new GatewayHttpResponse(200, "{\"access_token\":\"tok_unexpected\",\"expires_in\":7200}");
+                });
+
+        assertEquals("tok_fresh_peer", resolved, "强刷必须通过 getFresh 发现其他实例写入的新 token");
+        assertEquals(1, getFreshCalls.get());
+        assertEquals(0, evictCalls.get(), "发现其他实例新 token 时绝不可误删 Redis 键");
+        assertEquals(0, transportCalls.get(), "发现其他实例新 token 时绝不可重复消耗微信 force_refresh 限额");
+    }
+
+    @Test
+    void forceRefreshLeaderRecheckUsesGetFreshBeforeEvicting() {
+        var clock = new MutableClock(Instant.parse("2026-12-23T06:30:00Z"));
+        var codec = new StrictJacksonJsonCodec();
+        var staleToken = new WechatAccessTokenManager.CachedToken("tok_stale_local", clock.instant().plusSeconds(3600));
+        var peerToken = new WechatAccessTokenManager.CachedToken("tok_fresh_on_recheck",
+                clock.instant().plusSeconds(7200));
+        var getFreshCalls = new AtomicInteger();
+        var evictCalls = new AtomicInteger();
+        var transportCalls = new AtomicInteger();
+
+        WechatAccessTokenManager.TokenStore store = new WechatAccessTokenManager.TokenStore() {
+            @Override
+            public java.util.Optional<WechatAccessTokenManager.CachedToken> get(String cacheKey) {
+                return java.util.Optional.of(staleToken);
+            }
+
+            @Override
+            public java.util.Optional<WechatAccessTokenManager.CachedToken> getFresh(String cacheKey) {
+                // 第一次（forceRefreshAccessToken 入口）仍见旧值，第二次（leader recheck）见到另一实例写入的新值
+                return getFreshCalls.incrementAndGet() == 1
+                        ? java.util.Optional.of(staleToken)
+                        : java.util.Optional.of(peerToken);
+            }
+
+            @Override
+            public void put(String cacheKey, WechatAccessTokenManager.CachedToken token) {
+            }
+
+            @Override
+            public void evict(String cacheKey) {
+                evictCalls.incrementAndGet();
+            }
+        };
+
+        var manager = new WechatAccessTokenManager(clock, store);
+        String resolved = manager.forceRefreshAccessToken(
+                APP_ID,
+                APP_SECRET,
+                "tok_stale_local",
+                codec,
+                (url, body) -> {
+                    transportCalls.incrementAndGet();
+                    return new GatewayHttpResponse(200, "{\"access_token\":\"tok_unexpected\",\"expires_in\":7200}");
+                });
+
+        assertEquals("tok_fresh_on_recheck", resolved);
+        assertEquals(2, getFreshCalls.get());
+        assertEquals(0, evictCalls.get());
+        assertEquals(0, transportCalls.get());
+    }
+
     private static final class MutableClock extends Clock {
         private Instant current;
 

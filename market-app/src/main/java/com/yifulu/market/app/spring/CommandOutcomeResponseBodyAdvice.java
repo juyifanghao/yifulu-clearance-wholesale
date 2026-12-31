@@ -12,10 +12,12 @@ import com.yifulu.market.trigger.http.CommandEndpoint;
 import com.yifulu.market.trigger.http.RequestContext;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -43,18 +45,35 @@ public final class CommandOutcomeResponseBodyAdvice implements ResponseBodyAdvic
     private static final String HEADER_REQUEST_ID = "X-Request-Id";
     private static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
 
+    private record ReturnTypeMeta(boolean supported, boolean commandEndpoint) {}
+
+    private final ConcurrentHashMap<Method, ReturnTypeMeta> returnTypeCache = new ConcurrentHashMap<>();
+
     @Override
     public boolean supports(
             MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
+        return resolveReturnTypeMeta(returnType).supported();
+    }
+
+    private ReturnTypeMeta resolveReturnTypeMeta(MethodParameter returnType) {
+        Method method = returnType.getMethod();
+        if (method == null) {
+            return computeReturnTypeMeta(returnType);
+        }
+        return returnTypeCache.computeIfAbsent(method, ignored -> computeReturnTypeMeta(returnType));
+    }
+
+    private static ReturnTypeMeta computeReturnTypeMeta(MethodParameter returnType) {
         Type unwrapped = unwrapResponseEntityType(returnType.getGenericParameterType(), returnType.getParameterType());
         Class<?> rawClass = resolveRawClass(unwrapped);
+        boolean commandEndpoint = returnType.hasMethodAnnotation(CommandEndpoint.class);
         if (isPassthroughRawType(rawClass)) {
-            return false;
+            return new ReturnTypeMeta(false, commandEndpoint);
         }
-        if (returnType.hasMethodAnnotation(CommandEndpoint.class)) {
-            return true;
+        if (commandEndpoint) {
+            return new ReturnTypeMeta(true, true);
         }
-        return isSupportedJsonBodyType(unwrapped, rawClass);
+        return new ReturnTypeMeta(isSupportedJsonBodyType(unwrapped, rawClass), false);
     }
 
     @Override
@@ -82,7 +101,7 @@ public final class CommandOutcomeResponseBodyAdvice implements ResponseBodyAdvic
         String requestId = resolveRequestId(servlet, request, null);
         applyStandardSecurityHeaders(response.getHeaders(), requestId);
 
-        boolean commandEndpoint = returnType.hasMethodAnnotation(CommandEndpoint.class)
+        boolean commandEndpoint = resolveReturnTypeMeta(returnType).commandEndpoint()
                 || (servlet != null && RequestContext.isCommandEndpoint(servlet));
         if (commandEndpoint) {
             CommandExecutionOutcome outcome = servlet != null ? RequestContext.getCommandOutcome(servlet) : null;

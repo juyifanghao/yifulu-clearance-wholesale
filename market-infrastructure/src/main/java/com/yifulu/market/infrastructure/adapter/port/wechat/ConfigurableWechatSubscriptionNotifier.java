@@ -61,6 +61,7 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
     private final WechatAccessTokenManager tokenManager;
     private final Wire wire;
     private final Deque<DeliveryRecord> deliveries = new ConcurrentLinkedDeque<>();
+    private final java.util.concurrent.atomic.AtomicInteger deliveryCount = new java.util.concurrent.atomic.AtomicInteger();
 
     public ConfigurableWechatSubscriptionNotifier(
             boolean simulatorEnabled,
@@ -215,7 +216,10 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
     }
 
     public void clearRecordedDeliveries() {
-        deliveries.clear();
+        while (deliveries.pollFirst() != null) {
+            deliveryCount.decrementAndGet();
+        }
+        deliveryCount.set(0);
     }
 
     @Override
@@ -743,8 +747,15 @@ public final class ConfigurableWechatSubscriptionNotifier implements WechatSubsc
 
     private void appendBounded(DeliveryRecord record) {
         deliveries.addLast(record);
-        while (deliveries.size() > MAX_RECORDED_DELIVERIES) {
-            deliveries.pollFirst();
+        if (deliveryCount.incrementAndGet() > MAX_RECORDED_DELIVERIES) {
+            while (deliveryCount.get() > MAX_RECORDED_DELIVERIES) {
+                if (deliveries.pollFirst() != null) {
+                    deliveryCount.decrementAndGet();
+                } else {
+                    deliveryCount.set(0);
+                    break;
+                }
+            }
         }
     }
 

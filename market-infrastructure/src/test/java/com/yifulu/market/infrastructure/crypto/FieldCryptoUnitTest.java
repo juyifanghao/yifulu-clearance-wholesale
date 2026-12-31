@@ -8,11 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /** 字段级加密内核（FieldAad / FieldCipher / BlindIndexHasher）离线单元测试。 */
@@ -189,5 +194,56 @@ class FieldCryptoUnitTest {
                 FieldCryptoException.class,
                 () -> hasher.hash(BlindIndexScope.PHONE, "---"));
         assertEquals(FieldCryptoErrorCode.INVALID_BLIND_INDEX_INPUT, emptyNormalized.errorCode());
+    }
+
+    @Test
+    void fieldCipherAndBlindIndexHasherAreThreadSafeAndRecoverCleanlyAfterDecryptionFailure() throws Exception {
+        byte[] aesKey1 = HexFormat.of().parseHex(AES_KEY_1_HEX);
+        byte[] hmacKey = HexFormat.of().parseHex(HMAC_KEY_HEX);
+        FieldCipher cipher = FieldCipher.fromKeyring(Map.of("k1", aesKey1), "k1");
+        BlindIndexHasher hasher = BlindIndexHasher.create(hmacKey, cipher);
+        String expectedPhoneHash = hasher.hash(BlindIndexScope.PHONE, "13857409988");
+
+        int threads = 8;
+        int iterationsPerThread = 40;
+        var startGate = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<List<String>>> futures = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                final int threadId = t;
+                futures.add(pool.submit(() -> {
+                    startGate.await();
+                    List<String> produced = new ArrayList<>(iterationsPerThread);
+                    for (int i = 0; i < iterationsPerThread; i++) {
+                        String pk = "ord_" + threadId + "_" + i;
+                        String plain = "手机-" + threadId + "-" + i;
+                        String ct = cipher.encrypt("trade_order", pk, "phone_enc", plain);
+                        // 故意在同线程触发一次 AAD 校验失败，验证 ThreadLocal<Cipher> 异常重置后仍可正常加解密
+                        if (i % 10 == 0) {
+                            assertThrows(FieldCryptoException.class,
+                                    () -> cipher.decrypt("trade_order", pk + "_wrong", "phone_enc", ct));
+                        }
+                        assertEquals(plain, cipher.decrypt("trade_order", pk, "phone_enc", ct));
+                        assertEquals(expectedPhoneHash, hasher.hash(BlindIndexScope.PHONE, " 138-5740 9988 "));
+                        produced.add(ct);
+                    }
+                    return produced;
+                }));
+            }
+            startGate.countDown();
+
+            // 跨线程互通解密验证：在主线程解密所有工作线程生成的密文
+            for (int t = 0; t < threads; t++) {
+                List<String> ciphertexts = futures.get(t).get(10, TimeUnit.SECONDS);
+                for (int i = 0; i < iterationsPerThread; i++) {
+                    String pk = "ord_" + t + "_" + i;
+                    String expectedPlain = "手机-" + t + "-" + i;
+                    assertEquals(expectedPlain, cipher.decrypt("trade_order", pk, "phone_enc", ciphertexts.get(i)));
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

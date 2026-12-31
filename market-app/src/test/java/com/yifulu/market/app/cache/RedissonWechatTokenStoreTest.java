@@ -140,11 +140,75 @@ class RedissonWechatTokenStoreTest {
         // Simulate another replica deleting the key from Redis
         stub.data.remove(CACHE_KEY);
 
+        // 本地短读缓存 15s 过期后回源 Redis，感知远端清理并同步清空本地兜底
+        clock.advanceSeconds(15);
         assertTrue(store.get(CACHE_KEY).isEmpty());
 
         // Subsequent outage must not resurrect the remotely evicted token
         stub.failAll.set(true);
         assertTrue(store.get(CACHE_KEY).isEmpty());
+    }
+
+    @Test
+    void localShortReadCacheAvoidsRedisRoundTripAndNeverExceedsTokenExpiry() {
+        var clock = new MutableClock(Instant.parse("2026-12-29T11:30:00Z"));
+        var stub = new StubRedisson();
+        var store = MarketCacheConfig.createRedissonWechatTokenStore(stub.client, clock);
+
+        // 1. 写入后 15s 内重复 get 直接命中本地读缓存，不访问 Redis
+        store.put(CACHE_KEY, new CachedToken(TOKEN_SECRET, clock.instant().plusSeconds(600)));
+        assertEquals(0, stub.getCalls.get());
+        assertEquals(TOKEN_SECRET, store.get(CACHE_KEY).orElseThrow().accessToken());
+        assertEquals(TOKEN_SECRET, store.get(CACHE_KEY).orElseThrow().accessToken());
+        assertEquals(0, stub.getCalls.get());
+
+        // 2. 15s 过期后回源 Redis 1 次并重新续期本地读缓存
+        clock.advanceSeconds(15);
+        assertEquals(TOKEN_SECRET, store.get(CACHE_KEY).orElseThrow().accessToken());
+        assertEquals(1, stub.getCalls.get());
+
+        // 3. 当 token 剩余有效期小于 15s（例如 5s）时，本地缓存严格不超过 expiresAt
+        store.put(CACHE_KEY, new CachedToken("short_lived_tok", clock.instant().plusSeconds(5)));
+        clock.advanceSeconds(4);
+        assertEquals("short_lived_tok", store.get(CACHE_KEY).orElseThrow().accessToken());
+        clock.advanceSeconds(1);
+        assertTrue(store.get(CACHE_KEY).isEmpty(), "绝不可返回已过期的本地缓存 token");
+    }
+
+    @Test
+    void getFreshBypassesLocalReadCacheRefreshesOnHitAndClearsOnMiss() {
+        var clock = new MutableClock(Instant.parse("2026-12-29T11:45:00Z"));
+        var stub = new StubRedisson();
+        var store = MarketCacheConfig.createRedissonWechatTokenStore(stub.client, clock);
+
+        // 本实例先写入旧 token，填充 15s 本地读缓存
+        store.put(CACHE_KEY, new CachedToken("tok_old_instance_a", clock.instant().plusSeconds(3600)));
+        assertEquals("tok_old_instance_a", store.get(CACHE_KEY).orElseThrow().accessToken());
+        assertEquals(0, stub.getCalls.get());
+
+        // 模拟另一实例已将新 token 写入 Redis（此时仍在 15s 本地缓存窗口内）
+        Instant freshExp = clock.instant().plusSeconds(7200);
+        stub.data.put(CACHE_KEY, freshExp.toEpochMilli() + "\ntok_new_instance_b");
+
+        // 普通 get 仍命中本地读缓存；getFresh 必须绕过本地读缓存直接回源 Redis 并刷新本地读缓存
+        assertEquals("tok_old_instance_a", store.get(CACHE_KEY).orElseThrow().accessToken());
+        assertEquals(0, stub.getCalls.get());
+
+        Optional<CachedToken> fresh = store.getFresh(CACHE_KEY);
+        assertTrue(fresh.isPresent());
+        assertEquals("tok_new_instance_b", fresh.get().accessToken());
+        assertEquals(1, stub.getCalls.get());
+
+        // 刷新后普通 get 立刻读到新 token（不额外打 Redis）
+        assertEquals("tok_new_instance_b", store.get(CACHE_KEY).orElseThrow().accessToken());
+        assertEquals(1, stub.getCalls.get());
+
+        // 若远端 Redis 已清理该键，getFresh 必须同步清空本地读缓存与兜底
+        stub.data.remove(CACHE_KEY);
+        assertTrue(store.getFresh(CACHE_KEY).isEmpty());
+        assertEquals(2, stub.getCalls.get());
+        assertTrue(store.get(CACHE_KEY).isEmpty());
+        assertEquals(3, stub.getCalls.get());
     }
 
     @Test
@@ -187,19 +251,21 @@ class RedissonWechatTokenStoreTest {
             Instant t1Exp = clock.instant().plusSeconds(3600);
             tokenStore.put(CACHE_KEY, new CachedToken(TOKEN_SECRET, t1Exp));
 
-            // Simulate Redis outage during get
+            // 推进时钟越过本地短读缓存窗口，触发回源 Redis 故障并 Fail-Open 返回本地兜底
+            clock.advanceSeconds(15);
             stub.failAll.set(true);
             Optional<CachedToken> fallbackHit = tokenStore.get(CACHE_KEY);
             assertTrue(fallbackHit.isPresent());
             assertEquals(TOKEN_SECRET, fallbackHit.get().accessToken());
 
-            // Simulate Redis outage during put -> local fallback updates immediately
+            // Simulate Redis outage during put -> local cache & fallback update immediately
             String refreshedToken = "wx_refreshed_secret_never_log_654321";
             Instant t2Exp = clock.instant().plusSeconds(7200);
             tokenStore.put(CACHE_KEY, new CachedToken(refreshedToken, t2Exp));
+            clock.advanceSeconds(15);
             assertEquals(refreshedToken, tokenStore.get(CACHE_KEY).orElseThrow().accessToken());
 
-            // Simulate Redis outage during evict -> local fallback cleared immediately
+            // Simulate Redis outage during evict -> local cache & fallback cleared immediately
             tokenStore.evict(CACHE_KEY);
             assertTrue(tokenStore.get(CACHE_KEY).isEmpty());
 
@@ -216,11 +282,14 @@ class RedissonWechatTokenStoreTest {
                     "operation", "evict",
                     "cache", MarketCacheConfig.WECHAT_TOKEN_CACHE_NAME).count());
 
-            assertEquals(5, warnEvents.size());
+            // 故障风暴下日志按 (operation, cache) 节流（5s 内每类操作最多 1 条 warn，5 次降级收敛为 <=3 条）
+            assertTrue(warnEvents.size() <= 3 && !warnEvents.isEmpty(),
+                    "Expected <=3 throttled warn events, got: " + warnEvents.size());
             for (WarnEvent warn : warnEvents) {
                 assertEquals("cache.redisson.degraded", warn.event());
                 assertEquals(MarketCacheConfig.WECHAT_TOKEN_CACHE_NAME, warn.fields().get("cache"));
-                assertInstanceOf(RedisException.class, warn.error());
+                assertTrue(warn.error() instanceof RedisException || warn.error() instanceof IllegalStateException,
+                        "Expected RedisException or circuit-open IllegalStateException, got: " + warn.error());
                 String serializedFields = warn.fields().toString();
                 assertFalse(serializedFields.contains(TOKEN_SECRET), "log fields must not leak token");
                 assertFalse(serializedFields.contains(refreshedToken), "log fields must not leak refreshed token");
@@ -235,6 +304,7 @@ class RedissonWechatTokenStoreTest {
         final ConcurrentHashMap<String, String> data = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, Duration> ttls = new ConcurrentHashMap<>();
         final AtomicReference<Object> lastCodec = new AtomicReference<>();
+        final AtomicInteger getCalls = new AtomicInteger();
         final AtomicInteger deleteCalls = new AtomicInteger();
         final AtomicBoolean failAll = new AtomicBoolean();
         final AtomicBoolean failDelete = new AtomicBoolean();
@@ -277,6 +347,7 @@ class RedissonWechatTokenStoreTest {
                     (proxy, method, args) -> {
                         String name = method.getName();
                         if ("get".equals(name)) {
+                            getCalls.incrementAndGet();
                             if (failAll.get()) {
                                 throw new RedisException("Simulated Redis outage on get");
                             }

@@ -15,9 +15,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
-/** Spring 生产运行期健康探测监控器（带 1 秒缓存防探针风暴，替代旧 {@code RuntimeWiring} 健康门面）。 */
+/** Spring 生产运行期健康探测监控器（带 3 秒缓存与 Singleflight 防探针风暴，替代旧 {@code RuntimeWiring} 健康门面）。 */
 public final class MarketHealthMonitor implements HealthProbe, AutoCloseable {
-    private static final long HEALTH_PROBE_CACHE_NANOS = 1_000_000_000L;
+    private static final long HEALTH_PROBE_CACHE_NANOS = 3_000_000_000L;
     private static final long REDIS_PROBE_CACHE_NANOS = 3_000_000_000L;
 
     private final CatalogUnitOfWork uow;

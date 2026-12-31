@@ -1,6 +1,5 @@
 package com.yifulu.market.infrastructure.crypto;
 
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -18,13 +17,24 @@ import javax.crypto.spec.SecretKeySpec;
 public final class BlindIndexHasher {
     private static final String HMAC_ALGORITHM = "HmacSHA256";
     private static final int KEY_BYTES = 32;
-    private static final byte[] DOMAIN_PREFIX = "yfl-bidx-v1".getBytes(StandardCharsets.US_ASCII);
     private static final HexFormat LOWER_HEX = HexFormat.of();
 
     private final SecretKeySpec hmacKeySpec;
+    private final ThreadLocal<Mac> hmacThreadLocal;
 
     private BlindIndexHasher(byte[] hmacKey) {
         this.hmacKeySpec = new SecretKeySpec(hmacKey.clone(), HMAC_ALGORITHM);
+        this.hmacThreadLocal = ThreadLocal.withInitial(this::newInitializedMac);
+    }
+
+    private Mac newInitializedMac() {
+        try {
+            Mac mac = Mac.getInstance(HMAC_ALGORITHM);
+            mac.init(hmacKeySpec);
+            return mac;
+        } catch (GeneralSecurityException ex) {
+            throw new FieldCryptoException(FieldCryptoErrorCode.ENCRYPTION_FAILED, "盲索引 HMAC-SHA256 初始化失败", ex);
+        }
     }
 
     /** 构造盲索引计算器，并强制校验 HMAC 密钥与数据加密器中所有 AES 密钥完全隔离。 */
@@ -97,19 +107,22 @@ public final class BlindIndexHasher {
     }
 
     private String computeHmacHex(BlindIndexScope scope, String normalized) {
-        byte[] scopeBytes = scope.name().getBytes(StandardCharsets.US_ASCII);
         byte[] textBytes = normalized.getBytes(StandardCharsets.UTF_8);
-        ByteBuffer payload = ByteBuffer.allocate(DOMAIN_PREFIX.length + 8 + scopeBytes.length + textBytes.length);
-        payload.put(DOMAIN_PREFIX);
-        payload.putInt(scopeBytes.length);
-        payload.put(scopeBytes);
-        payload.putInt(textBytes.length);
-        payload.put(textBytes);
+        int textLen = textBytes.length;
         try {
-            Mac mac = Mac.getInstance(HMAC_ALGORITHM);
-            mac.init(hmacKeySpec);
-            return LOWER_HEX.formatHex(mac.doFinal(payload.array()));
-        } catch (GeneralSecurityException ex) {
+            Mac mac = hmacThreadLocal.get();
+            mac.reset();
+            mac.update(scope.prefixedScopeBytes());
+            mac.update((byte) (textLen >>> 24));
+            mac.update((byte) (textLen >>> 16));
+            mac.update((byte) (textLen >>> 8));
+            mac.update((byte) textLen);
+            return LOWER_HEX.formatHex(mac.doFinal(textBytes));
+        } catch (RuntimeException ex) {
+            hmacThreadLocal.remove();
+            if (ex instanceof FieldCryptoException fieldCryptoEx) {
+                throw fieldCryptoEx;
+            }
             throw new FieldCryptoException(FieldCryptoErrorCode.ENCRYPTION_FAILED, "盲索引 HMAC-SHA256 计算失败", ex);
         }
     }

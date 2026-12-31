@@ -21,12 +21,18 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
 
     @Override
     public void info(String event, Map<String, Object> fields) {
+        if (!LOGGER.isInfoEnabled()) {
+            return;
+        }
         withMdc(event, fields, null, () -> LOGGER.info(StructuredJsonLogger.sanitizeSingleLine(
                 event == null ? "diagnostic.info" : event)));
     }
 
     @Override
     public void warn(String event, Map<String, Object> fields, Throwable error) {
+        if (!LOGGER.isWarnEnabled()) {
+            return;
+        }
         Throwable safeError = StructuredJsonLogger.sanitizeThrowable(error);
         withMdc(event, fields, error, () -> {
             String msg = StructuredJsonLogger.sanitizeSingleLine(event == null ? "diagnostic.warn" : event);
@@ -40,6 +46,9 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
 
     @Override
     public void error(String event, Map<String, Object> fields, Throwable error) {
+        if (!LOGGER.isErrorEnabled()) {
+            return;
+        }
         Throwable safeError = StructuredJsonLogger.sanitizeThrowable(error);
         withMdc(event, fields, error, () -> {
             String msg = StructuredJsonLogger.sanitizeSingleLine(event == null ? "diagnostic.error" : event);

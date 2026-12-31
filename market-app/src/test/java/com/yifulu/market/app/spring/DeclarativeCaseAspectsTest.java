@@ -38,6 +38,8 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DeadlockLoserDataAccessException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,8 +51,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 验证原生 Spring AOP 声明式切面（{@link RetryOnDeadlock}、{@link IdempotentCommand} 与 {@link Transactional}）：
  * <ol>
  *   <li>切面优先级严格按 {@code @RetryOnDeadlock (-20) -> @IdempotentCommand (-10) -> @Transactional (LOWEST)} 嵌套；</li>
- *   <li>死锁/锁等待异常（SQLState {@code 40001} / errorCode {@code 1213} / {@code 1205} / {@link DatabaseRetryableConflict}）
- *       在回滚前一次事务后重试并开启全新事务；耗尽次数或非死锁异常绝不伪造成功；</li>
+ *   <li>死锁/可重试冲突异常（SQLState {@code 40001} / errorCode {@code 1213} / {@link DatabaseRetryableConflict}）
+ *       在回滚前一次事务后重试并开启全新事务；MySQL 锁等待超时（{@code 1205}）、耗尽次数或非死锁异常快速失败且绝不伪造成功；</li>
  *   <li>{@code @IdempotentCommand} 前置校验幂等键边界、绑定线程上下文并与 {@code DefaultCommandKernel} / {@code command_receipt}
  *       幂等回放及命令名一致性守卫联动。</li>
  * </ol>
@@ -273,7 +275,8 @@ class DeclarativeCaseAspectsTest {
             assertEquals(3, txMgr.rolledBack.get());
             assertEquals(0, txMgr.committed.get());
 
-            // 3. 纯 SQLState 40001 与锁等待 1205 均被识别为可重试死锁/锁冲突
+            // 3. 纯 SQLState 40001 与 DeadlockLoserDataAccessException 被识别为真死锁重试；
+            //    而 MySQL 1205（Lock wait timeout exceeded）必须快速失败，绝不再做同步重试放大雪崩
             txMgr.reset();
             service.reset();
             var sqlStateOnly = new RuntimeException(new SQLException("Serialization failure", "40001", 0));
@@ -284,9 +287,28 @@ class DeclarativeCaseAspectsTest {
 
             txMgr.reset();
             service.reset();
-            var lockWait = new DatabaseRetryableConflict(new SQLException("Lock wait timeout", "HY000", 1205));
-            assertEquals("ok-attempt-2", service.failWithDeadlockThenSucceed(1, lockWait));
+            var springDeadlock = new DeadlockLoserDataAccessException(
+                    "Deadlock loser", new SQLException("Deadlock found", "40001", 1213));
+            assertEquals("ok-attempt-2", service.failWithDeadlockThenSucceed(1, springDeadlock));
             assertEquals(2, txMgr.begun.get());
+
+            txMgr.reset();
+            service.reset();
+            var lockWaitConflict = new DatabaseRetryableConflict(new SQLException("Lock wait timeout", "HY000", 1205));
+            assertThrows(DatabaseRetryableConflict.class,
+                    () -> service.failWithDeadlockThenSucceed(1, lockWaitConflict));
+            assertEquals(1, service.attemptCount());
+            assertEquals(1, txMgr.begun.get());
+            assertEquals(1, txMgr.rolledBack.get());
+
+            txMgr.reset();
+            service.reset();
+            var lockWaitSpring = new CannotAcquireLockException(
+                    "Lock wait timeout exceeded", new SQLException("Lock wait timeout", "HY000", 1205));
+            assertThrows(CannotAcquireLockException.class,
+                    () -> service.failWithDeadlockThenSucceed(1, lockWaitSpring));
+            assertEquals(1, service.attemptCount());
+            assertEquals(1, txMgr.begun.get());
 
             // 4. 已在底层耗尽 3 次重试或清理失败的 DatabaseRetryableConflict 绝不重复放大重试
             txMgr.reset();

@@ -8,7 +8,6 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,7 +41,7 @@ public final class BackupArchiveCipher {
     private static final int GCM_TAG_BYTES = 16;
     private static final Pattern HEX_256_PATTERN = Pattern.compile("[0-9a-fA-F]{64}");
     private static final byte[] MAGIC = "YFLBKUP1".getBytes(StandardCharsets.US_ASCII);
-    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final ThreadLocal<SecureRandom> RANDOM = ThreadLocal.withInitial(SecureRandom::new);
 
     private BackupArchiveCipher() {
     }
@@ -144,31 +143,44 @@ public final class BackupArchiveCipher {
         }
         SecretKeySpec secretKey = new SecretKeySpec(key32.clone(), "AES");
         byte[] baseIv = new byte[IV_BYTES];
-        RANDOM.nextBytes(baseIv);
+        RANDOM.get().nextBytes(baseIv);
         DataOutputStream out = new DataOutputStream(encryptedOut);
         out.write(MAGIC);
         out.write(baseIv);
         out.writeInt(chunkSize);
 
+        Cipher aes = newAesGcmCipher("BACKUP_ENCRYPTION_FAILED");
+        byte[] chunkIv = baseIv.clone();
+        int baseIvTail = readIntBigEndian(baseIv, 8);
         byte[] buffer = new byte[chunkSize];
+        byte[] nextBuffer = new byte[chunkSize];
+        byte[] cipherBuffer = new byte[chunkSize + GCM_TAG_BYTES];
         int currentLen = readUpToChunk(plainIn, buffer);
         long chunkIndex = 0L;
         while (true) {
             if (chunkIndex > 0xFFFF_FFFFL) {
                 throw new IllegalStateException("Archive exceeds maximum chunk count");
             }
-            byte[] nextBuffer = new byte[chunkSize];
             int nextLen = currentLen < chunkSize ? -1 : readUpToChunk(plainIn, nextBuffer);
             boolean isFinal = (nextLen <= 0);
             int plainLen = Math.max(currentLen, 0);
-            byte[] ct = encryptChunk(secretKey, deriveChunkIv(baseIv, (int) chunkIndex),
-                    chunkAad(aadFilename, chunkIndex, isFinal), buffer, plainLen);
-            out.writeInt(ct.length);
-            out.write(ct);
+            writeIntBigEndian(chunkIv, 8, baseIvTail ^ (int) chunkIndex);
+            int ctLen = encryptChunk(
+                    aes,
+                    secretKey,
+                    chunkIv,
+                    chunkAad(aadFilename, chunkIndex, isFinal),
+                    buffer,
+                    plainLen,
+                    cipherBuffer);
+            out.writeInt(ctLen);
+            out.write(cipherBuffer, 0, ctLen);
             if (isFinal) {
                 break;
             }
+            byte[] swap = buffer;
             buffer = nextBuffer;
+            nextBuffer = swap;
             currentLen = nextLen;
             chunkIndex++;
         }
@@ -187,6 +199,11 @@ public final class BackupArchiveCipher {
         DataInputStream in = new DataInputStream(encryptedIn);
         ArchiveHeader header = readAndValidateHeader(in);
 
+        Cipher aes = newAesGcmCipher(FAILURE_CODE);
+        byte[] chunkIv = header.baseIv().clone();
+        int baseIvTail = readIntBigEndian(header.baseIv(), 8);
+        byte[] cipherBuffer = new byte[header.chunkSize() + GCM_TAG_BYTES];
+        byte[] plainBuffer = new byte[header.chunkSize()];
         long chunkIndex = 0L;
         int prefetchedFirstByte = -1;
         while (true) {
@@ -194,20 +211,25 @@ public final class BackupArchiveCipher {
                 throw new IllegalStateException(FAILURE_CODE);
             }
             int ctLen = readNextCiphertextLength(in, prefetchedFirstByte, header.chunkSize());
-            byte[] ct = new byte[ctLen];
             try {
-                in.readFully(ct);
+                in.readFully(cipherBuffer, 0, ctLen);
             } catch (EOFException e) {
                 throw new IllegalStateException(FAILURE_CODE, e);
             }
             prefetchedFirstByte = in.read();
             boolean atEof = (prefetchedFirstByte == -1);
-            byte[] plain = decryptChunk(
+            writeIntBigEndian(chunkIv, 8, baseIvTail ^ (int) chunkIndex);
+            int plainLen = decryptChunk(
+                    aes,
                     secretKey,
-                    deriveChunkIv(header.baseIv(), (int) chunkIndex),
+                    chunkIv,
                     chunkAad(aadFilename, chunkIndex, atEof),
-                    ct);
-            plainOut.write(plain);
+                    cipherBuffer,
+                    ctLen,
+                    plainBuffer);
+            if (plainLen > 0) {
+                plainOut.write(plainBuffer, 0, plainLen);
+            }
             if (atEof) {
                 break;
             }
@@ -274,11 +296,26 @@ public final class BackupArchiveCipher {
         return total;
     }
 
-    private static byte[] deriveChunkIv(byte[] baseIv, int chunkIndex) {
-        byte[] iv = baseIv.clone();
-        ByteBuffer buf = ByteBuffer.wrap(iv);
-        buf.putInt(8, buf.getInt(8) ^ chunkIndex);
-        return iv;
+    private static Cipher newAesGcmCipher(String failureCode) {
+        try {
+            return Cipher.getInstance("AES/GCM/NoPadding");
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(failureCode, e);
+        }
+    }
+
+    private static int readIntBigEndian(byte[] bytes, int offset) {
+        return ((bytes[offset] & 0xFF) << 24)
+                | ((bytes[offset + 1] & 0xFF) << 16)
+                | ((bytes[offset + 2] & 0xFF) << 8)
+                | (bytes[offset + 3] & 0xFF);
+    }
+
+    private static void writeIntBigEndian(byte[] bytes, int offset, int value) {
+        bytes[offset] = (byte) (value >>> 24);
+        bytes[offset + 1] = (byte) (value >>> 16);
+        bytes[offset + 2] = (byte) (value >>> 8);
+        bytes[offset + 3] = (byte) value;
     }
 
     private static byte[] chunkAad(String aadFilename, long chunkIndex, boolean isFinal) {
@@ -286,23 +323,35 @@ public final class BackupArchiveCipher {
                 .getBytes(StandardCharsets.UTF_8);
     }
 
-    private static byte[] encryptChunk(SecretKeySpec key, byte[] iv, byte[] aad, byte[] plain, int plainLen) {
+    private static int encryptChunk(
+            Cipher aes,
+            SecretKeySpec key,
+            byte[] iv,
+            byte[] aad,
+            byte[] plain,
+            int plainLen,
+            byte[] cipherOut) {
         try {
-            Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
             aes.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             aes.updateAAD(aad);
-            return aes.doFinal(plain, 0, plainLen);
+            return aes.doFinal(plain, 0, plainLen, cipherOut, 0);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("BACKUP_ENCRYPTION_FAILED", e);
         }
     }
 
-    private static byte[] decryptChunk(SecretKeySpec key, byte[] iv, byte[] aad, byte[] ct) {
+    private static int decryptChunk(
+            Cipher aes,
+            SecretKeySpec key,
+            byte[] iv,
+            byte[] aad,
+            byte[] ct,
+            int ctLen,
+            byte[] plainOut) {
         try {
-            Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
             aes.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             aes.updateAAD(aad);
-            return aes.doFinal(ct);
+            return aes.doFinal(ct, 0, ctLen, plainOut, 0);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(FAILURE_CODE, e);
         }

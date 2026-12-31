@@ -49,34 +49,40 @@ public final class S3ObjectKeyGuard {
         return requireNonEmptySuffix(objectKey, ownPrefix);
     }
 
-    /** 对原始对象键执行字符白名单与路径段安全校验。 */
+    /** 对原始对象键执行字符白名单与路径段安全校验（单遍零分配扫描，无正则 split）。 */
     public static void validateRawKey(String key) {
         if (key == null || key.isBlank() || key.length() > MAX_KEY_LENGTH) {
             throw new IllegalArgumentException("对象键不能为空或超出长度限制");
         }
-        if (key.startsWith("/") || key.endsWith("/") || key.contains("//")) {
+        int len = key.length();
+        if (key.charAt(0) == '/' || key.charAt(len - 1) == '/') {
             throw new IllegalArgumentException("对象键禁止前导、尾随或连续斜杠");
         }
-        for (int i = 0; i < key.length(); i++) {
+        int segmentStart = 0;
+        char prev = 0;
+        for (int i = 0; i < len; i++) {
             char ch = key.charAt(i);
             if (!isAllowedKeyChar(ch)) {
                 throw new IllegalArgumentException("对象键包含非法字符或路径穿越编码");
             }
+            if (ch == '/') {
+                if (prev == '/') {
+                    throw new IllegalArgumentException("对象键禁止前导、尾随或连续斜杠");
+                }
+                validateSegmentRange(key, segmentStart, i);
+                segmentStart = i + 1;
+            } else if (ch == '.' && prev == '.') {
+                throw new IllegalArgumentException("对象键包含非法路径穿越段");
+            }
+            prev = ch;
         }
-        for (String segment : key.split("/", -1)) {
-            validateSegment(segment);
-        }
+        validateSegmentRange(key, segmentStart, len);
     }
 
-    private static void validateSegment(String segment) {
-        if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment) || segment.contains("..")) {
+    private static void validateSegmentRange(String key, int start, int end) {
+        int segLen = end - start;
+        if (segLen <= 0 || (segLen == 1 && key.charAt(start) == '.')) {
             throw new IllegalArgumentException("对象键包含非法路径穿越段");
-        }
-        for (int i = 0; i < segment.length(); i++) {
-            char ch = segment.charAt(i);
-            if (ch == '/' || !isAllowedKeyChar(ch)) {
-                throw new IllegalArgumentException("对象键分段包含非法字符");
-            }
         }
     }
 

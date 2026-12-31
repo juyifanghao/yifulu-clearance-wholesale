@@ -5,6 +5,8 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,9 +21,11 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -29,6 +33,7 @@ import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
 import software.amazon.awssdk.core.signer.Presigner;
 import software.amazon.awssdk.core.signer.Signer;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.core.sync.ResponseTransformer;
 import software.amazon.awssdk.http.SdkHttpFullRequest;
 import software.amazon.awssdk.http.auth.aws.signer.AwsV4FamilyHttpSigner;
 import software.amazon.awssdk.http.auth.aws.signer.AwsV4HttpSigner;
@@ -40,6 +45,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.GetUrlRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
@@ -57,6 +63,10 @@ import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequ
 public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, AutoCloseable {
 
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
+    public static final Duration DEFAULT_HEALTH_CACHE_TTL = Duration.ofSeconds(3);
+    private static final int STREAM_READ_BUFFER_BYTES = 16 * 1024;
+
+    private record CachedHealth(boolean healthy, Instant expiresAt) {}
 
     private final S3StorageConfig config;
     private final S3Client s3Client;
@@ -64,7 +74,10 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
     private final boolean ownsHealthProbeClient;
     private final S3Presigner s3Presigner;
     private final Clock clock;
+    private final Duration healthCacheTtl;
     private final ExecutorService healthProbeExecutor;
+    private final AtomicReference<CompletableFuture<Boolean>> inFlightHealthProbe = new AtomicReference<>();
+    private volatile CachedHealth cachedHealth;
     private volatile boolean closed;
 
     /** 使用官方 AWS SDK v2 客户端与系统 UTC 时钟构造适配器。 */
@@ -72,7 +85,7 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
         this(config, Clock.systemUTC());
     }
 
-    /** 使用官方 AWS SDK v2 客户端与自定义时钟构造适配器（便于确定性测试）。 */
+    /** 使用官方 AWS SDK v2 客户端与自定义时钟构造适配器（默认仅启用 Singleflight，适配器级 TTL 为 {@link Duration#ZERO}）。 */
     public S3ObjectStorageAdapter(S3StorageConfig config, Clock clock) {
         this(
                 Objects.requireNonNull(config, "config"),
@@ -80,16 +93,27 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
                 defaultHealthProbeClient(config),
                 true,
                 defaultS3Presigner(config),
-                Objects.requireNonNull(clock, "clock"));
+                Objects.requireNonNull(clock, "clock"),
+                Duration.ZERO);
     }
 
-    /** 完整依赖注入构造器。 */
+    /** 完整依赖注入构造器（默认仅启用并发 Singleflight，适配器级 TTL 为 {@link Duration#ZERO}，由上层监控单点缓存）。 */
     public S3ObjectStorageAdapter(
             S3StorageConfig config,
             S3Client s3Client,
             S3Presigner s3Presigner,
             Clock clock) {
-        this(config, s3Client, s3Client, false, s3Presigner, clock);
+        this(config, s3Client, s3Client, false, s3Presigner, clock, Duration.ZERO);
+    }
+
+    /** 完整依赖注入构造器（允许自定义健康探测缓存 TTL，传 {@link Duration#ZERO} 可禁用缓存）。 */
+    public S3ObjectStorageAdapter(
+            S3StorageConfig config,
+            S3Client s3Client,
+            S3Presigner s3Presigner,
+            Clock clock,
+            Duration healthCacheTtl) {
+        this(config, s3Client, s3Client, false, s3Presigner, clock, healthCacheTtl);
     }
 
     private S3ObjectStorageAdapter(
@@ -98,13 +122,19 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
             S3Client healthProbeClient,
             boolean ownsHealthProbeClient,
             S3Presigner s3Presigner,
-            Clock clock) {
+            Clock clock,
+            Duration healthCacheTtl) {
         this.config = Objects.requireNonNull(config, "config");
         this.s3Client = Objects.requireNonNull(s3Client, "s3Client");
         this.healthProbeClient = Objects.requireNonNull(healthProbeClient, "healthProbeClient");
         this.ownsHealthProbeClient = ownsHealthProbeClient;
         this.s3Presigner = Objects.requireNonNull(s3Presigner, "s3Presigner");
         this.clock = Objects.requireNonNull(clock, "clock");
+        Objects.requireNonNull(healthCacheTtl, "healthCacheTtl");
+        if (healthCacheTtl.isNegative()) {
+            throw new IllegalArgumentException("healthCacheTtl must not be negative");
+        }
+        this.healthCacheTtl = healthCacheTtl;
         this.healthProbeExecutor = newHealthProbeExecutor();
     }
 
@@ -262,9 +292,16 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
                 .bucket(bucketFor(visibility))
                 .key(validatedKey)
                 .build();
-        byte[] body;
-        try {
-            body = s3Client.getObjectAsBytes(request).asByteArray();
+        long maxBytes = config.maxObjectBytes();
+        try (ResponseInputStream<GetObjectResponse> stream = s3Client.getObject(request,
+                ResponseTransformer.toInputStream())) {
+            GetObjectResponse metadata = stream.response();
+            Long contentLength = metadata != null ? metadata.contentLength() : null;
+            if (contentLength != null && contentLength > maxBytes) {
+                stream.abort();
+                throw new BusinessException(OperationsErrorCode.FILE_SIZE_LIMIT);
+            }
+            return readBoundedStream(stream, contentLength, maxBytes);
         } catch (NoSuchKeyException e) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         } catch (S3Exception e) {
@@ -277,9 +314,31 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
             throw new IllegalStateException("S3 GET 对象失败，HTTP 状态码: " + e.statusCode(), e);
         } catch (SdkException e) {
             throw new IllegalStateException("S3 GET 通信失败: " + e.getClass().getSimpleName(), e);
+        } catch (IOException e) {
+            throw new IllegalStateException("S3 GET 读取响应流失败", e);
         }
-        BusinessException.require(body.length <= config.maxObjectBytes(), OperationsErrorCode.FILE_SIZE_LIMIT);
-        return body;
+    }
+
+    private static byte[] readBoundedStream(
+            ResponseInputStream<GetObjectResponse> stream,
+            Long contentLength,
+            long maxBytes) throws IOException {
+        int initialCapacity = contentLength != null && contentLength > 0
+                ? (int) Math.min(contentLength, 64 * 1024L)
+                : 1024;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(initialCapacity);
+        byte[] buffer = new byte[STREAM_READ_BUFFER_BYTES];
+        long totalRead = 0L;
+        int read;
+        while ((read = stream.read(buffer)) != -1) {
+            totalRead += read;
+            if (totalRead > maxBytes) {
+                stream.abort();
+                throw new BusinessException(OperationsErrorCode.FILE_SIZE_LIMIT);
+            }
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
     }
 
     @Override
@@ -354,6 +413,66 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
         if (closed) {
             return false;
         }
+        if (!healthCacheTtl.isZero()) {
+            CachedHealth cached = cachedHealth;
+            if (cached != null && clock.instant().isBefore(cached.expiresAt())) {
+                return cached.healthy();
+            }
+        }
+        CompletableFuture<Boolean> existing = inFlightHealthProbe.get();
+        CompletableFuture<Boolean> future;
+        boolean leader = false;
+        if (existing != null) {
+            future = existing;
+        } else {
+            CompletableFuture<Boolean> candidate = new CompletableFuture<>();
+            if (inFlightHealthProbe.compareAndSet(null, candidate)) {
+                future = candidate;
+                leader = true;
+            } else {
+                future = inFlightHealthProbe.get();
+            }
+        }
+        if (leader) {
+            try {
+                boolean result = executeHealthProbe();
+                if (!healthCacheTtl.isZero() && !closed) {
+                    cachedHealth = new CachedHealth(result, clock.instant().plus(healthCacheTtl));
+                }
+                future.complete(result);
+                return result;
+            } catch (Throwable ex) {
+                future.complete(false);
+                if (ex instanceof Error err) {
+                    throw err;
+                }
+                return false;
+            } finally {
+                inFlightHealthProbe.compareAndSet(future, null);
+            }
+        }
+        if (future == null) {
+            CachedHealth refreshed = cachedHealth;
+            if (!healthCacheTtl.isZero() && refreshed != null && clock.instant().isBefore(refreshed.expiresAt())) {
+                return refreshed.healthy();
+            }
+            return executeHealthProbe();
+        }
+        long waitTimeoutMs = Math.max(1L, config.healthProbeTimeout().plusMillis(500).toMillis());
+        try {
+            return !closed && Boolean.TRUE.equals(future.get(waitTimeoutMs, TimeUnit.MILLISECONDS));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (TimeoutException | ExecutionException | RuntimeException ex) {
+            return false;
+        }
+    }
+
+    private boolean executeHealthProbe() {
+        if (closed) {
+            return false;
+        }
         if (config.publicBucket().equals(config.privateBucket())) {
             return probeBucket(StorageVisibility.PUBLIC_MEDIA);
         }
@@ -388,6 +507,7 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Au
     @Override
     public void close() {
         closed = true;
+        cachedHealth = null;
         healthProbeExecutor.shutdownNow();
         try {
             s3Presigner.close();
