@@ -95,11 +95,11 @@ class ExplainFixtureStatementParityTest {
         assertEquals(108, explainableStatements(fulfillmentFactory).size(),
                 "Fulfillment/AfterSales/Invoice mappers must have exactly 108 explainable SQLs");
 
-        // 7) Operations & Reconciliation Mappers (27 explainable statements after SchedulerLeaseMapper merge)
+        // 7) Operations & Reconciliation Mappers (28 explainable statements after EvidenceMapper.selectByIds)
         SqlSessionFactory opsFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                 stubDs, OperationsMyBatisMappers.allMappers());
-        assertEquals(27, explainableStatements(opsFactory).size(),
-                "Operations mappers must have exactly 27 explainable SQLs");
+        assertEquals(28, explainableStatements(opsFactory).size(),
+                "Operations mappers must have exactly 28 explainable SQLs");
     }
 
     private static void assertBuyerDashboardSqlForcesOwnerIndexes(

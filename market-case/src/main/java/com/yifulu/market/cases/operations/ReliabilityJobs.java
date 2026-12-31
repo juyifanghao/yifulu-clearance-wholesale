@@ -12,7 +12,10 @@ import com.yifulu.market.cases.shared.JobProgress;
 import com.yifulu.market.cases.shared.LeaseLostException;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -129,11 +132,7 @@ public class ReliabilityJobs {
         return changed.get();
     }
 
-    private record DueBatch(List<String> ids, Instant lastTime) {
-        String tailId() {
-            return ids.get(ids.size() - 1);
-        }
-    }
+    private record DueBatch(List<String> actionableIds, int fetchedCount, String tailId, Instant lastTime) {}
 
     private void expireOrdersInState(TradeOrderState targetState, AtomicInteger changed) {
         Set<String> seen = new HashSet<>();
@@ -143,18 +142,43 @@ public class ReliabilityJobs {
             Instant cTime = afterTime;
             String cId = afterId;
             var batch = runtime.uow().readOnly(tx -> {
-                var due = tx.findDueTradeOrderIds(targetState.name(), runtime.now(), cTime, cId, DUE_BATCH_SIZE);
-                return new DueBatch(due, due.size() < DUE_BATCH_SIZE
+                Instant now = runtime.now();
+                var due = tx.findDueTradeOrderIds(targetState.name(), now, cTime, cId, DUE_BATCH_SIZE);
+                if (due.isEmpty()) {
+                    return new DueBatch(List.of(), 0, null, null);
+                }
+                var ordersById = tx.findAll(TradeOrder.class, due);
+                var payIds = due.stream().map(id -> "pay_" + id).toList();
+                var paymentsById = tx.findAll(PaymentOrder.class, payIds);
+                var actionable = new ArrayList<String>(due.size());
+                for (String id : due) {
+                    var order = ordersById.get(id);
+                    if (order == null || order.stateEnum() != targetState || !now.isAfter(order.expiresAt())) {
+                        continue;
+                    }
+                    var payment = paymentsById.get("pay_" + id);
+                    if (payment != null && !payment.isClosed()) {
+                        if (!payment.isPending()) {
+                            continue;
+                        }
+                        if (targetState == TradeOrderState.CLOSING && !canAutoClosePendingPayment(tx, payment)) {
+                            continue;
+                        }
+                    }
+                    actionable.add(id);
+                }
+                String tailId = due.get(due.size() - 1);
+                Instant lastTime = due.size() < DUE_BATCH_SIZE
                         ? null
-                        : tx.find(TradeOrder.class, due.get(due.size() - 1)).map(TradeOrder::expiresAt).orElse(null));
+                        : ordersById.containsKey(tailId) ? ordersById.get(tailId).expiresAt() : null;
+                return new DueBatch(actionable, due.size(), tailId, lastTime);
             });
-            var ids = batch.ids();
             JobProgress.advanced();
-            if (ids.isEmpty()) {
+            if (batch.fetchedCount() == 0) {
                 break;
             }
             int progressed = 0;
-            for (String id : ids) {
+            for (String id : batch.actionableIds()) {
                 if (!seen.add(id)) {
                     continue;
                 }
@@ -164,7 +188,7 @@ public class ReliabilityJobs {
                     progressed++;
                 }
             }
-            if (ids.size() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
+            if (batch.fetchedCount() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
                 break;
             }
             if (batch.lastTime() != null) {
@@ -213,12 +237,13 @@ public class ReliabilityJobs {
         return false;
     }
 
-    private boolean canAutoClosePendingPayment(Repository tx, PaymentOrder payment) {
+    private boolean canAutoClosePendingPayment(ReadRepository tx, PaymentOrder payment) {
         if (payment.isTest() && !runtime.settings().liveMode()) {
             return true;
         }
         return payment.isBank() && !payments.hasSubmittedVoucher(tx, payment);
     }
+
     private int expireAfterSales(AfterSalesState targetState) {
         int transitioned = 0;
         Set<String> seen = new HashSet<>();
@@ -228,19 +253,33 @@ public class ReliabilityJobs {
             Instant cTime = afterTime;
             String cId = afterId;
             var batch = runtime.uow().readOnly(tx -> {
-                var due = tx.findDueAfterSalesCaseIds(targetState.name(), runtime.now(), cTime, cId, DUE_BATCH_SIZE);
-                return new DueBatch(due, due.size() < DUE_BATCH_SIZE
+                Instant now = runtime.now();
+                var due = tx.findDueAfterSalesCaseIds(targetState.name(), now, cTime, cId, DUE_BATCH_SIZE);
+                if (due.isEmpty()) {
+                    return new DueBatch(List.of(), 0, null, null);
+                }
+                var casesById = tx.findAll(AfterSalesCase.class, due);
+                var actionable = new ArrayList<String>(due.size());
+                for (String id : due) {
+                    var afterSalesCase = casesById.get(id);
+                    if (afterSalesCase != null
+                            && afterSalesCase.stateEnum() == targetState
+                            && afterSalesCase.windowExpired(now)) {
+                        actionable.add(id);
+                    }
+                }
+                String tailId = due.get(due.size() - 1);
+                Instant lastTime = due.size() < DUE_BATCH_SIZE
                         ? null
-                        : tx.find(AfterSalesCase.class, due.get(due.size() - 1))
-                                .map(AfterSalesCase::reviewDeadline).orElse(null));
+                        : casesById.containsKey(tailId) ? casesById.get(tailId).reviewDeadline() : null;
+                return new DueBatch(actionable, due.size(), tailId, lastTime);
             });
-            var ids = batch.ids();
             JobProgress.advanced();
-            if (ids.isEmpty()) {
+            if (batch.fetchedCount() == 0) {
                 break;
             }
             int progressed = 0;
-            for (String id : ids) {
+            for (String id : batch.actionableIds()) {
                 if (!seen.add(id)) {
                     continue;
                 }
@@ -250,7 +289,7 @@ public class ReliabilityJobs {
                     progressed++;
                 }
             }
-            if (ids.size() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
+            if (batch.fetchedCount() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
                 break;
             }
             if (batch.lastTime() != null) {
@@ -319,30 +358,73 @@ public class ReliabilityJobs {
         return true;
     }
 
+    private static boolean isOrderActionableForShipmentTimeout(
+            ReadRepository tx, TradeOrder order, Map<String, Boolean> openAfterSalesCache) {
+        if (order == null
+                || order.stateEnum() != TradeOrderState.ACTIVE
+                || !order.isPaid()
+                || order.refundBudget().held() > 0
+                || !order.refundBudget().pendingAttribution().isEmpty()) {
+            return false;
+        }
+        return !openAfterSalesCache.computeIfAbsent(
+                order.id(), ignored -> !AfterSalesCases.listOpenCasesForOrder(tx, order).isEmpty());
+    }
+
     private int autoConfirmExpressShipments(ShipmentState targetState) {
         int confirmed = 0;
         Set<String> seen = new HashSet<>();
         Instant afterTime = null;
         String afterId = null;
         for (int round = 0; round < MAX_BATCH_ROUNDS; round++) {
-            Instant shippedBefore = runtime.now().minus(expressAutoConfirmAfter);
+            Instant now = runtime.now();
+            Instant shippedBefore = now.minus(expressAutoConfirmAfter);
             Instant cTime = afterTime;
             String cId = afterId;
             var batch = runtime.uow().readOnly(tx -> {
                 var due = tx.findDueExpressAutoConfirmShipmentIds(
                         targetState.name(), shippedBefore, cTime, cId, DUE_BATCH_SIZE);
-                return new DueBatch(due, due.size() < DUE_BATCH_SIZE
+                if (due.isEmpty()) {
+                    return new DueBatch(List.of(), 0, null, null);
+                }
+                var shipmentsById = tx.findAll(Shipment.class, due);
+                var orderIds = shipmentsById.values().stream()
+                        .map(Shipment::orderId)
+                        .filter(id -> id != null && !id.isBlank())
+                        .distinct()
+                        .toList();
+                var ordersById = orderIds.isEmpty()
+                        ? Map.<String, TradeOrder>of()
+                        : tx.findAll(TradeOrder.class, orderIds);
+                var openAfterSalesCache = new HashMap<String, Boolean>();
+                var actionable = new ArrayList<String>(due.size());
+                for (String id : due) {
+                    var shipment = shipmentsById.get(id);
+                    if (shipment == null || shipment.stateEnum() != targetState) {
+                        continue;
+                    }
+                    var order = ordersById.get(shipment.orderId());
+                    if (!isOrderActionableForShipmentTimeout(tx, order, openAfterSalesCache)) {
+                        continue;
+                    }
+                    if (!shipment.autoConfirmReceiptDue(now, order.createdAt(), expressAutoConfirmAfter)) {
+                        continue;
+                    }
+                    actionable.add(id);
+                }
+                String tailId = due.get(due.size() - 1);
+                var tailShipment = shipmentsById.get(tailId);
+                Instant lastTime = due.size() < DUE_BATCH_SIZE || tailShipment == null
                         ? null
-                        : tx.find(Shipment.class, due.get(due.size() - 1))
-                                .map(s -> s.shippedAt() == null ? Instant.EPOCH : s.shippedAt()).orElse(null));
+                        : tailShipment.shippedAt() == null ? Instant.EPOCH : tailShipment.shippedAt();
+                return new DueBatch(actionable, due.size(), tailId, lastTime);
             });
-            var ids = batch.ids();
             JobProgress.advanced();
-            if (ids.isEmpty()) {
+            if (batch.fetchedCount() == 0) {
                 break;
             }
             int progressed = 0;
-            for (String id : ids) {
+            for (String id : batch.actionableIds()) {
                 if (!seen.add(id)) {
                     continue;
                 }
@@ -352,7 +434,7 @@ public class ReliabilityJobs {
                     progressed++;
                 }
             }
-            if (ids.size() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
+            if (batch.fetchedCount() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
                 break;
             }
             if (batch.lastTime() != null) {
@@ -405,18 +487,48 @@ public class ReliabilityJobs {
             Instant cTime = afterTime;
             String cId = afterId;
             var batch = runtime.uow().readOnly(tx -> {
-                var due = tx.findDueReadyPickupShipmentIds(runtime.now(), cTime, cId, DUE_BATCH_SIZE);
-                return new DueBatch(due, due.size() < DUE_BATCH_SIZE
+                Instant now = runtime.now();
+                var due = tx.findDueReadyPickupShipmentIds(now, cTime, cId, DUE_BATCH_SIZE);
+                if (due.isEmpty()) {
+                    return new DueBatch(List.of(), 0, null, null);
+                }
+                var shipmentsById = tx.findAll(Shipment.class, due);
+                var orderIds = shipmentsById.values().stream()
+                        .map(Shipment::orderId)
+                        .filter(id -> id != null && !id.isBlank())
+                        .distinct()
+                        .toList();
+                var ordersById = orderIds.isEmpty()
+                        ? Map.<String, TradeOrder>of()
+                        : tx.findAll(TradeOrder.class, orderIds);
+                var openAfterSalesCache = new HashMap<String, Boolean>();
+                var actionable = new ArrayList<String>(due.size());
+                for (String id : due) {
+                    var shipment = shipmentsById.get(id);
+                    if (shipment == null
+                            || shipment.stateEnum() != ShipmentState.READY
+                            || !shipment.pickupExpired(now)) {
+                        continue;
+                    }
+                    var order = ordersById.get(shipment.orderId());
+                    if (!isOrderActionableForShipmentTimeout(tx, order, openAfterSalesCache)) {
+                        continue;
+                    }
+                    actionable.add(id);
+                }
+                String tailId = due.get(due.size() - 1);
+                var tailShipment = shipmentsById.get(tailId);
+                Instant lastTime = due.size() < DUE_BATCH_SIZE || tailShipment == null
                         ? null
-                        : tx.find(Shipment.class, due.get(due.size() - 1)).map(Shipment::pickupExpiresAt).orElse(null));
+                        : tailShipment.pickupExpiresAt();
+                return new DueBatch(actionable, due.size(), tailId, lastTime);
             });
-            var ids = batch.ids();
             JobProgress.advanced();
-            if (ids.isEmpty()) {
+            if (batch.fetchedCount() == 0) {
                 break;
             }
             int progressed = 0;
-            for (String id : ids) {
+            for (String id : batch.actionableIds()) {
                 if (!seen.add(id)) {
                     continue;
                 }
@@ -426,7 +538,7 @@ public class ReliabilityJobs {
                     progressed++;
                 }
             }
-            if (ids.size() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
+            if (batch.fetchedCount() < DUE_BATCH_SIZE || (batch.lastTime() == null && progressed == 0)) {
                 break;
             }
             if (batch.lastTime() != null) {

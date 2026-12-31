@@ -101,13 +101,14 @@ public class AccessPolicy {
 
     public Merchant merchant(ReadRepository tx, Actor actor, String id, String permission) {
         var merchant = tx.get(Merchant.class, id);
-        require(hasMerchantPermission(tx, actor, id, permission), CommonErrorCode.FORBIDDEN);
+        require(merchantPermissionsFor(tx, actor, merchant).contains(permission), CommonErrorCode.FORBIDDEN);
         return merchant;
     }
 
     public Merchant merchantAny(ReadRepository tx, Actor actor, String id, Set<String> permissions) {
         var merchant = tx.get(Merchant.class, id);
-        require(hasMerchantAny(tx, actor, id, permissions), CommonErrorCode.FORBIDDEN);
+        var granted = merchantPermissionsFor(tx, actor, merchant);
+        require(permissions.stream().anyMatch(granted::contains), CommonErrorCode.FORBIDDEN);
         return merchant;
     }
 
@@ -123,11 +124,20 @@ public class AccessPolicy {
     public Set<String> merchantPermissions(ReadRepository tx, Actor actor, String id) {
         user(tx, actor);
         var merchant = tx.get(Merchant.class, id);
+        return merchantPermissionsWithoutUserCheck(actor, merchant);
+    }
+
+    private Set<String> merchantPermissionsFor(ReadRepository tx, Actor actor, Merchant merchant) {
+        user(tx, actor);
+        return merchantPermissionsWithoutUserCheck(actor, merchant);
+    }
+
+    private Set<String> merchantPermissionsWithoutUserCheck(Actor actor, Merchant merchant) {
         var result = new TreeSet<String>();
         if (merchant.ownerId().equals(actor.userId())) {
             result.addAll(PermissionCatalog.merchantAll());
         }
-        result.addAll(resolvePermissions(actor.userId(), RoleScopeType.MERCHANT, id));
+        result.addAll(resolvePermissions(actor.userId(), RoleScopeType.MERCHANT, merchant.id()));
         return Collections.unmodifiableSet(result);
     }
 
@@ -184,7 +194,7 @@ public class AccessPolicy {
             var page = tx.query(Merchant.class, new Repository.Query(null, null, null, cursor, 100));
             for (var merchant : page) {
                 boolean owner = merchant.ownerId().equals(actor.userId());
-                var roles = merchantRoles(tx, actor, merchant.id());
+                var roles = resolveRoleCodes(actor.userId(), RoleScopeType.MERCHANT, merchant.id());
                 if (owner || !roles.isEmpty()) {
                     scopes.put(merchant.id(), new MerchantScope(
                             merchant.id(),
@@ -193,7 +203,7 @@ public class AccessPolicy {
                             merchant.sellerType(),
                             owner,
                             roles,
-                            merchantPermissions(tx, actor, merchant.id()),
+                            merchantPermissionsWithoutUserCheck(actor, merchant),
                             0L));
                 }
             }
@@ -215,14 +225,14 @@ public class AccessPolicy {
             }
             supCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (supCursor != null);
-        Set<String> platformRoleSet = platformRoles(tx, actor);
+        Set<String> platformRoleSet = resolveRoleCodes(user.id(), RoleScopeType.PLATFORM, "");
         return new AccessContext(
                 user.id(),
                 user.login(),
                 user.phone(),
                 platformRoleSet.contains(PermissionCatalog.ROLE_ADMIN),
                 platformRoleSet,
-                platformPermissions(tx, actor),
+                resolvePermissions(user.id(), RoleScopeType.PLATFORM, ""),
                 0L,
                 scopes,
                 supplierScopes);

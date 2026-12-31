@@ -16,6 +16,8 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
 import com.yifulu.market.domain.identity.model.valobj.UserRoleBinding;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -54,6 +56,9 @@ public final class ResourceListEnricher {
             PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST);
     private static final Set<String> MERCHANT_CLEARANCE_LOCK_FLAG_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT);
+    private static final Set<String> MERCHANT_ORDER_READ_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
+            PermissionCatalog.MERCHANT_PICKUP_VERIFY);
 
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
@@ -128,7 +133,9 @@ public final class ResourceListEnricher {
         var wholesaleIds = new ArrayList<String>();
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
-        boolean isAdmin = authorization.platformRoles(tx, actor).contains("ADMIN");
+        AccessContext accessContext = authorization.accessContext(tx, actor);
+        boolean isAdmin = accessContext.admin()
+                || accessContext.platformRoles().contains(PermissionCatalog.ROLE_ADMIN);
         var invPermByMerchant = new HashMap<String, Boolean>();
         var clearanceLockPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
@@ -144,13 +151,13 @@ public final class ResourceListEnricher {
             boolean canReadInv = invPermByMerchant.computeIfAbsent(
                     listing.merchantId(),
                     merchantId -> isAdmin
-                            || authorization.hasMerchantAny(tx, actor, merchantId, MERCHANT_INVENTORY_PERMISSIONS));
+                            || hasAnyMerchantPermission(accessContext, merchantId, MERCHANT_INVENTORY_PERMISSIONS));
             boolean canReadClearanceLockFlags = listing.sceneEnum() == MarketScene.CLEARANCE
                     && (canReadInv
                             || clearanceLockPermByMerchant.computeIfAbsent(
                                     listing.merchantId(),
-                                    merchantId -> authorization.hasMerchantAny(
-                                            tx, actor, merchantId, MERCHANT_CLEARANCE_LOCK_FLAG_PERMISSIONS)));
+                                    merchantId -> hasAnyMerchantPermission(
+                                            accessContext, merchantId, MERCHANT_CLEARANCE_LOCK_FLAG_PERMISSIONS)));
             if (canReadInv || canReadClearanceLockFlags) {
                 allowedStockIds.add(listing.stockId());
             }
@@ -168,6 +175,15 @@ public final class ResourceListEnricher {
         var storefronts = tx.findAll(Storefront.class, merchantIds);
         return new ListingEnrichmentBatch(
                 listings, offers, lots, inventories, merchants, storefronts, invPermByMerchant);
+    }
+
+    private static boolean hasAnyMerchantPermission(
+            AccessContext accessContext, String merchantId, Set<String> permissions) {
+        MerchantScope scope = accessContext.merchants().get(merchantId);
+        if (scope == null) {
+            return false;
+        }
+        return permissions.stream().anyMatch(scope::allows);
     }
 
     private Object enrichListingRow(Listing listing, ListingEnrichmentBatch batch, Instant now) {
@@ -677,9 +693,13 @@ public final class ResourceListEnricher {
         var storefronts = buyerScope && !merchantIds.isEmpty()
                 ? tx.findAll(Storefront.class, merchantIds)
                 : Map.<String, Storefront>of();
+        AccessContext accessContext = authorization.accessContext(tx, actor);
+        boolean platformCanSeeCost = accessContext.admin()
+                || accessContext.platformRoles().contains(PermissionCatalog.ROLE_ADMIN)
+                || accessContext.platformPermissions().contains(PermissionCatalog.PLATFORM_RECONCILIATION_READ);
+        boolean platformOrderOps = accessContext.platformPermissions().contains(PermissionCatalog.PLATFORM_ORDER_READ)
+                || accessContext.platformPermissions().contains(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
-        Boolean platformCanSeeCost = null;
-        Boolean platformOrderOps = null;
         var enriched = new ArrayList<Object>(cases.size());
         for (var afterSales : cases) {
             var row = recordToMap(afterSales);
@@ -688,12 +708,9 @@ public final class ResourceListEnricher {
             if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(
                         order.merchantId(),
-                        merchantId -> maskingPolicy.isMerchantOrderReader(tx, actor, merchantId));
+                        merchantId -> hasAnyMerchantPermission(
+                                accessContext, merchantId, MERCHANT_ORDER_READ_PERMISSIONS));
                 if (!merchantReader && !order.ownerId().equals(actor.userId())) {
-                    if (platformCanSeeCost == null) {
-                        platformCanSeeCost = maskingPolicy.isPlatformAdminOrReconciler(tx, actor);
-                        platformOrderOps = maskingPolicy.canReadOrderOperations(tx, actor);
-                    }
                     visibleOrder = maskingPolicy.maskOrderForAfterSales(
                             order, actor, false, platformCanSeeCost, platformOrderOps);
                 } else {

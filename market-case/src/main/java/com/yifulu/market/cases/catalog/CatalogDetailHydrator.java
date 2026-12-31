@@ -20,6 +20,7 @@ import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.valobj.FreightMode;
@@ -329,10 +330,15 @@ public final class CatalogDetailHydrator {
         require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
         validation.requireSellerTypeAllowed(merchant.sellerType());
         CatalogItemView hydrated = clearanceScene
-                ? publicView(tx, (ClearanceLot) target)
-                : publicView(tx, (WholesaleOffer) target);
+                ? publicViewWithMerchant(tx, (ClearanceLot) target, merchant)
+                : publicViewWithMerchant(tx, (WholesaleOffer) target, merchant);
         require(hydrated != null, CommonErrorCode.NOT_FOUND);
-        List<CatalogQueryService.PickupPointView> pickupPoints = enabledPickupPoints(tx, target.merchantId());
+        boolean supportsPickup = clearanceScene
+                ? ((ClearanceLot) target).deliveryMethods().contains(DeliveryMethod.PICKUP)
+                : ((WholesaleOffer) target).deliveryMethods().contains(DeliveryMethod.PICKUP);
+        List<CatalogQueryService.PickupPointView> pickupPoints = supportsPickup
+                ? enabledPickupPoints(tx, target.merchantId())
+                : List.of();
         if (hydrated instanceof CatalogItemView.WholesaleView wholesale) {
             return wholesale.withDetailAttachments(
                     pickupPoints, hydrateSiblingSkus(tx, (WholesaleOffer) target, merchant));
@@ -374,8 +380,16 @@ public final class CatalogDetailHydrator {
                 || !runtime.settings().isSceneEnabled(MarketScene.CLEARANCE.name())) {
             return null;
         }
-        var stock = tx.get(InventoryItem.class, lot.stockId());
         var merchant = tx.get(Merchant.class, lot.merchantId());
+        return publicViewWithMerchant(tx, lot, merchant);
+    }
+
+    private CatalogItemView publicViewWithMerchant(ReadRepository tx, ClearanceLot lot, Merchant merchant) {
+        if (lot.reviewState() != ListingState.PUBLISHED
+                || !runtime.settings().isSceneEnabled(MarketScene.CLEARANCE.name())) {
+            return null;
+        }
+        var stock = tx.get(InventoryItem.class, lot.stockId());
         if (!isMerchantPubliclyVisible(merchant)) {
             return null;
         }
@@ -398,8 +412,16 @@ public final class CatalogDetailHydrator {
                 || !runtime.settings().isSceneEnabled(MarketScene.WHOLESALE.name())) {
             return null;
         }
-        var stock = tx.get(InventoryItem.class, offer.stockId());
         var merchant = tx.get(Merchant.class, offer.merchantId());
+        return publicViewWithMerchant(tx, offer, merchant);
+    }
+
+    private CatalogItemView publicViewWithMerchant(ReadRepository tx, WholesaleOffer offer, Merchant merchant) {
+        if (offer.reviewState() != ListingState.PUBLISHED
+                || !runtime.settings().isSceneEnabled(MarketScene.WHOLESALE.name())) {
+            return null;
+        }
+        var stock = tx.get(InventoryItem.class, offer.stockId());
         if (!isMerchantPubliclyVisible(merchant)) {
             return null;
         }
@@ -546,6 +568,20 @@ public final class CatalogDetailHydrator {
         return tx.find(Supplier.class, supplierId)
                 .map(supplier -> supplier.merchantId().equals(merchantId) && supplier.active())
                 .orElse(false);
+    }
+
+    private static boolean dropshipSupplierActive(
+            Map<String, Supplier> prefetchedSuppliers,
+            String merchantId,
+            FulfillmentMode fulfillmentMode,
+            String supplierId) {
+        if (fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP) {
+            return true;
+        }
+        Supplier supplier = (prefetchedSuppliers == null || supplierId == null)
+                ? null
+                : prefetchedSuppliers.get(supplierId);
+        return supplier != null && supplier.merchantId().equals(merchantId) && supplier.active();
     }
 
     private static FreightPolicy resolvePublicFreightPolicy(
@@ -704,16 +740,28 @@ public final class CatalogDetailHydrator {
             CatalogReadRepository tx, WholesaleOffer currentOffer, Merchant merchant) {
         List<String> siblingIds = loadSiblingIds(tx, currentOffer.merchantId(), currentOffer.spuId());
         var offers = tx.findAll(WholesaleOffer.class, siblingIds);
-        var stockIds = offers.values().stream().map(WholesaleOffer::stockId).distinct().toList();
+        var stockIds = new LinkedHashSet<String>();
+        var mixedGroupIds = new LinkedHashSet<String>();
+        var categoryCodes = new LinkedHashSet<String>();
+        var supplierIds = new LinkedHashSet<String>();
+        for (WholesaleOffer offer : offers.values()) {
+            stockIds.add(offer.stockId());
+            if (!offer.mixedGroupId().isBlank()) {
+                mixedGroupIds.add(offer.mixedGroupId());
+            }
+            addStrippedIfPresent(categoryCodes, offer.category());
+            if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !offer.supplierId().isBlank()) {
+                supplierIds.add(offer.supplierId());
+            }
+        }
         var stocks = stockIds.isEmpty() ? Map.<String, InventoryItem>of() : tx.findAll(InventoryItem.class, stockIds);
-        var mixedGroupIds = offers.values().stream()
-                .map(WholesaleOffer::mixedGroupId)
-                .filter(id -> id != null && !id.isBlank())
-                .distinct()
-                .toList();
         Map<String, MixedBatchPolicy> mixedPolicies = mixedGroupIds.isEmpty()
                 ? Map.of()
                 : tx.findAll(MixedBatchPolicy.class, mixedGroupIds);
+        Map<String, Category> categories = CommandValidation.prefetchCategoryHierarchy(tx, categoryCodes);
+        Map<String, Supplier> suppliers = supplierIds.isEmpty()
+                ? Map.of()
+                : tx.findAll(Supplier.class, supplierIds);
         var siblings = new ArrayList<CatalogItemView.SiblingSkuView>();
         for (String siblingId : siblingIds) {
             var offer = offers.get(siblingId);
@@ -724,12 +772,13 @@ public final class CatalogDetailHydrator {
                     ? null
                     : mixedPolicies.get(offer.mixedGroupId());
             var sibling = buildSiblingSkuView(
-                    tx,
                     currentOffer.merchantId(),
                     merchant,
                     offer,
                     stocks.get(offer.stockId()),
-                    mixedPolicy);
+                    mixedPolicy,
+                    categories,
+                    suppliers);
             if (sibling != null) {
                 siblings.add(sibling);
             }
@@ -764,20 +813,23 @@ public final class CatalogDetailHydrator {
     }
 
     private CatalogItemView.SiblingSkuView buildSiblingSkuView(
-            ReadRepository tx,
             String merchantId,
             Merchant merchant,
             WholesaleOffer offer,
             InventoryItem stock,
-            MixedBatchPolicy mixedPolicy) {
+            MixedBatchPolicy mixedPolicy,
+            Map<String, Category> prefetchedCategories,
+            Map<String, Supplier> prefetchedSuppliers) {
         if (offer == null
                 || stock == null
                 || offer.reviewState() != ListingState.PUBLISHED) {
             return null;
         }
         if (!merchant.categories().contains(offer.category())
-                || !runtime.validation().categoryAllowed(tx, offer.category(), MarketScene.WHOLESALE.name())
-                || !dropshipSupplierActive(tx, merchantId, offer.fulfillmentMode(), offer.supplierId())) {
+                || !runtime.validation().categoryAllowed(prefetchedCategories, offer.category(),
+                        MarketScene.WHOLESALE.name())
+                || !dropshipSupplierActive(prefetchedSuppliers, merchantId, offer.fulfillmentMode(),
+                        offer.supplierId())) {
             return null;
         }
         boolean mixedMoqWaivable = isMixedMoqWaivable(offer, mixedPolicy);

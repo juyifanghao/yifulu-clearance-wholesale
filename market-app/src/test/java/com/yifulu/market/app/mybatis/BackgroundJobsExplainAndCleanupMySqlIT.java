@@ -374,8 +374,8 @@ class BackgroundJobsExplainAndCleanupMySqlIT {
                             "INSERT INTO wechat_shipping_sync (id, version, buyer_user_id, merchant_id, order_id, shipment_id, payment_id, transaction_id, logistics_type, express_company, tracking_no, state, attempts, last_error, provider_trace_id, next_attempt_at, updated_at)"
                                     + " VALUES (?, 0, ?, ?, ?, ?, '', 'wx_tx', 1, 'SF', 'SF1', ?, 0, '', '', ?, ?)");
                     PreparedStatement payPs = conn.prepareStatement(
-                            "INSERT INTO payment_order (id, version, owner_id, merchant_id, order_id, channel, payee_ref, amount_cents, refunded_cents, state, created_at, updated_at)"
-                                    + " VALUES (?, 0, ?, ?, ?, ?, 'PAYEE_D2', 10000, 0, ?, ?, ?)");
+                            "INSERT INTO payment_order (id, version, owner_id, merchant_id, order_id, channel, payee_ref, amount_cents, refunded_cents, state, prepay_requested_at, created_at, updated_at)"
+                                    + " VALUES (?, 0, ?, ?, ?, ?, 'PAYEE_D2', 10000, 0, ?, ?, ?, ?)");
                     PreparedStatement refPs = conn.prepareStatement(
                             "INSERT INTO refund_order (id, version, owner_id, merchant_id, order_id, payment_id, amount_cents, state, requested_by, settlement_channel, provider_status, created_at, updated_at)"
                                     + " VALUES (?, 0, ?, ?, ?, ?, 1000, ?, 'seller', ?, ?, ?, ?)");
@@ -515,8 +515,11 @@ class BackgroundJobsExplainAndCleanupMySqlIT {
                     payPs.setString(4, oid);
                     payPs.setString(5, channel);
                     payPs.setString(6, state);
-                    payPs.setObject(7, nowUtc.minusHours(i));
+                    payPs.setObject(7, ("WECHAT".equals(channel) && "PENDING".equals(state))
+                            ? nowUtc.minusHours(i)
+                            : null);
                     payPs.setObject(8, nowUtc.minusHours(i));
+                    payPs.setObject(9, nowUtc.minusHours(i));
                     payPs.addBatch();
                 }
                 payPs.executeBatch();

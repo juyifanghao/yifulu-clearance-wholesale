@@ -6,6 +6,7 @@ import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import java.util.List;
 import java.util.Objects;
 
 /** 用例事件通知与审核留痕记录能力（事务内直写站内信 Inbox、微信发货同步入队与审核流水落盘）。 */
@@ -14,6 +15,20 @@ public interface EventJournal {
 
     default void emit(Repository tx, Actor actor, OutboxEventType eventType, Aggregate aggregate) {
         emit(tx, actor, Objects.requireNonNull(eventType, "eventType").eventCode(), aggregate);
+    }
+
+    /** 批量写入同类型聚合事件（默认逐条委托 {@link #emit}，标准实现预取商家避免逐条重复查库）。 */
+    default void emitAll(Repository tx, Actor actor, OutboxEventType eventType, List<? extends Aggregate> aggregates) {
+        emitAll(tx, actor, Objects.requireNonNull(eventType, "eventType").eventCode(), aggregates);
+    }
+
+    default void emitAll(Repository tx, Actor actor, String eventType, List<? extends Aggregate> aggregates) {
+        if (aggregates == null || aggregates.isEmpty()) {
+            return;
+        }
+        for (Aggregate aggregate : aggregates) {
+            emit(tx, actor, eventType, aggregate);
+        }
     }
 
     default void emit(

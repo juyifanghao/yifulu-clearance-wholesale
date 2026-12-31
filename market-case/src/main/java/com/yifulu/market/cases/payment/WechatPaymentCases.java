@@ -10,6 +10,8 @@ import com.yifulu.market.cases.shared.CommandKernel;
 import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.cases.shared.IdempotentCommand;
 import com.yifulu.market.cases.shared.JobLeaseCoordinator;
+import com.yifulu.market.cases.shared.JobProgress;
+import com.yifulu.market.cases.shared.LeaseLostException;
 import com.yifulu.market.cases.shared.RetryOnDeadlock;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
@@ -25,9 +27,15 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
@@ -106,8 +114,7 @@ public class WechatPaymentCases {
                 after,
                 port,
                 auditLogs,
-                (reconcilePayment, reconcileRefund) -> new WechatCompensationJob(runtime, port, reconcilePayment,
-                        reconcileRefund)::sweep);
+                null);
     }
 
     WechatPaymentCases(
@@ -142,8 +149,10 @@ public class WechatPaymentCases {
         this.port = port;
         this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
         this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
-        this.compensationSweep = Objects.requireNonNull(compensationSweepFactory, "compensationSweepFactory")
-                .apply(this::reconcilePayment, this::reconcileRefund);
+        this.compensationSweep = compensationSweepFactory == null
+                ? WechatCompensationJob.forBatches(
+                        runtime, port, this::reconcilePaymentBatch, this::reconcileRefundBatch)::sweep
+                : compensationSweepFactory.apply(this::reconcilePayment, this::reconcileRefund);
     }
     public boolean enabled() {
         return port != null && port.enabled();
@@ -369,6 +378,10 @@ public class WechatPaymentCases {
 
     private TradeOrder closeVerified(PaymentOrder paymentOrder) {
         TradeOrder order = runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId()));
+        return closeVerified(paymentOrder, order);
+    }
+
+    private TradeOrder closeVerified(PaymentOrder paymentOrder, TradeOrder order) {
         require(order.stateEnum() == TradeOrderState.CLOSING, TradeErrorCode.ORDER_NOT_CLOSING);
         String channelOutNo = channelOutNo(paymentOrder.id());
         InitialCloseQueryResult initial = queryFactForClose(paymentOrder, channelOutNo);
@@ -707,6 +720,209 @@ public class WechatPaymentCases {
                 simulator() ? "simulated-provider-fact-demo-only-not-real-funds" : "verified-provider-fact",
                 runtime.now()));
     }
+    private record QueryOutcome<T>(T fact, RuntimeException error) {}
+
+    private void reconcilePaymentBatch(
+            List<WechatCompensationJob.PaymentTarget> targets,
+            Supplier<ExecutorService> queryPoolSupplier,
+            AtomicInteger checked,
+            AtomicInteger failures) {
+        var queryTargets = targets.stream()
+                .filter(target -> target.order() == null || target.order().stateEnum() != TradeOrderState.CLOSING)
+                .toList();
+        Map<String, QueryOutcome<WechatPayPort.PaymentFact>> queryOutcomes = prefetchPaymentQueries(queryTargets,
+                queryPoolSupplier);
+        for (WechatCompensationJob.PaymentTarget target : targets) {
+            JobProgress.advanced();
+            var payment = target.payment();
+            var order = target.order();
+            try {
+                if (order != null && order.stateEnum() == TradeOrderState.CLOSING) {
+                    reconcileClosingPayment(payment, order);
+                } else {
+                    QueryOutcome<WechatPayPort.PaymentFact> outcome = queryOutcomes.get(payment.id());
+                    if (outcome == null) {
+                        outcome = queryPaymentSafely(payment);
+                    }
+                    if (outcome.error() != null) {
+                        if (!(outcome.error() instanceof BusinessException be
+                                && "WECHAT_HTTP_404".equals(be.code()))) {
+                            throw outcome.error();
+                        }
+                    } else if (outcome.fact() != null) {
+                        applyPayment(outcome.fact());
+                    }
+                }
+                checked.incrementAndGet();
+            } catch (LeaseLostException lost) {
+                throw lost;
+            } catch (RuntimeException error) {
+                runtime.log().error(
+                        "job.wechat_reconcile.payment_failed",
+                        Map.of(
+                                "paymentId", payment.id(),
+                                "orderId", payment.orderId(),
+                                "merchantId", payment.merchantId()),
+                        error);
+                failures.incrementAndGet();
+            }
+        }
+    }
+
+    private void reconcileRefundBatch(
+            List<WechatCompensationJob.RefundTarget> targets,
+            Supplier<ExecutorService> queryPoolSupplier,
+            AtomicInteger checked,
+            AtomicInteger failures) {
+        Map<String, QueryOutcome<WechatPayPort.RefundFact>> queryOutcomes = prefetchRefundQueries(targets,
+                queryPoolSupplier);
+        for (WechatCompensationJob.RefundTarget target : targets) {
+            JobProgress.advanced();
+            var refund = target.refund();
+            var payment = target.payment();
+            try {
+                QueryOutcome<WechatPayPort.RefundFact> outcome = queryOutcomes.get(refund.id());
+                if (outcome == null) {
+                    outcome = queryRefundSafely(refund, payment);
+                }
+                if (outcome.error() != null) {
+                    if (outcome.error() instanceof BusinessException be
+                            && "WECHAT_HTTP_404".equals(be.code())) {
+                        sendRefund(refund);
+                    } else {
+                        throw outcome.error();
+                    }
+                } else if (outcome.fact() != null) {
+                    applyRefund(outcome.fact());
+                }
+                checked.incrementAndGet();
+            } catch (LeaseLostException lost) {
+                throw lost;
+            } catch (RuntimeException error) {
+                runtime.log().error(
+                        "job.wechat_reconcile.refund_failed",
+                        Map.of(
+                                "refundId", refund.id(),
+                                "orderId", refund.orderId(),
+                                "paymentId", refund.paymentId(),
+                                "merchantId", refund.merchantId()),
+                        error);
+                failures.incrementAndGet();
+            }
+        }
+    }
+
+    private Map<String, QueryOutcome<WechatPayPort.PaymentFact>> prefetchPaymentQueries(
+            List<WechatCompensationJob.PaymentTarget> queryTargets,
+            Supplier<ExecutorService> queryPoolSupplier) {
+        if (queryTargets.isEmpty()) {
+            return Map.of();
+        }
+        var results = new LinkedHashMap<String, QueryOutcome<WechatPayPort.PaymentFact>>(queryTargets.size());
+        if (queryTargets.size() == 1) {
+            var payment = queryTargets.get(0).payment();
+            results.put(payment.id(), queryPaymentSafely(payment));
+            return results;
+        }
+        ExecutorService pool = queryPoolSupplier.get();
+        var futures = new LinkedHashMap<String, CompletableFuture<QueryOutcome<WechatPayPort.PaymentFact>>>(
+                queryTargets.size());
+        for (var target : queryTargets) {
+            var payment = target.payment();
+            futures.put(payment.id(), CompletableFuture.supplyAsync(() -> queryPaymentSafely(payment), pool));
+        }
+        try {
+            for (var entry : futures.entrySet()) {
+                results.put(entry.getKey(), joinOutcome(entry.getValue()));
+                JobProgress.advanced();
+            }
+            return results;
+        } finally {
+            for (var future : futures.values()) {
+                if (!future.isDone()) {
+                    future.cancel(true);
+                }
+            }
+        }
+    }
+
+    private Map<String, QueryOutcome<WechatPayPort.RefundFact>> prefetchRefundQueries(
+            List<WechatCompensationJob.RefundTarget> targets,
+            Supplier<ExecutorService> queryPoolSupplier) {
+        if (targets.isEmpty()) {
+            return Map.of();
+        }
+        var results = new LinkedHashMap<String, QueryOutcome<WechatPayPort.RefundFact>>(targets.size());
+        if (targets.size() == 1) {
+            var target = targets.get(0);
+            results.put(target.refund().id(), queryRefundSafely(target.refund(), target.payment()));
+            return results;
+        }
+        ExecutorService pool = queryPoolSupplier.get();
+        var futures = new LinkedHashMap<String, CompletableFuture<QueryOutcome<WechatPayPort.RefundFact>>>(
+                targets.size());
+        for (var target : targets) {
+            futures.put(
+                    target.refund().id(),
+                    CompletableFuture.supplyAsync(
+                            () -> queryRefundSafely(target.refund(), target.payment()), pool));
+        }
+        try {
+            for (var entry : futures.entrySet()) {
+                results.put(entry.getKey(), joinOutcome(entry.getValue()));
+                JobProgress.advanced();
+            }
+            return results;
+        } finally {
+            for (var future : futures.values()) {
+                if (!future.isDone()) {
+                    future.cancel(true);
+                }
+            }
+        }
+    }
+
+    private QueryOutcome<WechatPayPort.PaymentFact> queryPaymentSafely(PaymentOrder payment) {
+        try {
+            return new QueryOutcome<>(
+                    port.query(payment.merchantId(), payment.payeeRef(), channelOutNo(payment.id())), null);
+        } catch (RuntimeException failure) {
+            return new QueryOutcome<>(null, failure);
+        }
+    }
+
+    private QueryOutcome<WechatPayPort.RefundFact> queryRefundSafely(RefundOrder refund, PaymentOrder payment) {
+        try {
+            return new QueryOutcome<>(
+                    port.queryRefund(payment.merchantId(), payment.payeeRef(), channelOutNo(refund.id())), null);
+        } catch (RuntimeException failure) {
+            return new QueryOutcome<>(null, failure);
+        }
+    }
+
+    private static <T> QueryOutcome<T> joinOutcome(CompletableFuture<QueryOutcome<T>> future) {
+        try {
+            return future.join();
+        } catch (CompletionException ce) {
+            if (ce.getCause() instanceof RuntimeException runtimeEx) {
+                return new QueryOutcome<>(null, runtimeEx);
+            }
+            return new QueryOutcome<>(null, ce);
+        }
+    }
+
+    private void reconcileClosingPayment(PaymentOrder payment, TradeOrder order) {
+        try {
+            closeVerified(payment, order);
+        } catch (BusinessException closeRace) {
+            boolean converged = runtime.uow().readOnly(
+                    tx -> !tx.get(PaymentOrder.class, payment.id()).isPending());
+            if (!converged) {
+                throw closeRace;
+            }
+        }
+    }
+
     private void reconcilePayment(PaymentOrder payment) {
         record PaymentReconcileTarget(PaymentOrder payment, TradeOrder order) {}
         PaymentReconcileTarget current = runtime.uow().readOnly(tx -> new PaymentReconcileTarget(
@@ -716,15 +932,11 @@ public class WechatPaymentCases {
             return;
         }
         if (current.order().stateEnum() == TradeOrderState.CLOSING) {
-            try {
-                closeVerified(current.payment());
-            } catch (BusinessException closeRace) {
-                boolean converged = runtime.uow().readOnly(
-                        tx -> !tx.get(PaymentOrder.class, payment.id()).isPending());
-                if (!converged) {
-                    throw closeRace;
-                }
-            }
+            reconcileClosingPayment(current.payment(), current.order());
+            return;
+        }
+        if (current.order().stateEnum() == TradeOrderState.PENDING_PAYMENT
+                && current.payment().prepayRequestedAt() == null) {
             return;
         }
         String channelOutNo = channelOutNo(payment.id());

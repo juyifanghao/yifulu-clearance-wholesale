@@ -49,6 +49,7 @@ import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
 import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -897,6 +898,34 @@ class W1aBackendCoreFixesTest {
                 var m = tx.get(Merchant.class, id);
                 BusinessException.require(hasMerchantAny(tx, actor, id, candidates), CommonErrorCode.FORBIDDEN);
                 return m;
+            }
+
+            @Override
+            public AccessContext accessContext(ReadRepository tx, Actor actor) {
+                AccessContext base = delegate.accessContext(tx, actor);
+                if (actor != null && actorId.equals(actor.userId())) {
+                    var m = tx.get(Merchant.class, merchantId);
+                    var scope = new MerchantScope(
+                            m.id(),
+                            m.legalName(),
+                            m.state(),
+                            m.sellerType(),
+                            false,
+                            Set.of(),
+                            permissions,
+                            0L);
+                    return new AccessContext(
+                            base.userId(),
+                            base.login(),
+                            base.phone(),
+                            base.admin(),
+                            base.platformRoles(),
+                            base.platformPermissions(),
+                            base.platformRevision(),
+                            Map.of(merchantId, scope),
+                            base.suppliers());
+                }
+                return base;
             }
         };
     }

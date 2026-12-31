@@ -219,7 +219,8 @@ public class JobCursorRecoveryTest {
                     tx.save(new PaymentOrder("pay_000" + i, 0, BUYER.userId(), f.merchant.id(), "early_" + i,
                             "BANK", order.payeeRef(), 1000, "PENDING", null, null, 0), -1);
                 tx.save(new PaymentOrder("pay_" + order.id(), 0, BUYER.userId(), order.merchantId(), order.id(),
-                        "WECHAT", order.payeeRef(), order.totalCents(), "PENDING", null, null, 0), -1);
+                        "WECHAT", order.payeeRef(), order.totalCents(), "PENDING", null, null, 0,
+                        null, null, f.clock.instant()), -1);
                 return null;
             });
             var calls = new AtomicInteger();

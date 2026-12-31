@@ -18,6 +18,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -115,7 +116,32 @@ public class DefaultEventJournal implements EventJournal, AutoCloseable {
     @Override
     public void emit(Repository tx, Actor actor, String eventType, Aggregate aggregate) {
         emitInternal(tx, eventType, aggregate.ownerId(), aggregate.merchantId(),
-                Aggregate.typeCode(aggregate.getClass()), aggregate.id(), aggregate);
+                Aggregate.typeCode(aggregate.getClass()), aggregate.id(), aggregate, null);
+    }
+
+    @Override
+    public void emitAll(Repository tx, Actor actor, String eventType, List<? extends Aggregate> aggregates) {
+        if (aggregates == null || aggregates.isEmpty()) {
+            return;
+        }
+        if (aggregates.size() == 1) {
+            emit(tx, actor, eventType, aggregates.get(0));
+            return;
+        }
+        var merchantIds = new LinkedHashSet<String>();
+        for (Aggregate aggregate : aggregates) {
+            String merchantId = aggregate.merchantId();
+            if (merchantId != null && !merchantId.isBlank()) {
+                merchantIds.add(merchantId);
+            }
+        }
+        Map<String, Merchant> merchants = merchantIds.isEmpty()
+                ? Map.of()
+                : tx.findAll(Merchant.class, merchantIds);
+        for (Aggregate aggregate : aggregates) {
+            emitInternal(tx, eventType, aggregate.ownerId(), aggregate.merchantId(),
+                    Aggregate.typeCode(aggregate.getClass()), aggregate.id(), aggregate, merchants);
+        }
     }
 
     @Override
@@ -127,7 +153,7 @@ public class DefaultEventJournal implements EventJournal, AutoCloseable {
             String merchantId,
             String targetType,
             String targetId) {
-        emitInternal(tx, eventType, ownerId, merchantId, targetType == null ? "" : targetType, targetId, null);
+        emitInternal(tx, eventType, ownerId, merchantId, targetType == null ? "" : targetType, targetId, null, null);
     }
 
     private void emitInternal(
@@ -137,15 +163,20 @@ public class DefaultEventJournal implements EventJournal, AutoCloseable {
             String merchantId,
             String targetType,
             String targetId,
-            Aggregate aggregate) {
+            Aggregate aggregate,
+            Map<String, Merchant> prefetchedMerchants) {
         String safeMerchantId = merchantId == null ? "" : merchantId;
         var recipients = new TreeSet<String>();
         if (ownerId != null && !ownerId.isBlank()) {
             recipients.add(ownerId);
         }
         if (!safeMerchantId.isBlank()) {
-            tx.find(Merchant.class, safeMerchantId)
-                    .ifPresent(merchant -> recipients.add(merchant.ownerId()));
+            Merchant merchant = prefetchedMerchants != null
+                    ? prefetchedMerchants.get(safeMerchantId)
+                    : tx.find(Merchant.class, safeMerchantId).orElse(null);
+            if (merchant != null) {
+                recipients.add(merchant.ownerId());
+            }
         }
         String eventId = runtime.id("evt");
         Instant occurredAt = runtime.now();

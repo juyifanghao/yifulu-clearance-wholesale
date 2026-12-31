@@ -206,6 +206,7 @@ public final class OperationsExplainFixture {
     private static void registerEvidenceExplainParams(Map<String, Object> params, LocalDateTime cursor) {
         String p = EvidenceMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", "ev_seed_001"));
+        params.put(p + "selectByIds", Map.of("ids", List.of("ev_seed_001", "ev_seed_002")));
         params.put(p + "selectByStorageKey", Map.of("storageKey", "private/seed/001.png"));
     }
 
