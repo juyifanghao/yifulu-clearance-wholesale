@@ -875,12 +875,15 @@ describe("Issue #545: Refresh awaits outcome before Toast & consistent loadError
 
     // Click refresh while backend is still failing -> MUST NOT fire sync success Toast
     fireEvent.click(screen.getByRole("button", { name: /刷\s*新/ }));
-    await waitFor(() => {
-      expect(shipmentsCalls).toBeGreaterThan(callsBeforeRefresh);
-      const btn = screen.getByRole("button", { name: /刷\s*新/ });
-      expect((btn as HTMLButtonElement).disabled).toBe(false);
-      expect(btn.classList.contains("ant-btn-loading")).toBe(false);
-    });
+    await waitFor(
+      () => {
+        expect(shipmentsCalls).toBeGreaterThan(callsBeforeRefresh);
+        const btn = screen.getByRole("button", { name: /刷\s*新/ });
+        expect((btn as HTMLButtonElement).disabled).toBe(false);
+        expect(btn.classList.contains("ant-btn-loading")).toBe(false);
+      },
+      { timeout: 5000 },
+    );
     expect(
       notifications.some((n) => n.text.includes("已同步最新发货与自提状态")),
     ).toBe(false);

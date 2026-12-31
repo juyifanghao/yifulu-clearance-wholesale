@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Smart path-aware CI scope classifier for GitHub Actions `quality-gate.yml` (Core 4 Gates).
+"""Smart path-aware CI scope classifier for GitHub Actions `quality-gate.yml` (Core 5 Gates).
 
 Guarantees zero quality regression:
-- `push` to `main` and `workflow_dispatch` ALWAYS force `mode=full` (all 4 Core Gates run).
+- `push` to `main` and `workflow_dispatch` ALWAYS force `mode=full` (all 5 Core Gates run).
 - Any high-risk infrastructure/build/migration/workflow change ALWAYS forces `mode=full`.
 - Any git diff failure or ambiguous file list ALWAYS fails closed to `mode=full`.
 - On scoped `pull_request` events, only gates provably unaffected by the diff are skipped
@@ -127,7 +127,7 @@ def classify_ci_scope(
     if event_name != "pull_request":
         return CiScopeDecision(
             mode="full",
-            reason=f"event `{event_name}` requires full Core 4 Gates verification",
+            reason=f"event `{event_name}` requires full Core 5 Gates verification",
             openapi_changed=openapi_changed and event_name == "push" and ref == "refs/heads/main",
             changed_files=files,
         )
@@ -223,10 +223,10 @@ def classify_ci_scope(
             changed_files=files,
         )
 
-    # Java or mixed full-stack change: run all 4 Core Gates!
+    # Java or mixed full-stack change: run all Core 5 Gates!
     return CiScopeDecision(
         mode="full",
-        reason="Java/API/full-stack change requires full Core 4 Gates verification",
+        reason="Java/API/full-stack change requires full Core 5 Gates verification",
         changed_files=files,
     )
 

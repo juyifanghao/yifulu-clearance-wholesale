@@ -42,7 +42,7 @@ export async function runFulfillmentWaybillAndPickup({
   try {
     const { page } = await ctx.newPage();
     await page.goto(buildConsoleUrl(entryPrefix, "#merchant/orders"), {
-      waitUntil: "networkidle",
+      waitUntil: "domcontentloaded",
     });
     await page.getByText(expressReceiver).first().waitFor({ timeout: 12_000 });
 

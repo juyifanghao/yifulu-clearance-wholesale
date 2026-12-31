@@ -48,15 +48,30 @@ jobs:
           java-version: "17"
           cache: maven
 
+      - name: Compute UTC date key for Trivy DB cache
+        id: trivy-date
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy vulnerability DB and Java DB
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-cache-${{ runner.os }}-${{ steps.trivy-date.outputs.day }}
+          restore-keys: |
+            trivy-cache-${{ runner.os }}-
+
       - name: Scan dependencies and container/deploy configs (open-source Trivy CLI)
         run: |
-          mkdir -p "${{ github.workspace }}/.trivy-cache" "$HOME/.m2"
+          mkdir -p "${{ runner.temp }}/trivy-cache" "$HOME/.m2"
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -v "${{ github.workspace }}:/repo" \
-            -v "${{ github.workspace }}/.trivy-cache:/root/.cache/trivy" \
-            -v "$HOME/.m2:/root/.m2:ro" \
+            -v "${{ runner.temp }}/trivy-cache:/trivy-cache" \
+            -v "$HOME/.m2:/tmp/.m2:ro" \
             ghcr.io/aquasecurity/trivy:latest \
             fs /repo \
+            --cache-dir /trivy-cache \
             --offline-scan \
             --scanners vuln,misconfig \
             --severity CRITICAL,HIGH \
@@ -81,12 +96,16 @@ jobs:
       - name: Generate CycloneDX SBOM artifact
         if: ${{ !cancelled() }}
         run: |
+          mkdir -p "${{ runner.temp }}/trivy-cache" "$HOME/.m2"
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -v "${{ github.workspace }}:/repo" \
-            -v "${{ github.workspace }}/.trivy-cache:/root/.cache/trivy" \
-            -v "$HOME/.m2:/root/.m2:ro" \
+            -v "${{ runner.temp }}/trivy-cache:/trivy-cache" \
+            -v "$HOME/.m2:/tmp/.m2:ro" \
             ghcr.io/aquasecurity/trivy:latest \
             fs /repo \
+            --cache-dir /trivy-cache \
             --offline-scan \
             --format cyclonedx \
             --output /repo/sbom.cdx.json \

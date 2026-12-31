@@ -1,7 +1,8 @@
+# syntax=docker/dockerfile:1
 FROM node:22-alpine AS web
 WORKDIR /src/clients/admin-web
 COPY clients/admin-web/package.json clients/admin-web/package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 COPY clients/admin-web/ ./
 RUN npm run lint && VITE_LIVE_MODE=true npm run build
 
@@ -10,7 +11,7 @@ ARG MAVEN_SETTINGS_ARG=""
 WORKDIR /src
 COPY . .
 COPY --from=web /src/clients/admin-web/dist ./market-app/src/main/resources/static/console
-RUN mvn -B -ntp ${MAVEN_SETTINGS_ARG} clean package -DskipTests && test -s /src/market-app/target/market-app-2.1.0-candidate.jar
+RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp ${MAVEN_SETTINGS_ARG} -T 1C package -DskipTests && test -s /src/market-app/target/market-app-2.1.0-candidate.jar
 FROM eclipse-temurin:17-jre AS runtime
 WORKDIR /app
 ENV PORT=8080 TZ=UTC LIVE_MODE=true STORE_BACKEND=mysql-v2 TEST_PAYMENTS_ENABLED=false WECHAT_PAY_SIMULATOR_ENABLED=false WECHAT_SHIPPING_SIMULATOR_ENABLED=false LOGISTICS_TRACKING_PROVIDER=NONE WAYBILL_PROVIDER=NONE

@@ -6,21 +6,41 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import java.util.*;
 import java.util.concurrent.*;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WechatSplitDeliveryIT {
+    private static IsolatedFulfillmentDatabase.ReusableSchema sharedSchema;
+
+    @BeforeAll
+    static void openSharedSchema() throws Exception {
+        sharedSchema = IsolatedFulfillmentDatabase.openReusable();
+    }
+
+    @AfterAll
+    static void closeSharedSchema() throws Exception {
+        if (sharedSchema != null) {
+            try {
+                sharedSchema.close();
+            } finally {
+                sharedSchema = null;
+            }
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(WechatShippingFinalReportTest.Scenario.class)
     void siblingCorrectionBeforeFinalReservation(WechatShippingFinalReportTest.Scenario scenario) throws Exception {
-        IsolatedFulfillmentDatabase.verify(f -> WechatShippingFinalReportTest.verify(f, scenario));
+        sharedSchema.resetAndVerify(f -> WechatShippingFinalReportTest.verify(f, scenario));
     }
 
     @Test
     void twoConcurrentPartialAcknowledgementsStillProduceAFinalSplitReport() throws Exception {
-        IsolatedFulfillmentDatabase.verify(f -> {
+        sharedSchema.resetAndVerify(f -> {
             var order = f.order(f.offer(1, 1, 10).id(), 4);
             f.paid(order);
             var first = f.ship(order, 2);

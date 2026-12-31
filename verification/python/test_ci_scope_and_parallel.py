@@ -161,8 +161,27 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         self.assertIn("Quality Gate Dashboard", qg)
         self.assertRegex(qg, r"(?m)^\s*run:\s*python tools/run_python_tests_parallel\.py\s*$")
         self.assertNotIn("verification/python/test_", qg)
-        for gate in ("gate-backend-unit:", "gate-frontend:", "gate-mysql-it:", "gate-docker-smoke:"):
+        for gate in (
+            "gate-backend-unit:",
+            "gate-frontend:",
+            "gate-mysql-it:",
+            "gate-docker-smoke:",
+            "gate-static-and-python:",
+        ):
             self.assertIn(gate, qg)
+
+        static_job = qg.split("  gate-static-and-python:\n", 1)[1].split("  quality-gate:\n", 1)[0]
+        self.assertIn("uses: actions/setup-java@v5", static_job)
+        self.assertIn("distribution: temurin", static_job)
+        self.assertIn('java-version: "17"', static_job)
+        self.assertNotIn("cache: maven", static_job)
+
+        aggregate_job = qg.split("  quality-gate:\n", 1)[1]
+        self.assertRegex(aggregate_job, r"(?m)^\s*needs:\s*\[[^\]]*\bgate-static-and-python\b[^\]]*\]\s*$")
+        self.assertRegex(
+            aggregate_job,
+            r'check_shard "gate-static-and-python"\s+"true"\s+"\$\{\{ needs\.gate-static-and-python\.result \}\}"',
+        )
         for retired in ("check_readability_ratchet.py", "tools/verify.py", "tools/naming/audit.py", "find db/migration", "deploy/Dockerfile"):
             self.assertNotIn(retired, qg)
         self.assertNotIn("find db/migration", nightly)
