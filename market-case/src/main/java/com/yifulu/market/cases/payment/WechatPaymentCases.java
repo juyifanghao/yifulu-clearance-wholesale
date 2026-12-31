@@ -27,14 +27,11 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
@@ -58,7 +55,7 @@ import org.springframework.stereotype.Service;
 
 /** 先持久化支付/退款意图，再在事务外调用渠道；验签结果以原渠道号提交本地事务。 */
 @Service
-public class WechatPaymentCases {
+public class WechatPaymentCases implements AutoCloseable {
     public static final String LEASE_WECHAT_SWEEP = WechatCompensationJob.LEASE_WECHAT_SWEEP;
     private static final Duration INFLIGHT_REFUND_GUARD = Duration.ofSeconds(60);
     private static final String INFLIGHT_REFUND_LEASE_PREFIX = "wxRefundInflight:";
@@ -72,6 +69,7 @@ public class WechatPaymentCases {
     private final WechatPayPort port;
     private final AuditLogStore auditLogs;
     private final JobLeaseCoordinator leaseCoordinator;
+    private final WechatCompensationJob compensationJob;
     private final Supplier<Map<String, Integer>> compensationSweep;
     private volatile CacheManager cacheManager;
     private static final Actor SYSTEM = new Actor("system:wechat");
@@ -149,10 +147,24 @@ public class WechatPaymentCases {
         this.port = port;
         this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
         this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
-        this.compensationSweep = compensationSweepFactory == null
-                ? WechatCompensationJob.forBatches(
-                        runtime, port, this::reconcilePaymentBatch, this::reconcileRefundBatch)::sweep
-                : compensationSweepFactory.apply(this::reconcilePayment, this::reconcileRefund);
+        if (compensationSweepFactory == null) {
+            this.compensationJob = WechatCompensationJob.forBatches(
+                    runtime, port, this::reconcilePaymentBatch, this::reconcileRefundBatch);
+            this.compensationSweep = this.compensationJob::sweep;
+        } else {
+            this.compensationJob = null;
+            this.compensationSweep = compensationSweepFactory.apply(this::reconcilePayment, this::reconcileRefund);
+        }
+    }
+
+    public WechatCompensationJob compensationJob() {
+        return this.compensationJob;
+    }
+
+    public void attachCompensationQueryExecutor(Executor executor) {
+        if (this.compensationJob != null) {
+            this.compensationJob.attachQueryExecutor(executor);
+        }
     }
     public boolean enabled() {
         return port != null && port.enabled();
@@ -724,14 +736,16 @@ public class WechatPaymentCases {
 
     private void reconcilePaymentBatch(
             List<WechatCompensationJob.PaymentTarget> targets,
-            Supplier<ExecutorService> queryPoolSupplier,
+            WechatCompensationJob.QueryPrefetcher queryPrefetcher,
             AtomicInteger checked,
             AtomicInteger failures) {
         var queryTargets = targets.stream()
                 .filter(target -> target.order() == null || target.order().stateEnum() != TradeOrderState.CLOSING)
                 .toList();
-        Map<String, QueryOutcome<WechatPayPort.PaymentFact>> queryOutcomes = prefetchPaymentQueries(queryTargets,
-                queryPoolSupplier);
+        Map<String, QueryOutcome<WechatPayPort.PaymentFact>> queryOutcomes = queryPrefetcher.prefetch(
+                queryTargets,
+                target -> target.payment().id(),
+                target -> queryPaymentSafely(target.payment()));
         for (WechatCompensationJob.PaymentTarget target : targets) {
             JobProgress.advanced();
             var payment = target.payment();
@@ -771,11 +785,13 @@ public class WechatPaymentCases {
 
     private void reconcileRefundBatch(
             List<WechatCompensationJob.RefundTarget> targets,
-            Supplier<ExecutorService> queryPoolSupplier,
+            WechatCompensationJob.QueryPrefetcher queryPrefetcher,
             AtomicInteger checked,
             AtomicInteger failures) {
-        Map<String, QueryOutcome<WechatPayPort.RefundFact>> queryOutcomes = prefetchRefundQueries(targets,
-                queryPoolSupplier);
+        Map<String, QueryOutcome<WechatPayPort.RefundFact>> queryOutcomes = queryPrefetcher.prefetch(
+                targets,
+                target -> target.refund().id(),
+                target -> queryRefundSafely(target.refund(), target.payment()));
         for (WechatCompensationJob.RefundTarget target : targets) {
             JobProgress.advanced();
             var refund = target.refund();
@@ -812,80 +828,12 @@ public class WechatPaymentCases {
         }
     }
 
-    private Map<String, QueryOutcome<WechatPayPort.PaymentFact>> prefetchPaymentQueries(
-            List<WechatCompensationJob.PaymentTarget> queryTargets,
-            Supplier<ExecutorService> queryPoolSupplier) {
-        if (queryTargets.isEmpty()) {
-            return Map.of();
-        }
-        var results = new LinkedHashMap<String, QueryOutcome<WechatPayPort.PaymentFact>>(queryTargets.size());
-        if (queryTargets.size() == 1) {
-            var payment = queryTargets.get(0).payment();
-            results.put(payment.id(), queryPaymentSafely(payment));
-            return results;
-        }
-        ExecutorService pool = queryPoolSupplier.get();
-        var futures = new LinkedHashMap<String, CompletableFuture<QueryOutcome<WechatPayPort.PaymentFact>>>(
-                queryTargets.size());
-        for (var target : queryTargets) {
-            var payment = target.payment();
-            futures.put(payment.id(), CompletableFuture.supplyAsync(() -> queryPaymentSafely(payment), pool));
-        }
-        try {
-            for (var entry : futures.entrySet()) {
-                results.put(entry.getKey(), joinOutcome(entry.getValue()));
-                JobProgress.advanced();
-            }
-            return results;
-        } finally {
-            for (var future : futures.values()) {
-                if (!future.isDone()) {
-                    future.cancel(true);
-                }
-            }
-        }
-    }
-
-    private Map<String, QueryOutcome<WechatPayPort.RefundFact>> prefetchRefundQueries(
-            List<WechatCompensationJob.RefundTarget> targets,
-            Supplier<ExecutorService> queryPoolSupplier) {
-        if (targets.isEmpty()) {
-            return Map.of();
-        }
-        var results = new LinkedHashMap<String, QueryOutcome<WechatPayPort.RefundFact>>(targets.size());
-        if (targets.size() == 1) {
-            var target = targets.get(0);
-            results.put(target.refund().id(), queryRefundSafely(target.refund(), target.payment()));
-            return results;
-        }
-        ExecutorService pool = queryPoolSupplier.get();
-        var futures = new LinkedHashMap<String, CompletableFuture<QueryOutcome<WechatPayPort.RefundFact>>>(
-                targets.size());
-        for (var target : targets) {
-            futures.put(
-                    target.refund().id(),
-                    CompletableFuture.supplyAsync(
-                            () -> queryRefundSafely(target.refund(), target.payment()), pool));
-        }
-        try {
-            for (var entry : futures.entrySet()) {
-                results.put(entry.getKey(), joinOutcome(entry.getValue()));
-                JobProgress.advanced();
-            }
-            return results;
-        } finally {
-            for (var future : futures.values()) {
-                if (!future.isDone()) {
-                    future.cancel(true);
-                }
-            }
-        }
-    }
-
     private QueryOutcome<WechatPayPort.PaymentFact> queryPaymentSafely(PaymentOrder payment) {
         try {
             return new QueryOutcome<>(
                     port.query(payment.merchantId(), payment.payeeRef(), channelOutNo(payment.id())), null);
+        } catch (LeaseLostException lost) {
+            throw lost;
         } catch (RuntimeException failure) {
             return new QueryOutcome<>(null, failure);
         }
@@ -895,19 +843,10 @@ public class WechatPaymentCases {
         try {
             return new QueryOutcome<>(
                     port.queryRefund(payment.merchantId(), payment.payeeRef(), channelOutNo(refund.id())), null);
+        } catch (LeaseLostException lost) {
+            throw lost;
         } catch (RuntimeException failure) {
             return new QueryOutcome<>(null, failure);
-        }
-    }
-
-    private static <T> QueryOutcome<T> joinOutcome(CompletableFuture<QueryOutcome<T>> future) {
-        try {
-            return future.join();
-        } catch (CompletionException ce) {
-            if (ce.getCause() instanceof RuntimeException runtimeEx) {
-                return new QueryOutcome<>(null, runtimeEx);
-            }
-            return new QueryOutcome<>(null, ce);
         }
     }
 
@@ -950,6 +889,13 @@ public class WechatPaymentCases {
 
     public Map<String, Integer> sweep() {
         return compensationSweep.get();
+    }
+
+    @Override
+    public void close() {
+        if (this.compensationJob != null) {
+            this.compensationJob.close();
+        }
     }
 
     private volatile Duration unknownOfflineResolveAfter = RefundOrder.DEFAULT_UNKNOWN_OFFLINE_RESOLVE_AFTER;
