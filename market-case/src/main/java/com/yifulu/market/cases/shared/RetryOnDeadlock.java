@@ -7,10 +7,10 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 声明式数据库死锁/锁等待重试注解（纯 JDK 元数据，由应用装配层 Spring AOP 切面在 {@code @Transactional} 外层执行）。
+ * 声明式数据库死锁重试注解（纯 JDK 元数据，由应用装配层 Spring AOP 切面在 {@code @Transactional} 外层执行）。
  *
- * <p>捕获 MySQL 死锁或可重试锁冲突（SQLState {@code 40001}、MySQL errorCode {@code 1213}、
- * 锁等待超时 {@code 1205} 或 {@link com.yifulu.market.types.DatabaseRetryableConflict}），
+ * <p>捕获 MySQL 死锁或可重试冲突（SQLState {@code 40001}、MySQL errorCode {@code 1213}
+ * 或 {@link com.yifulu.market.types.DatabaseRetryableConflict}；MySQL 锁等待超时 {@code 1205} 快速失败不做同步重试），
  * 在事务完全回滚后退避重试并新开独立事务。
  */
 @Target({ElementType.METHOD, ElementType.TYPE})

@@ -240,11 +240,16 @@ class RedissonRateLimiterBackendTest {
                     "operation", "release",
                     "cache", MarketCacheConfig.RATE_LIMIT_CACHE_NAME).count());
 
-            assertEquals(83, warnEvents.size());
+            // 故障风暴下日志按 (operation, cache) 节流（5 秒窗口内每类操作最多 1 条 warn），且短熔断拦截后续重复访问 Redis
+            assertTrue(warnEvents.size() <= 3 && !warnEvents.isEmpty(),
+                    "日志节流后 83 次降级应收敛为 <=3 条 warn（release/acquire/reserve 各最多 1 条），实际: " + warnEvents.size());
+            assertTrue(stub.scriptInvocations.get() <= 5,
+                    "短熔断开启后不应每次请求继续打 Redis，实际脚本调用次数: " + stub.scriptInvocations.get());
             for (WarnEvent warn : warnEvents) {
                 assertEquals("cache.redisson.degraded", warn.event());
                 assertEquals(MarketCacheConfig.RATE_LIMIT_CACHE_NAME, warn.fields().get("cache"));
-                assertInstanceOf(RedisException.class, warn.error());
+                assertTrue(warn.error() instanceof RedisException || warn.error() instanceof IllegalStateException,
+                        "Expected RedisException or circuit-open IllegalStateException, got: " + warn.error());
                 String serializedFields = warn.fields().toString();
                 assertFalse(serializedFields.contains(CLIENT_IP), "log fields must not leak IP");
                 assertFalse(serializedFields.contains(SECRET_LOGIN), "log fields must not leak login");
@@ -252,6 +257,22 @@ class RedissonRateLimiterBackendTest {
                 assertFalse(serializedFields.contains("rl:f:"), "log fields must not leak failure key");
             }
         }
+    }
+
+    @Test
+    void evalShaFallsBackToEvalOnNoScriptAndCachesLoadedSha() {
+        var clock = new MutableClock(Instant.parse("2026-12-29T13:00:00Z"));
+        var stub = new StubRedisson();
+        var backend = MarketCacheConfig.createRedissonRateLimitBackend(stub.client);
+        var limiters = new ApiRateLimiters(clock, backend);
+
+        // 首次调用触发 evalSha -> NOSCRIPT -> eval 加载脚本；后续调用全部直接命中 evalSha
+        limiters.acquireAuthIp(CLIENT_IP);
+        limiters.acquireAuthIp(CLIENT_IP);
+        limiters.acquireAuthIp(CLIENT_IP);
+
+        assertEquals(1, stub.evalCalls.get(), "仅首次 NOSCRIPT 应回退 eval");
+        assertEquals(3, stub.evalShaCalls.get(), "每次调用均优先走 evalSha");
     }
 
     private static String sha256Hex(String value) {
@@ -270,9 +291,13 @@ class RedissonRateLimiterBackendTest {
         final ConcurrentHashMap<String, Long> minuteCounts = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, ConcurrentHashMap<String, Long>> slidingSets = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, Long> ttlsMs = new ConcurrentHashMap<>();
+        final ConcurrentHashMap<String, String> loadedScripts = new ConcurrentHashMap<>();
         final AtomicReference<Object> lastCodec = new AtomicReference<>();
         final AtomicBoolean failAll = new AtomicBoolean();
         final AtomicBoolean failRelease = new AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicInteger evalCalls = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger evalShaCalls = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger scriptInvocations = new java.util.concurrent.atomic.AtomicInteger();
         final RedissonClient client;
 
         StubRedisson() {
@@ -309,8 +334,25 @@ class RedissonRateLimiterBackendTest {
                     new Class<?>[]{RScript.class},
                     (proxy, method, args) -> {
                         String name = method.getName();
+                        if ("evalSha".equals(name) && args != null && args.length == 5) {
+                            evalShaCalls.incrementAndGet();
+                            scriptInvocations.incrementAndGet();
+                            String sha = (String) args[1];
+                            String lua = loadedScripts.get(sha);
+                            if (lua == null) {
+                                if (failAll.get()) {
+                                    throw new RedisException("Simulated Redis outage on evalSha");
+                                }
+                                throw new RedisException("NOSCRIPT No matching script. Please use EVAL.");
+                            }
+                            return eval(lua, (List<?>) args[3], (Object[]) args[4]);
+                        }
                         if ("eval".equals(name) && args != null && args.length == 5) {
-                            return eval((String) args[1], (List<?>) args[3], (Object[]) args[4]);
+                            evalCalls.incrementAndGet();
+                            scriptInvocations.incrementAndGet();
+                            String lua = (String) args[1];
+                            loadedScripts.put(sha1Hex(lua), lua);
+                            return eval(lua, (List<?>) args[3], (Object[]) args[4]);
                         }
                         if ("toString".equals(name)) {
                             return "StubRScript";
@@ -369,6 +411,16 @@ class RedissonRateLimiterBackendTest {
                 return set.remove(member) != null ? 1L : 0L;
             }
             throw new UnsupportedOperationException("Unexpected Lua script: " + luaScript);
+        }
+
+        private static String sha1Hex(String value) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-1")
+                        .digest(value.getBytes(StandardCharsets.UTF_8));
+                return HexFormat.of().formatHex(digest);
+            } catch (NoSuchAlgorithmException ex) {
+                throw new IllegalStateException(ex);
+            }
         }
     }
 

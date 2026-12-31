@@ -154,7 +154,8 @@ public final class WechatIdentityAdapter implements WechatIdentityPort {
                         .requestBuilder(uri, GatewayHttpClients.DEFAULT_REQUEST_TIMEOUT)
                         .GET()
                         .build();
-                var response = GatewayHttpClients.sendUtf8(GatewayHttpClients.DEFAULT_CONNECT_TIMEOUT, request);
+                var response = GatewayHttpClients.sendUtf8Bounded(
+                        GatewayHttpClients.DEFAULT_CONNECT_TIMEOUT, request, MAX_RESPONSE_BYTES);
                 return new GatewayHttpResponse(response.statusCode(), response.body());
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
@@ -172,7 +173,8 @@ public final class WechatIdentityAdapter implements WechatIdentityPort {
                     .header("Content-Type", "application/json; charset=UTF-8")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
-            var response = GatewayHttpClients.sendUtf8(GatewayHttpClients.DEFAULT_CONNECT_TIMEOUT, request);
+            var response = GatewayHttpClients.sendUtf8Bounded(
+                    GatewayHttpClients.DEFAULT_CONNECT_TIMEOUT, request, MAX_RESPONSE_BYTES);
             return new GatewayHttpResponse(response.statusCode(), response.body());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

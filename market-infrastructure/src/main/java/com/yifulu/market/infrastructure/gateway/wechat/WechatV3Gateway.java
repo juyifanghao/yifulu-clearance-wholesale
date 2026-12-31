@@ -1,6 +1,8 @@
 package com.yifulu.market.infrastructure.gateway.wechat;
 import com.wechat.pay.java.core.auth.WechatPay2Credential;
+import com.wechat.pay.java.core.cipher.AeadAesCipher;
 import com.wechat.pay.java.core.cipher.RSASigner;
+import com.wechat.pay.java.core.cipher.RSAVerifier;
 import com.wechat.pay.java.core.util.NonceUtil;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
@@ -33,6 +35,7 @@ import java.util.Set;
 import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.regex.Pattern;
 import static com.yifulu.market.types.BusinessException.require;
 /**
  * 直连商户/普通服务商 APIv3 候选适配器；不实现电商收付通/自动分账。
@@ -40,13 +43,19 @@ import static com.yifulu.market.types.BusinessException.require;
  * 外部请求不放在数据库事务里。超时不创建新的支付/退款号，交给原号查单与补偿。
  */
 public final class WechatV3Gateway implements WechatPayPort {
+    private static final int MAX_WECHAT_RESPONSE_BYTES = 2_000_000;
+    private static final Pattern ACCOUNT_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_-]+");
+    private static final Pattern DIGITS_PATTERN = Pattern.compile("[0-9]+");
+    private static final Pattern PROVIDER_ORDER_NO_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+
     @FunctionalInterface
     public interface Wire {
         WechatPayWireResponse send(String method, String path, Map<String, String> headers, String body);
     }
     private record MerchantCredentials(WechatPayAccountConfig spec, RSASigner signer, WechatPay2Credential credential,
-            String apiKey, Map<String, PublicKey> trusted) {}
+            AeadAesCipher aeadCipher, Map<String, RSAVerifier> verifiers) {}
     private final Map<String, MerchantCredentials> accounts = new HashMap<>();
+    private final Map<String, MerchantCredentials> accountsByParty = new HashMap<>();
     private final Codec codec;
     private final Clock clock;
     private final Wire wire;
@@ -63,14 +72,14 @@ public final class WechatV3Gateway implements WechatPayPort {
                     GatewayErrorCode.UNSUPPORTED_WECHAT_MODE);
             Checks.text(accountConfig.approvalReference(), "FUNDS_APPROVAL_REFERENCE", 300);
             Checks.text(accountConfig.key(), "ACCOUNT_KEY", 80);
-            require(accountConfig.key().matches("[A-Za-z0-9_-]+"), GatewayErrorCode.INVALID_ACCOUNT_KEY);
+            require(ACCOUNT_KEY_PATTERN.matcher(accountConfig.key()).matches(), GatewayErrorCode.INVALID_ACCOUNT_KEY);
             Checks.text(accountConfig.merchantId(), "MERCHANT_ID", 80);
             Checks.text(accountConfig.payeeRef(), "PAYEE", 120);
             require(accountConfig.appId().equals(env.get("WECHAT_APP_ID")), GatewayErrorCode.WECHAT_APPID_MISMATCH);
-            require(accountConfig.mchId().matches("[0-9]+"), GatewayErrorCode.INVALID_MCHID);
+            require(DIGITS_PATTERN.matcher(accountConfig.mchId()).matches(), GatewayErrorCode.INVALID_MCHID);
             if (accountConfig.mode().equals("PARTNER")) {
                 Checks.text(accountConfig.spAppId(), "SP_APPID", 80);
-                require(accountConfig.subMchId() != null && accountConfig.subMchId().matches("[0-9]+"),
+                require(accountConfig.subMchId() != null && DIGITS_PATTERN.matcher(accountConfig.subMchId()).matches(),
                         GatewayErrorCode.INVALID_SUBMCHID);
             }
             for (String url : List.of(accountConfig.paymentNotifyUrl(), accountConfig.refundNotifyUrl())) {
@@ -82,23 +91,29 @@ public final class WechatV3Gateway implements WechatPayPort {
                     && accountConfig.refundNotifyUrl().endsWith("/api/wechat/notify/" + accountConfig.key()),
                     GatewayErrorCode.WECHAT_NOTIFY_PATH_MISMATCH);
             String apiKey = env.get(accountConfig.apiV3KeyEnv());
-            require(apiKey != null && apiKey.getBytes(StandardCharsets.UTF_8).length == 32,
+            byte[] apiKeyBytes = apiKey == null ? null : apiKey.getBytes(StandardCharsets.UTF_8);
+            require(apiKeyBytes != null && apiKeyBytes.length == 32,
                     PaymentErrorCode.WECHAT_API_KEY_NOT_CONFIGURED);
             try {
-                var trusted = new HashMap<String, PublicKey>();
+                var verifiers = new HashMap<String, RSAVerifier>();
                 // shortcut: static PEM public-key file loading without background /v3/certificates rotation; adopt wechatpay-java RSAAutoCertificateConfig/NotificationParser when WeChat platform certificate rotation or multi-merchant onboarding is enabled (Wave 2 W2-C).
-                for (var e : accountConfig.trustedPublicKeyFiles().entrySet())
-                    trusted.put(e.getKey(), WechatV3Crypto.publicKey(Files.readString(Path.of(e.getValue()))));
-                require(!trusted.isEmpty(), PaymentErrorCode.WECHAT_PUBLIC_KEY_NOT_CONFIGURED);
+                for (var e : accountConfig.trustedPublicKeyFiles().entrySet()) {
+                    PublicKey pubKey = WechatV3Crypto.publicKey(Files.readString(Path.of(e.getValue())));
+                    verifiers.put(e.getKey(), new RSAVerifier(pubKey, e.getKey()));
+                }
+                require(!verifiers.isEmpty(), PaymentErrorCode.WECHAT_PUBLIC_KEY_NOT_CONFIGURED);
                 PrivateKey privateKey = WechatV3Crypto
                         .privateKey(Files.readString(Path.of(accountConfig.privateKeyFile())));
                 RSASigner signer = new RSASigner(accountConfig.merchantSerial(), privateKey);
                 WechatPay2Credential credential = new WechatPay2Credential(accountConfig.mchId(), signer);
+                AeadAesCipher aeadCipher = new AeadAesCipher(apiKeyBytes);
                 MerchantCredentials credentials = new MerchantCredentials(accountConfig, signer, credential,
-                        apiKey, Map.copyOf(trusted));
+                        aeadCipher, Map.copyOf(verifiers));
+                String partyKey = partyKey(accountConfig.merchantId(), accountConfig.payeeRef());
                 require(accounts.putIfAbsent(accountConfig.key(), credentials) == null
-                        && parties.add(accountConfig.merchantId() + ":" + accountConfig.payeeRef()),
+                        && parties.add(partyKey),
                         GatewayErrorCode.DUPLICATE_ACCOUNT_MAPPING);
+                accountsByParty.put(partyKey, credentials);
                 String receiverKey = accountConfig.mode().equals("DIRECT")
                         ? "DIRECT:" + accountConfig.mchId()
                         : "PARTNER:" + accountConfig.mchId() + ":" + accountConfig.subMchId();
@@ -135,11 +150,13 @@ public final class WechatV3Gateway implements WechatPayPort {
                         body.isEmpty()
                                 ? HttpRequest.BodyPublishers.noBody()
                                 : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-                var response = GatewayHttpClients.sendUtf8(GatewayHttpClients.WECHAT_PAY_CONNECT_TIMEOUT, b.build());
-                require(response.body().length() <= 2_000_000, GatewayErrorCode.WECHAT_RESPONSE_TOO_LARGE);
+                var response = GatewayHttpClients.sendUtf8Bounded(
+                        GatewayHttpClients.WECHAT_PAY_CONNECT_TIMEOUT, b.build(), MAX_WECHAT_RESPONSE_BYTES);
                 var h = new HashMap<String, String>();
                 response.headers().map().forEach((k, v) -> h.put(k.toLowerCase(Locale.ROOT), v.get(0)));
                 return new WechatPayWireResponse(response.statusCode(), h, response.body());
+            } catch (GatewayHttpClients.ResponseBodyTooLargeException e) {
+                throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_TOO_LARGE);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new BusinessException(PaymentErrorCode.WECHAT_RESULT_UNKNOWN);
@@ -153,13 +170,19 @@ public final class WechatV3Gateway implements WechatPayPort {
         return !accounts.isEmpty();
     }
     public boolean configured(String merchant, String payee) {
-        return accounts.values().stream()
-                .anyMatch(x -> x.spec().merchantId().equals(merchant) && x.spec().payeeRef().equals(payee));
+        return merchant != null && payee != null && accountsByParty.containsKey(partyKey(merchant, payee));
     }
     private MerchantCredentials account(String merchant, String payee) {
-        return accounts.values().stream()
-                .filter(x -> x.spec().merchantId().equals(merchant) && x.spec().payeeRef().equals(payee)).findFirst()
-                .orElseThrow(() -> new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED));
+        MerchantCredentials found = merchant == null || payee == null
+                ? null
+                : accountsByParty.get(partyKey(merchant, payee));
+        if (found == null) {
+            throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        }
+        return found;
+    }
+    private static String partyKey(String merchant, String payee) {
+        return merchant + "\0" + payee;
     }
     private String prefix(MerchantCredentials credentials) {
         return credentials.spec().mode().equals("PARTNER") ? "/v3/pay/partner/transactions" : "/v3/pay/transactions";
@@ -188,7 +211,8 @@ public final class WechatV3Gateway implements WechatPayPort {
                 : "?sp_mchid=" + accountConfig.mchId() + "&sub_mchid=" + accountConfig.subMchId();
     }
     private static String token(String input) {
-        require(input != null && input.matches("[A-Za-z0-9_-]{1,64}"), GatewayErrorCode.INVALID_PROVIDER_ORDER_NO);
+        require(input != null && PROVIDER_ORDER_NO_PATTERN.matcher(input).matches(),
+                GatewayErrorCode.INVALID_PROVIDER_ORDER_NO);
         return input;
     }
     private Map<String, Object> call(MerchantCredentials credentials, String method, String path,
@@ -202,7 +226,7 @@ public final class WechatV3Gateway implements WechatPayPort {
                 body);
         if (response.status() >= 500)
             throw new BusinessException("WECHAT_HTTP_" + response.status());
-        WechatV3Crypto.verify(credentials.trusted(), response.headers(), response.body(), clock);
+        WechatV3Crypto.verifyWithVerifiers(credentials.verifiers(), response.headers(), response.body(), clock);
         if (response.status() < 200 || response.status() >= 300)
             throw new BusinessException("WECHAT_HTTP_" + response.status());
         return response.body().isBlank() ? Map.of() : map(codec.parse(response.body()));
@@ -276,12 +300,12 @@ public final class WechatV3Gateway implements WechatPayPort {
     public Notification notification(String key, Map<String, String> headers, String body) {
         var credentials = accounts.get(key);
         require(credentials != null, PaymentErrorCode.WECHAT_ACCOUNT_NOT_CONFIGURED);
-        WechatV3Crypto.verify(credentials.trusted(), headers, body, clock);
+        WechatV3Crypto.verifyWithVerifiers(credentials.verifiers(), headers, body, clock);
         var envelope = map(codec.parse(body));
         String event = string(envelope, "event_type"), id = string(envelope, "id");
         var resource = map(envelope.get("resource"));
         require("AEAD_AES_256_GCM".equals(resource.get("algorithm")), GatewayErrorCode.WECHAT_ALGORITHM_UNSUPPORTED);
-        var data = map(codec.parse(WechatV3Crypto.decrypt(credentials.apiKey(), string(resource, "nonce"),
+        var data = map(codec.parse(WechatV3Crypto.decrypt(credentials.aeadCipher(), string(resource, "nonce"),
                 (String) resource.get("associated_data"), string(resource, "ciphertext"))));
         if (event.equals("TRANSACTION.SUCCESS"))
             return new Notification(id, event, payment(credentials, data), null);

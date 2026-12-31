@@ -1,15 +1,12 @@
 package com.yifulu.market.infrastructure.adapter.port.wechat;
 
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
+import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.types.Codec;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -37,9 +34,14 @@ public final class WechatAccessTokenManager {
     public static final long MIN_TTL_SECONDS = 300L;
     public static final long DEFAULT_TTL_SECONDS = 7200L;
 
+    private static final int MAX_CACHED_KEYS = 256;
+
+    private record CredentialPair(String appId, String appSecret) {}
+
     private final Clock clock;
     private final TokenStore tokenStore;
     private final ConcurrentHashMap<String, InFlightCall> inFlight = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<CredentialPair, String> cacheKeyByCredential = new ConcurrentHashMap<>();
 
     public WechatAccessTokenManager(Clock clock) {
         this(clock, new InMemoryTokenStore());
@@ -53,6 +55,11 @@ public final class WechatAccessTokenManager {
     /** 凭证缓存存储扩展点（默认进程内内存实现，可按需接入 Redis/Spring Cache）。 */
     public interface TokenStore {
         Optional<CachedToken> get(String cacheKey);
+
+        /** 绕过本地短读缓存直接回源存储读取最新凭证，用于 40001/42001 强刷路径的多实例协同。 */
+        default Optional<CachedToken> getFresh(String cacheKey) {
+            return get(cacheKey);
+        }
 
         void put(String cacheKey, CachedToken token);
 
@@ -111,8 +118,8 @@ public final class WechatAccessTokenManager {
     public String getAccessToken(String appId, String appSecret, Codec codec, TokenTransport transport) {
         Objects.requireNonNull(codec, "codec");
         Objects.requireNonNull(transport, "transport");
-        String cacheKey = buildCacheKey(appId, appSecret);
-        CachedToken cached = usableCached(cacheKey, clock.instant());
+        String cacheKey = resolveCacheKey(appId, appSecret);
+        CachedToken cached = usableCached(cacheKey, clock.instant(), false);
         if (cached != null) {
             return cached.accessToken();
         }
@@ -121,7 +128,7 @@ public final class WechatAccessTokenManager {
 
     /**
      * 在上游业务返回 {@code 40001}/{@code 42001} 后强制刷新凭证。
-     * 若其他线程已经把凭证更新为与 {@code failedToken} 不同的有效值，直接复用新凭证而不重复打微信接口。
+     * 若其他线程或其他实例已经把凭证更新为与 {@code failedToken} 不同的有效值，直接复用新凭证而不重复打微信接口。
      */
     public String forceRefreshAccessToken(
             String appId,
@@ -131,8 +138,8 @@ public final class WechatAccessTokenManager {
             TokenTransport transport) {
         Objects.requireNonNull(codec, "codec");
         Objects.requireNonNull(transport, "transport");
-        String cacheKey = buildCacheKey(appId, appSecret);
-        CachedToken cached = usableCached(cacheKey, clock.instant());
+        String cacheKey = resolveCacheKey(appId, appSecret);
+        CachedToken cached = usableCached(cacheKey, clock.instant(), true);
         if (cached != null && !cached.accessToken().equals(failedToken)) {
             return cached.accessToken();
         }
@@ -176,7 +183,7 @@ public final class WechatAccessTokenManager {
             TokenTransport transport,
             InFlightCall mine) {
         try {
-            CachedToken rechecked = usableCached(cacheKey, clock.instant());
+            CachedToken rechecked = usableCached(cacheKey, clock.instant(), forceRefresh);
             if (rechecked != null && (!forceRefresh || !Objects.equals(rechecked.accessToken(), failedToken))) {
                 inFlight.remove(cacheKey, mine);
                 mine.future().complete(rechecked);
@@ -205,8 +212,11 @@ public final class WechatAccessTokenManager {
         }
     }
 
-    private CachedToken usableCached(String cacheKey, Instant now) {
-        return tokenStore.get(cacheKey)
+    private CachedToken usableCached(String cacheKey, Instant now, boolean bypassLocalCache) {
+        Optional<CachedToken> candidate = bypassLocalCache
+                ? tokenStore.getFresh(cacheKey)
+                : tokenStore.get(cacheKey);
+        return candidate
                 .filter(token -> token.isUsableAt(now))
                 .orElse(null);
     }
@@ -304,16 +314,25 @@ public final class WechatAccessTokenManager {
         return out;
     }
 
+    private String resolveCacheKey(String appId, String appSecret) {
+        String safeAppId = appId == null ? "" : appId;
+        String safeSecret = appSecret == null ? "" : appSecret;
+        CredentialPair pair = new CredentialPair(safeAppId, safeSecret);
+        String existing = cacheKeyByCredential.get(pair);
+        if (existing != null) {
+            return existing;
+        }
+        String computed = buildCacheKey(safeAppId, safeSecret);
+        if (cacheKeyByCredential.size() < MAX_CACHED_KEYS) {
+            cacheKeyByCredential.putIfAbsent(pair, computed);
+        }
+        return computed;
+    }
+
     static String buildCacheKey(String appId, String appSecret) {
         String safeAppId = appId == null ? "" : appId;
         String safeSecret = appSecret == null ? "" : appSecret;
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((safeAppId + "\0" + safeSecret).getBytes(StandardCharsets.UTF_8));
-            return "wx_token:" + HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("JVM lacks SHA-256 implementation", ex);
-        }
+        return "wx_token:" + Crypto.sha256(safeAppId + "\0" + safeSecret);
     }
 
     private static final class InMemoryTokenStore implements TokenStore {

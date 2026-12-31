@@ -4,6 +4,8 @@ import com.yifulu.market.cases.shared.IdempotentCommand;
 import com.yifulu.market.cases.shared.IdempotentCommandContext;
 import com.yifulu.market.types.Checks;
 import java.lang.reflect.Method;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.aopalliance.aop.Advice;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
@@ -44,6 +46,10 @@ public class IdempotentCommandAdvisor extends AbstractPointcutAdvisor {
     }
 
     private static final class IdempotentCommandInterceptor implements MethodInterceptor {
+        private record MethodKey(Method method, Class<?> targetClass) {}
+
+        private final ConcurrentHashMap<MethodKey, Optional<IdempotentCommand>> annotationCache = new ConcurrentHashMap<>();
+
         @Override
         public Object invoke(MethodInvocation invocation) throws Throwable {
             IdempotentCommand annotation = resolveAnnotation(invocation);
@@ -64,13 +70,17 @@ public class IdempotentCommandAdvisor extends AbstractPointcutAdvisor {
             }
         }
 
-        private static IdempotentCommand resolveAnnotation(MethodInvocation invocation) {
+        private IdempotentCommand resolveAnnotation(MethodInvocation invocation) {
             Object target = invocation.getThis();
             Class<?> targetClass = target != null
                     ? AopUtils.getTargetClass(target)
                     : invocation.getMethod().getDeclaringClass();
-            Method specificMethod = AopUtils.getMostSpecificMethod(invocation.getMethod(), targetClass);
-            return AnnotatedElementUtils.findMergedAnnotation(specificMethod, IdempotentCommand.class);
+            MethodKey cacheKey = new MethodKey(invocation.getMethod(), targetClass);
+            return annotationCache.computeIfAbsent(cacheKey, key -> {
+                Method specificMethod = AopUtils.getMostSpecificMethod(key.method(), key.targetClass());
+                return Optional.ofNullable(
+                        AnnotatedElementUtils.findMergedAnnotation(specificMethod, IdempotentCommand.class));
+            }).orElse(null);
         }
 
         private static String extractIdempotencyKey(Object[] args, int keyParamIndex) {

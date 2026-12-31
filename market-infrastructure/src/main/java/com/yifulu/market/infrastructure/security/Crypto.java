@@ -12,28 +12,40 @@ import java.util.Locale;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 public final class Crypto {
-    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final HexFormat LOWER_HEX = HexFormat.of();
+    private static final ThreadLocal<SecureRandom> RANDOM = ThreadLocal.withInitial(SecureRandom::new);
+    private static final ThreadLocal<MessageDigest> SHA256_DIGEST = ThreadLocal.withInitial(Crypto::newSha256Digest);
+
     private Crypto() {
     }
+
+    private static MessageDigest newSha256Digest() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public static String token() {
         byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
+        RANDOM.get().nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
+
     public static String sha256Bytes(byte[] value) {
+        MessageDigest digest = SHA256_DIGEST.get();
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
+            digest.reset();
+            return LOWER_HEX.formatHex(digest.digest(value));
+        } catch (RuntimeException e) {
+            SHA256_DIGEST.remove();
+            throw e;
         }
     }
+
     public static String sha256(String value) {
-        try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+        return sha256Bytes(value.getBytes(StandardCharsets.UTF_8));
     }
     public static String password(String raw) {
         Checks.text(raw, "PASSWORD", 200);
@@ -53,7 +65,7 @@ public final class Crypto {
     }
     private static String hashValidatedPassword(String raw) {
         byte[] salt = new byte[16];
-        RANDOM.nextBytes(salt);
+        RANDOM.get().nextBytes(salt);
         return "pbkdf2-sha256$210000$" + Base64.getEncoder().encodeToString(salt) + "$" + derive(raw, salt, 210000);
     }
     private static int charClassCount(String raw) {
@@ -141,6 +153,6 @@ public final class Crypto {
     }
     /** 使用 CSPRNG 生成 8 位随机数字自提码（与任何环境变量密钥完全解耦）。 */
     public static String randomPickupCode() {
-        return String.format(Locale.ROOT, "%08d", RANDOM.nextInt(100_000_000));
+        return String.format(Locale.ROOT, "%08d", RANDOM.get().nextInt(100_000_000));
     }
 }
