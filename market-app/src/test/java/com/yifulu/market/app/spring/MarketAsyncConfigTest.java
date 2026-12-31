@@ -687,9 +687,13 @@ class MarketAsyncConfigTest {
             compensationJob.attachQueryExecutor(compensationExecutor);
             var queryInvocations = new AtomicInteger();
             var interruptedOnCancel = new AtomicBoolean(false);
+            String firstOutTradeNo = ctx.getBean(CaseRuntime.class)
+                    .security()
+                    .hash("pay_ord_async_comp_01")
+                    .substring(0, 32);
             payPort.onQuery(outTradeNo -> {
-                int call = queryInvocations.incrementAndGet();
-                if (call == 1) {
+                queryInvocations.incrementAndGet();
+                if (firstOutTradeNo.equals(outTradeNo)) {
                     throw new LeaseLostException(WechatCompensationJob.LEASE_WECHAT_SWEEP, "stolen-holder");
                 }
                 try {
