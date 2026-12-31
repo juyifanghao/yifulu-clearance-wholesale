@@ -245,13 +245,13 @@ class P0SecurityPreflightAndLoginTimingTest {
             assertEquals(1, spySecurity.hashPasswordCalls.get(),
                     "IdentityCases must pre-generate DUMMY_PASSWORD_HASH once during initialization");
             String dummyHash1 = spySecurity.generatedHashes.get(0);
-            assertValidPbkdf2Hash(dummyHash1);
+            assertValidArgon2Hash(dummyHash1);
 
             // 验证第二个实例生成独立随机盐的 DUMMY_PASSWORD_HASH
             var secondIdentity = new IdentityCases(support, code -> "wx_" + code, authCases);
             assertEquals(2, spySecurity.hashPasswordCalls.get());
             String dummyHash2 = spySecurity.generatedHashes.get(1);
-            assertValidPbkdf2Hash(dummyHash2);
+            assertValidArgon2Hash(dummyHash2);
             assertNotEquals(dummyHash1, dummyHash2, "Each IdentityCases startup must use a random salt");
             assertTrue(secondIdentity.wechatLoginConfigured() || !secondIdentity.wechatLoginConfigured());
 
@@ -306,24 +306,24 @@ class P0SecurityPreflightAndLoginTimingTest {
             assertEquals(1, spySecurity.verifyPasswordCalls.get());
             assertEquals(1, spySecurity.matchesCalls.get());
             assertEquals(1, spySecurity.verifiedHashes.size());
-            assertValidPbkdf2Hash(spySecurity.verifiedHashes.get(0));
+            assertValidArgon2Hash(spySecurity.verifiedHashes.get(0));
             assertNotEquals(dummyHash1, spySecurity.verifiedHashes.get(0));
 
-            // 场景 5：有效启用账号 + 正确密码 -> 同样跑过 1 次 PBKDF2 校验并成功签发会话
+            // 场景 5：有效启用账号 + 正确密码 -> 同样跑过 1 次 Argon2id 校验并成功签发会话
             spySecurity.resetVerifyTracking();
             IdentityCases.LoginResult ok = identity.login("active_timing_user", "StrongActivePass!2026");
             assertTrue(ok.token() != null && ok.token().length() >= 40);
             assertEquals(1, spySecurity.verifyPasswordCalls.get());
             assertEquals(1, spySecurity.matchesCalls.get());
             assertEquals(1, spySecurity.verifiedHashes.size());
-            assertValidPbkdf2Hash(spySecurity.verifiedHashes.get(0));
+            assertValidArgon2Hash(spySecurity.verifiedHashes.get(0));
         }
     }
 
-    private static void assertValidPbkdf2Hash(String hash) {
-        assertTrue(hash != null && hash.startsWith("pbkdf2-sha256$210000$"),
-                "Expected full 210,000-round PBKDF2 hash, got: " + hash);
-        assertEquals(4, hash.split("\\$").length, "Expected 4-part PBKDF2 format");
+    private static void assertValidArgon2Hash(String hash) {
+        assertTrue(hash != null && hash.startsWith("{argon2}$argon2id$"),
+                "Expected DelegatingPasswordEncoder Argon2id hash, got: " + hash);
+        assertEquals(6, hash.split("\\$").length, "Expected 6-part {argon2}$argon2id$v=...$m=...$salt$hash format");
     }
 
     private static MockHttpServletRequest zeroReadGuardRequest(

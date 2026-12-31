@@ -218,7 +218,12 @@ public class IdentityCases {
         String hashToVerify = hasStoredPassword ? user.passwordHash() : dummyPasswordHash;
         boolean passwordMatched = runtime.security().verifyPassword(password, hashToVerify);
         require(hasStoredPassword && passwordMatched, CommonErrorCode.INVALID_CREDENTIALS);
-        return session(user);
+        // 存量口令（如 pbkdf2-sha256$）验密通过后在事务外计算 Argon2id 新哈希，并在同一登录写事务内原子落库，
+        // 既避免持有 UserAccount 行锁计算哈希，又不破坏恒定时间防枚举与既有会话签发语义。
+        String upgradedHash = runtime.security().needsPasswordRehash(user.passwordHash())
+                ? runtime.security().rehashPassword(password)
+                : null;
+        return session(user, upgradedHash);
     }
     public LoginResult wechat(String code) {
         Checks.text(code, "WECHAT_CODE", 200);
@@ -253,9 +258,29 @@ public class IdentityCases {
         return session(user);
     }
     private LoginResult session(UserAccount user) {
+        return session(user, null);
+    }
+
+    private LoginResult session(UserAccount user, String upgradedPasswordHash) {
         return runtime.uow().transact(tx -> {
-            actorAuthorization.lockActiveUser(tx, new Actor(user.id()));
-            return issueSessionInTx(tx, user);
+            var locked = actorAuthorization.lockActiveUser(tx, new Actor(user.id()));
+            if (upgradedPasswordHash != null
+                    && !upgradedPasswordHash.isBlank()
+                    && !locked.isAnonymizedDeleted()
+                    && Objects.equals(locked.passwordHash(), user.passwordHash())) {
+                var upgraded = new UserAccount(
+                        locked.id(),
+                        locked.version() + 1,
+                        locked.login(),
+                        upgradedPasswordHash,
+                        locked.openId(),
+                        locked.phone(),
+                        locked.platformRoles(),
+                        locked.enabled());
+                tx.save(upgraded, locked.version());
+                return issueSessionInTx(tx, upgraded);
+            }
+            return issueSessionInTx(tx, locked);
         });
     }
     private LoginResult issueSessionInTx(Repository tx, UserAccount user) {
