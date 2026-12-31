@@ -88,6 +88,11 @@ class HistoricalSnapshotTest {
             String raw = "{\"title\":\"item-" + i + "\"}";
             raws.add(raw);
             HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", raw);
+            // Access hotRaw after it graduates out of the 1% admission window and again while scanning past capacity,
+            // exercising Caffeine W-TinyLFU Protected promotion + FrequencySketch retention.
+            if (i == 16 || i == 256 || i == 515) {
+                assertEquals(firstHot, HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", hotRaw));
+            }
         }
         int encodesAfterFill = counting.encodeCount.get();
         assertEquals(1 + totalEntries, encodesAfterFill);
@@ -97,14 +102,15 @@ class HistoricalSnapshotTest {
         assertEquals(encodesAfterFill, counting.encodeCount.get(),
                 "Hot disclosure entry should remain cached after exceeding 512 entries");
 
-        // Re-reading recent entries must mostly hit cache (unlike full clear which misses all 450).
+        // Re-reading recent entries must mostly hit cache (unlike full clear which misses all 400).
         int missesBefore = counting.encodeCount.get();
-        for (int i = totalEntries - 450; i < totalEntries; i++) {
+        for (int i = totalEntries - 400; i < totalEntries; i++) {
             HistoricalSnapshot.encodeDisclosure(counting, "WHOLESALE", raws.get(i));
         }
         int recentMisses = counting.encodeCount.get() - missesBefore;
         assertTrue(recentMisses < 50,
-                () -> "Expected bounded LRU eviction with high hit rate, but got " + recentMisses + " misses / 450");
+                () -> "Expected bounded W-TinyLFU eviction with high hit rate, but got " + recentMisses
+                        + " misses / 400");
     }
 
     @Test

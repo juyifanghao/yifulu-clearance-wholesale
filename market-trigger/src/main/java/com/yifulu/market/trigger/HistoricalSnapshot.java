@@ -142,6 +142,7 @@ final class HistoricalSnapshot {
     private static final int MAX_CACHEABLE_RAW_LENGTH = 16_384;
     private static final Cache<Codec, Cache<DisclosureCacheKey, String>> DISCLOSURE_CACHES = Caffeine.newBuilder()
             .weakKeys()
+            .executor(Runnable::run)
             .build();
 
     private record DisclosureCacheKey(String scene, String raw) {}
@@ -165,7 +166,10 @@ final class HistoricalSnapshot {
         }
         Cache<DisclosureCacheKey, String> cache = DISCLOSURE_CACHES.get(
                 codec,
-                ignored -> Caffeine.newBuilder().maximumSize(MAX_DISCLOSURE_CACHE_ENTRIES).build());
+                ignored -> Caffeine.newBuilder()
+                        .maximumSize(MAX_DISCLOSURE_CACHE_ENTRIES)
+                        .executor(Runnable::run)
+                        .build());
         var key = new DisclosureCacheKey(scene, raw);
         return cache.get(key, k -> codec.encode(disclosure(codec, k.scene(), k.raw())));
     }
