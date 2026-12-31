@@ -28,6 +28,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
  */
 public final class MyBatisSupplierRelationalRepository implements SupplierRelationalRepository {
     private static final List<String> API_KEY_UNIQUE_HINTS = List.of("uk_supplier_api_key_hash", "api_key_hash");
+    private static final int BATCH_SIZE = 200;
 
     private final SpringMyBatisTx tx;
 
@@ -190,23 +191,35 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
     }
 
     private static void insertMembers(SupplierMapper mapper, String supplierId, Set<String> memberUserIds) {
-        for (String userId : new TreeSet<>(memberUserIds)) {
-            mapper.insertMember(supplierId, userId);
+        if (memberUserIds.isEmpty()) {
+            return;
+        }
+        List<String> sorted = new ArrayList<>(new TreeSet<>(memberUserIds));
+        for (int start = 0; start < sorted.size(); start += BATCH_SIZE) {
+            mapper.insertMembers(supplierId, sorted.subList(start, Math.min(start + BATCH_SIZE, sorted.size())));
         }
     }
 
     private static void syncMembersDiff(SupplierMapper mapper, String supplierId, Set<String> memberUserIds) {
         Set<String> existing = new TreeSet<>(mapper.selectMemberUserIdsBySupplierId(supplierId));
         Set<String> desired = new TreeSet<>(memberUserIds);
+        var toDelete = new ArrayList<String>();
         for (String userId : existing) {
             if (!desired.contains(userId)) {
-                mapper.deleteMember(supplierId, userId);
+                toDelete.add(userId);
             }
         }
+        var toInsert = new ArrayList<String>();
         for (String userId : desired) {
             if (!existing.contains(userId)) {
-                mapper.insertMember(supplierId, userId);
+                toInsert.add(userId);
             }
+        }
+        for (int start = 0; start < toDelete.size(); start += BATCH_SIZE) {
+            mapper.deleteMembers(supplierId, toDelete.subList(start, Math.min(start + BATCH_SIZE, toDelete.size())));
+        }
+        for (int start = 0; start < toInsert.size(); start += BATCH_SIZE) {
+            mapper.insertMembers(supplierId, toInsert.subList(start, Math.min(start + BATCH_SIZE, toInsert.size())));
         }
     }
 

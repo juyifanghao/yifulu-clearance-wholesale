@@ -9,22 +9,16 @@ import static com.yifulu.market.types.BusinessException.require;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
-import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
-import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
-import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
-import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
-import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
-import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
@@ -32,12 +26,8 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -68,6 +58,20 @@ public class DashboardQueryService {
             PermissionCatalog.MERCHANT_QUOTE_REPLY);
     private static final Set<String> MERCHANT_APPOINTMENT_PERMISSIONS = ReadAccessPolicy.MERCHANT_APPOINTMENT_READ_PERMISSIONS;
     private static final Set<String> MERCHANT_AFTERSALES_PERMISSIONS = ReadAccessPolicy.MERCHANT_AFTERSALES_READ_PERMISSIONS;
+    private static final Set<String> PENDING_PAYMENT_STATES = Set.of(PaymentOrderState.PENDING.name());
+    private static final Set<String> PENDING_VOUCHER_STATES = Set.of(
+            PaymentVoucherState.SUBMITTED.name(),
+            PaymentVoucherState.PRE_VERIFIED.name());
+    private static final Set<String> PENDING_REFUND_STATES = Set.of(
+            RefundOrderState.REQUESTED.name(),
+            RefundOrderState.EXECUTING.name(),
+            RefundOrderState.UNKNOWN.name(),
+            RefundOrderState.ABNORMAL.name());
+    private static final Set<String> PLATFORM_DISPUTED_AFTERSALES_STATES = Set.of(AfterSalesState.DISPUTED.name());
+    private static final Set<String> MERCHANT_PENDING_AFTERSALES_STATES = Set.of(
+            AfterSalesState.APPLIED.name(),
+            AfterSalesState.APPROVED.name(),
+            AfterSalesState.RETURN_IN_TRANSIT.name());
 
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
@@ -257,16 +261,17 @@ public class DashboardQueryService {
         }
         var tx = context.tx();
         var result = context.result();
-        long pendingPayments = stateCount(tx.countByState(PaymentOrder.class, null), PaymentOrderState.PENDING);
+        long pendingPayments = stateCount(
+                tx.countByStates(PaymentOrder.class, null, PENDING_PAYMENT_STATES), PaymentOrderState.PENDING);
         result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
         populatePlatformInvoiceQueues(context);
-        var voucherCounts = tx.countByState(PaymentVoucher.class, null);
+        var voucherCounts = tx.countByStates(PaymentVoucher.class, null, PENDING_VOUCHER_STATES);
         result.put(
                 "pendingBankVouchers",
                 Math.addExact(
                         stateCount(voucherCounts, PaymentVoucherState.SUBMITTED),
                         stateCount(voucherCounts, PaymentVoucherState.PRE_VERIFIED)));
-        var refundCounts = tx.countByState(RefundOrder.class, null);
+        var refundCounts = tx.countByStates(RefundOrder.class, null, PENDING_REFUND_STATES);
         result.put("pendingRefunds",
                 stateCount(refundCounts, RefundOrderState.REQUESTED)
                         + stateCount(refundCounts, RefundOrderState.EXECUTING)
@@ -275,61 +280,21 @@ public class DashboardQueryService {
     }
 
     private static void populatePlatformInvoiceQueues(DashboardContext context) {
-        var tx = context.tx();
-        var invoiceCounts = tx.countByState(InvoiceRequest.class, null);
-        long requested = countPlatformSelfOperatedInvoices(tx, invoiceCounts, InvoiceRequestState.REQUESTED);
-        long redFlushRequired = countPlatformSelfOperatedInvoices(
-                tx, invoiceCounts, InvoiceRequestState.RED_FLUSH_REQUIRED);
-        long pendingVerification = countPlatformSelfOperatedInvoices(
-                tx, invoiceCounts, InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION);
-        long pendingInvoices = Math.addExact(Math.addExact(requested, redFlushRequired), pendingVerification);
-        if (stateCount(invoiceCounts, InvoiceRequestState.RED_FLUSHED) > 0L) {
-            long unverifiedLegacyRedFlushes = scanAll(
-                    tx, InvoiceRequest.class, null, InvoiceRequestState.RED_FLUSHED.name())
-                    .stream()
-                    .filter(invoice -> !invoice.isMerchantDirect() && invoice.requiresRedAmountVerification())
-                    .count();
-            pendingVerification = Math.addExact(pendingVerification, unverifiedLegacyRedFlushes);
-            pendingInvoices = Math.addExact(pendingInvoices, unverifiedLegacyRedFlushes);
-        }
-        context.result().put("pendingInvoices", pendingInvoices);
-        context.result().put("pendingRedFlushVerifications", pendingVerification);
-    }
-
-    private static long countPlatformSelfOperatedInvoices(
-            ReadRepository tx,
-            Map<String, Long> invoiceCounts,
-            InvoiceRequestState state) {
-        if (stateCount(invoiceCounts, state) == 0L) {
-            return 0L;
-        }
-        return scanAll(tx, InvoiceRequest.class, null, state.name())
-                .stream()
-                .filter(invoice -> !invoice.isMerchantDirect())
-                .count();
+        var summary = context.tx().summarizePlatformInvoiceQueues()
+                .orElseThrow(() -> new IllegalStateException(
+                        "ReadRepository.summarizePlatformInvoiceQueues projection is unavailable"));
+        context.result().put("pendingInvoices", summary.pendingInvoices());
+        context.result().put("pendingRedFlushVerifications", summary.pendingRedFlushVerifications());
     }
 
     private static void populatePlatformReconciliationMetrics(DashboardContext context) {
         if (!context.hasPermission(PermissionCatalog.PLATFORM_RECONCILIATION_READ)) {
             return;
         }
-        var tx = context.tx();
-        var reconCounts = tx.countByState(Reconciliation.class, null);
-        if (reconCounts.getOrDefault("", 0L) > 0L) {
-            context.result().put(
-                    "reconciliationMismatches",
-                    countLegacyAwareReconciliationMismatches(tx));
-            return;
-        }
-        if (stateCount(reconCounts, ReconciliationStatus.MISMATCH_DETECTED) == 0L) {
-            context.result().put("reconciliationMismatches", 0L);
-            return;
-        }
-        var openByScope = latestUnresolvedMismatches(tx);
-        if (!openByScope.isEmpty() && stateCount(reconCounts, ReconciliationStatus.MATCHED) > 0L) {
-            removeResolvedMismatches(tx, openByScope);
-        }
-        context.result().put("reconciliationMismatches", (long) openByScope.size());
+        long unresolved = context.tx().countUnresolvedReconciliationMismatches()
+                .orElseThrow(() -> new IllegalStateException(
+                        "ReadRepository.countUnresolvedReconciliationMismatches projection is unavailable"));
+        context.result().put("reconciliationMismatches", unresolved);
     }
 
     private static void populatePlatformMerchantMetrics(DashboardContext context) {
@@ -399,7 +364,10 @@ public class DashboardQueryService {
         }
         context.result().put(
                 "disputedAfterSales",
-                stateCount(context.tx().countByState(AfterSalesCase.class, null), AfterSalesState.DISPUTED));
+                stateCount(
+                        context.tx().countByStates(
+                                AfterSalesCase.class, null, PLATFORM_DISPUTED_AFTERSALES_STATES),
+                        AfterSalesState.DISPUTED));
     }
 
     private static void populateMerchantCatalogAndInventoryMetrics(DashboardContext context) {
@@ -473,7 +441,8 @@ public class DashboardQueryService {
         if (!context.hasAnyPermission(MERCHANT_AFTERSALES_PERMISSIONS)) {
             return;
         }
-        var afterSalesCounts = context.tx().countByState(AfterSalesCase.class, context.merchantId());
+        var afterSalesCounts = context.tx().countByStates(
+                AfterSalesCase.class, context.merchantId(), MERCHANT_PENDING_AFTERSALES_STATES);
         context.result().put("pendingAfterSales",
                 stateCount(afterSalesCounts, AfterSalesState.APPLIED)
                         + stateCount(afterSalesCounts, AfterSalesState.APPROVED)
@@ -538,100 +507,6 @@ public class DashboardQueryService {
             long netPaidCents,
             long refundedCents) {}
 
-    private record StatementScope(String merchant, Instant start, Instant end, String channel, String payee,
-            String legacySource) {}
-
-    private static long countLegacyAwareReconciliationMismatches(ReadRepository tx) {
-        var allReports = scanAll(tx, Reconciliation.class, null, null);
-        var openByScope = new HashMap<StatementScope, Instant>();
-        for (var report : allReports) {
-            if (report.statusEnum() == ReconciliationStatus.MISMATCH_DETECTED
-                    && report.createdAt() != null) {
-                openByScope.merge(
-                        statementScopeOf(report),
-                        report.createdAt(),
-                        (first, second) -> second.isAfter(first) ? second : first);
-            }
-        }
-        for (var report : allReports) {
-            if (report.statusEnum() == ReconciliationStatus.MATCHED
-                    && report.createdAt() != null) {
-                var scope = statementScopeOf(report);
-                Instant mismatchAt = openByScope.get(scope);
-                if (mismatchAt != null && report.createdAt().isAfter(mismatchAt)) {
-                    openByScope.remove(scope);
-                }
-            }
-        }
-        return openByScope.size();
-    }
-
-    private static Map<StatementScope, Instant> latestUnresolvedMismatches(ReadRepository tx) {
-        var openByScope = new HashMap<StatementScope, Instant>();
-        var mismatches = scanAll(tx, Reconciliation.class, null, ReconciliationStatus.MISMATCH_DETECTED.name());
-        for (var report : mismatches) {
-            if (report.createdAt() == null) {
-                continue;
-            }
-            // Random report IDs carry no chronology. At identical times keep an unresolved mismatch.
-            openByScope.merge(
-                    statementScopeOf(report),
-                    report.createdAt(),
-                    (first, second) -> second.isAfter(first) ? second : first);
-        }
-        return openByScope;
-    }
-
-    private static void removeResolvedMismatches(
-            ReadRepository tx,
-            Map<StatementScope, Instant> openByScope) {
-        List<Reconciliation> matchedReports = loadCandidateMatchedReports(tx, openByScope);
-        for (var matched : matchedReports) {
-            if (matched.createdAt() == null) {
-                continue;
-            }
-            var scope = statementScopeOf(matched);
-            Instant mismatchAt = openByScope.get(scope);
-            if (mismatchAt != null && matched.createdAt().isAfter(mismatchAt)) {
-                openByScope.remove(scope);
-            }
-        }
-    }
-
-    private static List<Reconciliation> loadCandidateMatchedReports(
-            ReadRepository tx,
-            Map<StatementScope, Instant> openByScope) {
-        var merchantIds = new LinkedHashSet<String>();
-        for (var scope : openByScope.keySet()) {
-            if (scope.merchant() == null || scope.merchant().isBlank()) {
-                return scanAll(tx, Reconciliation.class, null, ReconciliationStatus.MATCHED.name());
-            }
-            merchantIds.add(scope.merchant());
-        }
-        if (merchantIds.size() > 5) {
-            return scanAll(tx, Reconciliation.class, null, ReconciliationStatus.MATCHED.name());
-        }
-        var matched = new ArrayList<Reconciliation>();
-        for (String merchantId : merchantIds) {
-            matched.addAll(scanAll(tx, Reconciliation.class, merchantId, ReconciliationStatus.MATCHED.name()));
-        }
-        return matched;
-    }
-
-    private static StatementScope statementScopeOf(Reconciliation report) {
-        String legacySource = report.periodStart() == null ? report.sourceReference() : null;
-        if (report.periodStart() == null && (legacySource == null || legacySource.isBlank())) {
-            legacySource = report.id();
-        }
-        return new StatementScope(
-                report.merchantId(),
-                report.periodStart(),
-                report.periodEnd(),
-                report.channel(),
-                report.payeeRef(),
-                legacySource);
-    }
-
     private static long stateCount(Map<String, Long> counts, Enum<?> state) {
         return counts.getOrDefault(state.name(), 0L);
     }
@@ -673,20 +548,5 @@ public class DashboardQueryService {
         definitions.put("paidOrders", "窗口内正常成交且到账的支付笔数");
         definitions.put("paidGmvCents", "按到账时间累计正常成交实收金额（分），不含异常迟到款");
         definitions.put("refundedCents", "按外部退款发生时间累计成功退款金额（分）");
-    }
-
-    private static <T extends Aggregate> List<T> scanAll(
-            ReadRepository tx,
-            Class<T> type,
-            String merchantId,
-            String state) {
-        var all = new ArrayList<T>();
-        String cursor = null;
-        do {
-            var page = tx.query(type, new Repository.Query(null, merchantId, state, cursor, 200));
-            all.addAll(page);
-            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        return all;
     }
 }

@@ -89,6 +89,12 @@
         <if test="merchantId != null">
             AND cl.merchant_id = #{merchantId}
         </if>
+        <if test="merchantIds != null and !merchantIds.isEmpty()">
+            AND cl.merchant_id IN
+            <foreach collection="merchantIds" item="mid" open="(" separator="," close=")">
+                #{mid}
+            </foreach>
+        </if>
         <if test="saleMode != null">
             AND cl.sale_mode = #{saleMode}
         </if>
@@ -104,20 +110,7 @@
                     </choose>
                 </if>
                 <foreach collection="subGroups" item="sg" separator=" AND " open="(" close=")">
-                    <choose>
-                        <when test="sg.matchedMerchantIds != null and !sg.matchedMerchantIds.isEmpty()">
-                            (
-                                <include refid="clearanceSubGroupExpr"/>
-                                OR cl.merchant_id IN
-                                <foreach collection="sg.matchedMerchantIds" item="mid" open="(" separator="," close=")">
-                                    #{mid}
-                                </foreach>
-                            )
-                        </when>
-                        <otherwise>
-                            <include refid="clearanceSubGroupExpr"/>
-                        </otherwise>
-                    </choose>
+                    <include refid="clearanceSubGroupExpr"/>
                 </foreach>
             </foreach>
         </if>
@@ -129,6 +122,12 @@
         </if>
         <if test="merchantId != null">
             AND wo.merchant_id = #{merchantId}
+        </if>
+        <if test="merchantIds != null and !merchantIds.isEmpty()">
+            AND wo.merchant_id IN
+            <foreach collection="merchantIds" item="mid" open="(" separator="," close=")">
+                #{mid}
+            </foreach>
         </if>
         <if test="spuId != null">
             AND wo.spu_id = #{spuId}
@@ -151,20 +150,7 @@
                     </choose>
                 </if>
                 <foreach collection="subGroups" item="sg" separator=" AND " open="(" close=")">
-                    <choose>
-                        <when test="sg.matchedMerchantIds != null and !sg.matchedMerchantIds.isEmpty()">
-                            (
-                                <include refid="wholesaleSubGroupExpr"/>
-                                OR wo.merchant_id IN
-                                <foreach collection="sg.matchedMerchantIds" item="mid" open="(" separator="," close=")">
-                                    #{mid}
-                                </foreach>
-                            )
-                        </when>
-                        <otherwise>
-                            <include refid="wholesaleSubGroupExpr"/>
-                        </otherwise>
-                    </choose>
+                    <include refid="wholesaleSubGroupExpr"/>
                 </foreach>
             </foreach>
         </if>
@@ -272,6 +258,15 @@
             <otherwise>wo.min_price_cents DESC, wo.id DESC</otherwise>
         </choose>
         LIMIT #{limit}
+    </select>
+
+    <select id="selectActiveMerchantNamesById"
+            resultType="com.yifulu.market.infrastructure.mybatis.catalog.query.MerchantSearchNamesRow">
+        SELECT m.legal_name AS legal_name, sf.shop_name AS shop_name
+        FROM merchant m
+        LEFT JOIN storefront sf ON sf.merchant_id = m.id
+        WHERE m.id = #{merchantId}
+          AND m.state = 'ACTIVE'
     </select>
 
     <select id="findActiveMerchantIdsByShopNameFulltext" resultType="java.lang.String">

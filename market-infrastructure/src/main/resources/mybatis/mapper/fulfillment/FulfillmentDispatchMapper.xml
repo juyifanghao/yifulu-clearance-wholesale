@@ -179,13 +179,14 @@
         )
     </insert>
 
-    <insert id="insertDispatchLine">
+    <insert id="insertDispatchLines">
         INSERT INTO fulfillment_dispatch_line (
             <include refid="FulfillmentDispatchLineColumns"/>
-        ) VALUES (
-            #{dispatchId}, #{lineId}, #{listingId}, #{title}, #{supplierSkuCode},
-            #{quantity}, #{supplierCostCents}, #{shippedQty}, #{refundedQty}
-        )
+        ) VALUES
+        <foreach collection="lines" item="line" separator=",">
+            (#{line.dispatchId}, #{line.lineId}, #{line.listingId}, #{line.title}, #{line.supplierSkuCode},
+             #{line.quantity}, #{line.supplierCostCents}, #{line.shippedQty}, #{line.refundedQty})
+        </foreach>
     </insert>
 
     <update id="updateDispatchOptimistic">
@@ -201,22 +202,56 @@
           AND version = #{expectedVersion}
     </update>
 
-    <update id="updateDispatchLine">
+    <update id="updateDispatchLinesBatch">
         UPDATE fulfillment_dispatch_line
-        SET listing_id = #{listingId},
-            title = #{title},
-            supplier_sku_code = #{supplierSkuCode},
-            quantity = #{quantity},
-            supplier_cost_cents = #{supplierCostCents},
-            shipped_qty = #{shippedQty},
-            refunded_qty = #{refundedQty}
+        SET listing_id = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.listingId}
+            </foreach>
+            ELSE listing_id END,
+            title = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.title}
+            </foreach>
+            ELSE title END,
+            supplier_sku_code = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.supplierSkuCode}
+            </foreach>
+            ELSE supplier_sku_code END,
+            quantity = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.quantity}
+            </foreach>
+            ELSE quantity END,
+            supplier_cost_cents = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.supplierCostCents}
+            </foreach>
+            ELSE supplier_cost_cents END,
+            shipped_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.shippedQty}
+            </foreach>
+            ELSE shipped_qty END,
+            refunded_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.refundedQty}
+            </foreach>
+            ELSE refunded_qty END
         WHERE dispatch_id = #{dispatchId}
-          AND line_id = #{lineId}
+          AND line_id IN
+        <foreach collection="lines" item="line" open="(" separator="," close=")">
+            #{line.lineId}
+        </foreach>
     </update>
 
-    <delete id="deleteDispatchLine">
+    <delete id="deleteDispatchLinesByIds">
         DELETE FROM fulfillment_dispatch_line
         WHERE dispatch_id = #{dispatchId}
-          AND line_id = #{lineId}
+          AND line_id IN
+        <foreach collection="lineIds" item="lid" open="(" separator="," close=")">
+            #{lid}
+        </foreach>
     </delete>
 </mapper>

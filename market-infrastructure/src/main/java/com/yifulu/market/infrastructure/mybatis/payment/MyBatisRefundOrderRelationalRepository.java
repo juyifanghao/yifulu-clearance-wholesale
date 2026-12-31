@@ -75,7 +75,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class).selectByIdForUpdate(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();

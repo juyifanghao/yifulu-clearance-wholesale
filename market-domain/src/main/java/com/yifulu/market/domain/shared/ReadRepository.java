@@ -1,6 +1,7 @@
 package com.yifulu.market.domain.shared;
 
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -76,6 +77,8 @@ public interface ReadRepository {
             long pendingReceive,
             long pendingPickup,
             long invoiceCount) {}
+
+    record PlatformInvoiceQueueSummary(long pendingInvoices, long pendingRedFlushVerifications) {}
     <T extends Aggregate> Optional<T> find(Class<T> type, String id);
 
     default <T extends Aggregate> T get(Class<T> type, String id) {
@@ -124,6 +127,33 @@ public interface ReadRepository {
             cursor = rows.size() == 200 ? rows.get(rows.size() - 1).id() : null;
         } while (cursor != null);
         return Map.copyOf(counts);
+    }
+
+    /** Counts rows grouped by explicit active state whitelist within an optional merchant scope. */
+    default <T extends Aggregate> Map<String, Long> countByStates(
+            Class<T> type, String merchantId, Set<String> states) {
+        if (states == null || states.isEmpty()) {
+            return Map.of();
+        }
+        var all = countByState(type, merchantId);
+        var filtered = new HashMap<String, Long>(states.size());
+        for (String state : states) {
+            Long count = all.get(state);
+            if (count != null && count > 0L) {
+                filtered.put(state, count);
+            }
+        }
+        return Map.copyOf(filtered);
+    }
+
+    /** 平台自营开票与红冲待核验队列 SQL 聚合（排除商家直开，下推 RED_FLUSHED 未核验判断）。 */
+    default Optional<PlatformInvoiceQueueSummary> summarizePlatformInvoiceQueues() {
+        return Optional.empty();
+    }
+
+    /** 平台对账未解决差异域数量 SQL 聚合（按账单作用域分组比较最新 MISMATCH_DETECTED 与 MATCHED 时间）。 */
+    default Optional<Long> countUnresolvedReconciliationMismatches() {
+        return Optional.empty();
     }
 
     record NewestEntry<T extends Aggregate>(T item, long updatedAtMs, String cursor) {
@@ -297,6 +327,21 @@ public interface ReadRepository {
             Instant periodStart,
             Instant periodEnd,
             Set<String> exceptionOrderIds) {
+        return Optional.empty();
+    }
+
+    /**
+     * 窗口对账轻量零 PII 投影：按订单主键集合直查处于 PAYMENT_EXCEPTION（历史模式含 REFUNDED_EXCEPTION）的订单 ID。
+     */
+    default Optional<Set<String>> findExceptionalOrderIds(Collection<String> orderIds, boolean historical) {
+        return Optional.empty();
+    }
+
+    /**
+     * 供应商代发对账时间窗下推：按可选商家/供应商与创建时间半开区间 {@code [from, to)} 直查代发派单聚合。
+     */
+    default Optional<List<FulfillmentDispatch>> findDispatchesInWindow(
+            String merchantId, String supplierId, Instant from, Instant to) {
         return Optional.empty();
     }
 
@@ -479,6 +524,30 @@ public interface ReadRepository {
             cursor = nextCursor;
         }
         return Set.copyOf(existing);
+    }
+
+    record FrequentPurchaseListingSummary(
+            String listingId,
+            String scene,
+            int orderCount,
+            int totalPurchasedQty,
+            long lastUnitPriceCents,
+            int lastPurchasedQty,
+            Instant lastPurchasedAt,
+            String lastMerchantId,
+            String lastTitle) {}
+
+    record FrequentPurchasePageSummary(
+            List<FrequentPurchaseListingSummary> items,
+            int totalCount) {}
+
+    /**
+     * 买家常购清单零 PII SQL 聚合下推（直接筛选 owner_id + payment_state='PAID' 聚合频次/最近下单时间/最新成交价；
+     * 无关系型投影实现时返回 empty 回退内存分页聚合）。
+     */
+    default Optional<FrequentPurchasePageSummary> summarizeFrequentPurchases(
+            String buyerUserId, String sceneOrNull, int limit) {
+        return Optional.empty();
     }
 
     /**

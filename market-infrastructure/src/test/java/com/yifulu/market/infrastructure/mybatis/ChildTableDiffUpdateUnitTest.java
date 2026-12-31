@@ -123,16 +123,26 @@ class ChildTableDiffUpdateUnitTest {
                 headers.put(cur.id(), new CartRow(cur.id(), cur.version() + 1, cur.ownerId(), (LocalDateTime) args[1]));
                 yield 1;
             }
-            case "updateItem" -> {
-                CartItemRow row = (CartItemRow) args[0];
-                ops.add("UPDATE:" + row.listingId());
-                items.put(row.listingId(), row);
-                yield 1;
+            case "updateItemsBatch" -> {
+                @SuppressWarnings("unchecked")
+                List<CartItemRow> batch = (List<CartItemRow>) args[1];
+                for (CartItemRow row : batch) {
+                    ops.add("UPDATE:" + row.listingId());
+                    items.put(row.listingId(), row);
+                }
+                yield batch.size();
             }
-            case "deleteItem" -> {
-                String listingId = (String) args[1];
-                ops.add("DELETE:" + listingId);
-                yield items.remove(listingId) != null ? 1 : 0;
+            case "deleteItemsByListingIds" -> {
+                @SuppressWarnings("unchecked")
+                List<String> listingIds = (List<String>) args[1];
+                int removed = 0;
+                for (String listingId : listingIds) {
+                    ops.add("DELETE:" + listingId);
+                    if (items.remove(listingId) != null) {
+                        removed++;
+                    }
+                }
+                yield removed;
             }
             default -> throw new UnsupportedOperationException(method.getName());
         });
@@ -289,16 +299,26 @@ class ChildTableDiffUpdateUnitTest {
                         (String) args[6], (String) args[7], (String) args[8]));
                 yield 1;
             }
-            case "insertMember" -> {
-                String userId = (String) args[1];
-                ops.add("INSERT:" + userId);
-                members.add(userId);
-                yield 1;
+            case "insertMembers" -> {
+                @SuppressWarnings("unchecked")
+                List<String> userIds = (List<String>) args[1];
+                for (String userId : userIds) {
+                    ops.add("INSERT:" + userId);
+                    members.add(userId);
+                }
+                yield userIds.size();
             }
-            case "deleteMember" -> {
-                String userId = (String) args[1];
-                ops.add("DELETE:" + userId);
-                yield members.remove(userId) ? 1 : 0;
+            case "deleteMembers" -> {
+                @SuppressWarnings("unchecked")
+                List<String> userIds = (List<String>) args[1];
+                int removed = 0;
+                for (String userId : userIds) {
+                    ops.add("DELETE:" + userId);
+                    if (members.remove(userId)) {
+                        removed++;
+                    }
+                }
+                yield removed;
             }
             default -> throw new UnsupportedOperationException(method.getName());
         });
@@ -355,28 +375,35 @@ class ChildTableDiffUpdateUnitTest {
                                 cur.resolutionMode(), (String) args[10], (String) args[11]));
                         yield 1;
                     }
-                    case "insertLine" -> {
-                        AfterSalesLineRow row = new AfterSalesLineRow(
-                                (String) args[0], (String) args[1], (Integer) args[2], (Long) args[3],
-                                (Integer) args[4],
-                                (Integer) args[5], (Integer) args[6], (String) args[7], (Integer) args[8]);
-                        ops.add("INSERT:" + row.lineId());
-                        lines.put(row.lineId(), row);
-                        yield 1;
+                    case "insertLines" -> {
+                        @SuppressWarnings("unchecked")
+                        List<AfterSalesLineRow> batch = (List<AfterSalesLineRow>) args[0];
+                        for (AfterSalesLineRow row : batch) {
+                            ops.add("INSERT:" + row.lineId());
+                            lines.put(row.lineId(), row);
+                        }
+                        yield batch.size();
                     }
-                    case "updateLine" -> {
-                        AfterSalesLineRow row = new AfterSalesLineRow(
-                                (String) args[0], (String) args[1], (Integer) args[2], (Long) args[3],
-                                (Integer) args[4],
-                                (Integer) args[5], (Integer) args[6], (String) args[7], (Integer) args[8]);
-                        ops.add("UPDATE:" + row.lineId());
-                        lines.put(row.lineId(), row);
-                        yield 1;
+                    case "updateLinesBatch" -> {
+                        @SuppressWarnings("unchecked")
+                        List<AfterSalesLineRow> batch = (List<AfterSalesLineRow>) args[1];
+                        for (AfterSalesLineRow row : batch) {
+                            ops.add("UPDATE:" + row.lineId());
+                            lines.put(row.lineId(), row);
+                        }
+                        yield batch.size();
                     }
-                    case "deleteLine" -> {
-                        String lineId = (String) args[1];
-                        ops.add("DELETE:" + lineId);
-                        yield lines.remove(lineId) != null ? 1 : 0;
+                    case "deleteLinesByIds" -> {
+                        @SuppressWarnings("unchecked")
+                        List<String> lineIds = (List<String>) args[1];
+                        int removed = 0;
+                        for (String lineId : lineIds) {
+                            ops.add("DELETE:" + lineId);
+                            if (lines.remove(lineId) != null) {
+                                removed++;
+                            }
+                        }
+                        yield removed;
                     }
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
@@ -448,28 +475,35 @@ class ChildTableDiffUpdateUnitTest {
                                 (String) args[5], cur.createdAt(), cur.updatedAt()));
                         yield 1;
                     }
-                    case "insertDispatchLine" -> {
-                        FulfillmentDispatchLineRow row = new FulfillmentDispatchLineRow(
-                                (String) args[0], (String) args[1], (String) args[2], (String) args[3],
-                                (String) args[4], (Integer) args[5], (Long) args[6], (Integer) args[7],
-                                (Integer) args[8]);
-                        ops.add("INSERT:" + row.lineId());
-                        lines.put(row.lineId(), row);
-                        yield 1;
+                    case "insertDispatchLines" -> {
+                        @SuppressWarnings("unchecked")
+                        List<FulfillmentDispatchLineRow> batch = (List<FulfillmentDispatchLineRow>) args[0];
+                        for (FulfillmentDispatchLineRow row : batch) {
+                            ops.add("INSERT:" + row.lineId());
+                            lines.put(row.lineId(), row);
+                        }
+                        yield batch.size();
                     }
-                    case "updateDispatchLine" -> {
-                        FulfillmentDispatchLineRow row = new FulfillmentDispatchLineRow(
-                                (String) args[0], (String) args[1], (String) args[2], (String) args[3],
-                                (String) args[4], (Integer) args[5], (Long) args[6], (Integer) args[7],
-                                (Integer) args[8]);
-                        ops.add("UPDATE:" + row.lineId());
-                        lines.put(row.lineId(), row);
-                        yield 1;
+                    case "updateDispatchLinesBatch" -> {
+                        @SuppressWarnings("unchecked")
+                        List<FulfillmentDispatchLineRow> batch = (List<FulfillmentDispatchLineRow>) args[1];
+                        for (FulfillmentDispatchLineRow row : batch) {
+                            ops.add("UPDATE:" + row.lineId());
+                            lines.put(row.lineId(), row);
+                        }
+                        yield batch.size();
                     }
-                    case "deleteDispatchLine" -> {
-                        String lineId = (String) args[1];
-                        ops.add("DELETE:" + lineId);
-                        yield lines.remove(lineId) != null ? 1 : 0;
+                    case "deleteDispatchLinesByIds" -> {
+                        @SuppressWarnings("unchecked")
+                        List<String> lineIds = (List<String>) args[1];
+                        int removed = 0;
+                        for (String lineId : lineIds) {
+                            ops.add("DELETE:" + lineId);
+                            if (lines.remove(lineId) != null) {
+                                removed++;
+                            }
+                        }
+                        yield removed;
                     }
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
@@ -542,24 +576,35 @@ class ChildTableDiffUpdateUnitTest {
                         (String) args[13], cur.createdAt(), cur.updatedAt()));
                 yield 1;
             }
-            case "insertShipmentLine" -> {
-                ShipmentLineRow row = new ShipmentLineRow(
-                        (String) args[0], (String) args[1], (Integer) args[2], (Integer) args[3], (Integer) args[4]);
-                ops.add("INSERT:" + row.lineId());
-                lines.put(row.lineId(), row);
-                yield 1;
+            case "insertShipmentLines" -> {
+                @SuppressWarnings("unchecked")
+                List<ShipmentLineRow> batch = (List<ShipmentLineRow>) args[0];
+                for (ShipmentLineRow row : batch) {
+                    ops.add("INSERT:" + row.lineId());
+                    lines.put(row.lineId(), row);
+                }
+                yield batch.size();
             }
-            case "updateShipmentLine" -> {
-                ShipmentLineRow row = new ShipmentLineRow(
-                        (String) args[0], (String) args[1], (Integer) args[2], (Integer) args[3], (Integer) args[4]);
-                ops.add("UPDATE:" + row.lineId());
-                lines.put(row.lineId(), row);
-                yield 1;
+            case "updateShipmentLinesBatch" -> {
+                @SuppressWarnings("unchecked")
+                List<ShipmentLineRow> batch = (List<ShipmentLineRow>) args[1];
+                for (ShipmentLineRow row : batch) {
+                    ops.add("UPDATE:" + row.lineId());
+                    lines.put(row.lineId(), row);
+                }
+                yield batch.size();
             }
-            case "deleteShipmentLine" -> {
-                String lineId = (String) args[1];
-                ops.add("DELETE:" + lineId);
-                yield lines.remove(lineId) != null ? 1 : 0;
+            case "deleteShipmentLinesByIds" -> {
+                @SuppressWarnings("unchecked")
+                List<String> lineIds = (List<String>) args[1];
+                int removed = 0;
+                for (String lineId : lineIds) {
+                    ops.add("DELETE:" + lineId);
+                    if (lines.remove(lineId) != null) {
+                        removed++;
+                    }
+                }
+                yield removed;
             }
             default -> throw new UnsupportedOperationException(method.getName());
         });

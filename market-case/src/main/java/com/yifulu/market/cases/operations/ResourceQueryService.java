@@ -58,6 +58,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,6 +68,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class ResourceQueryService {
     private static final int DEFAULT_PAGE_LIMIT = 100;
+    private static final int MAX_SCAN_BATCHES = 10;
+    private static final Pattern ORDER_ID_PATTERN = Pattern.compile("^ord_[A-Za-z0-9_-]{1,76}$");
+    private static final Pattern FULL_UUID_ORDER_ID_PATTERN = Pattern.compile("^ord_[0-9a-fA-F]{32}$");
     private static final Set<String> NEWEST_FIRST_VIEWS = Set.of(
             "orders", "payments", "vouchers", "refunds", "aftersales",
             "invoices", "reviews", "audit", "reconciliation", "shipments", "dispatches",
@@ -332,6 +336,27 @@ public class ResourceQueryService {
             }
             return new ReadPage(items, null);
         }
+        if (ORDER_ID_PATTERN.matcher(trimmed).matches()) {
+            boolean isFullUuidOrderId = FULL_UUID_ORDER_ID_PATTERN.matcher(trimmed).matches();
+            if (isFullUuidOrderId && blank(cursor) != null) {
+                return new ReadPage(List.of(), null);
+            }
+            Optional<TradeOrder> direct = tx.find(TradeOrder.class, trimmed);
+            if (direct.isPresent()) {
+                if (blank(cursor) != null) {
+                    return new ReadPage(List.of(), null);
+                }
+                TradeOrder order = direct.get();
+                boolean visible = (listScope.ownerId() == null || listScope.ownerId().equals(order.ownerId()))
+                        && (listScope.merchantId() == null || listScope.merchantId().equals(order.merchantId()))
+                        && (normalizedState == null || normalizedState.equals(order.state()))
+                        && (filterOrderId == null || filterOrderId.equals(order.id()));
+                return visible ? new ReadPage(List.of(rowMasker.apply(order)), null) : new ReadPage(List.of(), null);
+            }
+            if (isFullUuidOrderId) {
+                return new ReadPage(List.of(), null);
+            }
+        }
         String needle = trimmed.toLowerCase(java.util.Locale.ROOT);
         Predicate<TradeOrder> keywordFilter = order -> {
             if (filterOrderId != null && !filterOrderId.equals(order.id())) {
@@ -346,7 +371,7 @@ public class ResourceQueryService {
                             && delivery.receiver().toLowerCase(java.util.Locale.ROOT).contains(needle));
         };
         return scanFiltered(tx, TradeOrder.class, listScope.ownerId(), listScope.merchantId(), state, cursor,
-                DEFAULT_PAGE_LIMIT, newestFirst, keywordFilter, rowMasker);
+                DEFAULT_PAGE_LIMIT, newestFirst, keywordFilter, rowMasker, MAX_SCAN_BATCHES);
     }
 
     private static Optional<Listing> findListingProjection(ReadRepository tx, String id) {
@@ -553,28 +578,37 @@ public class ResourceQueryService {
     private static <T extends Aggregate, R> ReadPage scanFiltered(ReadRepository tx, Class<T> type, String ownerId,
             String merchantId, String state, String cursor, int limit, boolean newestFirst,
             Predicate<? super T> filter, Function<? super T, ? extends R> mapper) {
+        return scanFiltered(tx, type, ownerId, merchantId, state, cursor, limit, newestFirst,
+                filter, mapper, Integer.MAX_VALUE);
+    }
+
+    private static <T extends Aggregate, R> ReadPage scanFiltered(ReadRepository tx, Class<T> type, String ownerId,
+            String merchantId, String state, String cursor, int limit, boolean newestFirst,
+            Predicate<? super T> filter, Function<? super T, ? extends R> mapper, int maxBatches) {
         String normalizedState = blank(state);
         if (newestFirst) {
             return scanBatches(limit, cursor,
                     scanCursor -> tx.queryNewestPage(type,
                             new Repository.Query(ownerId, merchantId, normalizedState, scanCursor, DEFAULT_PAGE_LIMIT))
                             .entries(),
-                    ReadRepository.NewestEntry::item, ReadRepository.NewestEntry::cursor, filter, mapper);
+                    ReadRepository.NewestEntry::item, ReadRepository.NewestEntry::cursor, filter, mapper, maxBatches);
         }
         return scanBatches(limit, cursor,
                 scanCursor -> tx.query(type,
                         new Repository.Query(ownerId, merchantId, normalizedState, scanCursor, DEFAULT_PAGE_LIMIT)),
-                Function.identity(), Aggregate::id, filter, mapper);
+                Function.identity(), Aggregate::id, filter, mapper, maxBatches);
     }
 
     private static <T extends Aggregate, E, R> ReadPage scanBatches(int limit, String cursor,
             Function<String, List<E>> batchLoader, Function<E, T> itemOf, Function<E, String> cursorOf,
-            Predicate<? super T> filter, Function<? super T, ? extends R> mapper) {
+            Predicate<? super T> filter, Function<? super T, ? extends R> mapper, int maxBatches) {
         var accepted = new ArrayList<Object>(limit);
         String scanCursor = blank(cursor);
         String nextCursor = null;
-        while (accepted.size() < limit) {
+        int batchesScanned = 0;
+        while (accepted.size() < limit && batchesScanned < maxBatches) {
             var batch = batchLoader.apply(scanCursor);
+            batchesScanned++;
             if (batch.isEmpty()) {
                 nextCursor = null;
                 break;
@@ -600,6 +634,9 @@ public class ResourceQueryService {
                 break;
             }
             scanCursor = cursorOf.apply(batch.get(batch.size() - 1));
+            if (batchesScanned >= maxBatches) {
+                nextCursor = scanCursor;
+            }
         }
         return new ReadPage(accepted, nextCursor);
     }

@@ -61,9 +61,9 @@ public interface SupplierMapper {
             @Param("note") String note,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 写入单条供应商成员绑定关系。 */
-    int insertMember(@Param("supplierId") String supplierId, @Param("userId") String userId);
+    /** 批量写入供应商成员绑定关系。 */
+    int insertMembers(@Param("supplierId") String supplierId, @Param("userIds") List<String> userIds);
 
-    /** 按复合主键删除单条被移除的供应商成员绑定关系（命中 PRIMARY (supplier_id, user_id)）。 */
-    int deleteMember(@Param("supplierId") String supplierId, @Param("userId") String userId);
+    /** 按复合主键批量删除被移除的供应商成员绑定关系（命中 PRIMARY (supplier_id, user_id)）。 */
+    int deleteMembers(@Param("supplierId") String supplierId, @Param("userIds") List<String> userIds);
 }

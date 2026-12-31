@@ -14,6 +14,9 @@ public interface MerchantMapper {
     /** 按主键点查商家记录（命中 PRIMARY）。 */
     MerchantRow selectById(@Param("id") String id);
 
+    /** 按主键悲观行锁查询商家记录（命中 PRIMARY）。 */
+    MerchantRow selectByIdForUpdate(@Param("id") String id);
+
     /** 按店主用户 ID 查询归属商家（命中 uk_merchant_owner）。 */
     MerchantRow selectByOwnerId(@Param("ownerId") String ownerId);
 

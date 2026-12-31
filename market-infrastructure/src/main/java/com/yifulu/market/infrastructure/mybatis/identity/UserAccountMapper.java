@@ -15,6 +15,9 @@ public interface UserAccountMapper {
     /** 按用户主键点查：命中 PRIMARY。 */
     UserAccountRow selectById(@Param("id") String id);
 
+    /** 按用户主键悲观行锁查询：命中 PRIMARY。 */
+    UserAccountRow selectByIdForUpdate(@Param("id") String id);
+
     /** 按规范化登录名点查：命中 uk_user_account_login。 */
     UserAccountRow selectByLogin(@Param("login") String login);
 

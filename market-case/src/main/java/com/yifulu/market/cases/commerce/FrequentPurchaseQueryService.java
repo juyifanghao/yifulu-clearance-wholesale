@@ -2,18 +2,22 @@ package com.yifulu.market.cases.commerce;
 
 import com.yifulu.market.api.dto.trade.FrequentPurchaseItemResponseDTO;
 import com.yifulu.market.api.dto.trade.FrequentPurchaseListResponseDTO;
-import com.yifulu.market.cases.catalog.CatalogDetailHydrator;
 import com.yifulu.market.cases.identity.ActorAuthorization;
 import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.cases.shared.ReadOnlyCaseRuntime;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.ReadRepository.FrequentPurchaseListingSummary;
+import com.yifulu.market.domain.shared.ReadRepository.FrequentPurchasePageSummary;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
@@ -23,12 +27,14 @@ import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -69,21 +75,34 @@ public class FrequentPurchaseQueryService {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             Instant now = runtime.now();
-            Map<String, ListingStats> statsByListing = aggregatePaidOrders(tx, actor.userId(), sceneFilter);
-            if (statsByListing.isEmpty()) {
-                return new FrequentPurchaseListResponseDTO(List.of(), 0, now);
+            String sceneName = sceneFilter == null ? null : sceneFilter.name();
+            Optional<FrequentPurchasePageSummary> pushed = tx.summarizeFrequentPurchases(actor.userId(), sceneName,
+                    resolvedLimit);
+            List<FrequentPurchaseListingSummary> pageStats;
+            int totalCount;
+            if (pushed.isPresent()) {
+                FrequentPurchasePageSummary summary = pushed.get();
+                if (summary.items().isEmpty()) {
+                    return new FrequentPurchaseListResponseDTO(List.of(), 0, now);
+                }
+                pageStats = summary.items();
+                totalCount = summary.totalCount();
+            } else {
+                Map<String, ListingStats> statsByListing = aggregatePaidOrders(tx, actor.userId(), sceneFilter);
+                if (statsByListing.isEmpty()) {
+                    return new FrequentPurchaseListResponseDTO(List.of(), 0, now);
+                }
+                List<ListingStats> sortedStats = new ArrayList<>(statsByListing.values());
+                sortedStats.sort(Comparator
+                        .comparingInt(ListingStats::orderCount).reversed()
+                        .thenComparing(ListingStats::lastPurchasedAt, Comparator.reverseOrder())
+                        .thenComparing(ListingStats::listingId));
+                totalCount = sortedStats.size();
+                List<ListingStats> limited = sortedStats.size() > resolvedLimit
+                        ? sortedStats.subList(0, resolvedLimit)
+                        : sortedStats;
+                pageStats = limited.stream().map(ListingStats::toSummary).toList();
             }
-
-            List<ListingStats> sortedStats = new ArrayList<>(statsByListing.values());
-            sortedStats.sort(Comparator
-                    .comparingInt(ListingStats::orderCount).reversed()
-                    .thenComparing(ListingStats::lastPurchasedAt, Comparator.reverseOrder())
-                    .thenComparing(ListingStats::listingId));
-
-            int totalCount = sortedStats.size();
-            List<ListingStats> pageStats = sortedStats.size() > resolvedLimit
-                    ? sortedStats.subList(0, resolvedLimit)
-                    : sortedStats;
 
             List<FrequentPurchaseItemResponseDTO> hydrated = hydrateItems(tx, pageStats, now);
             return new FrequentPurchaseListResponseDTO(hydrated, totalCount, now);
@@ -124,32 +143,50 @@ public class FrequentPurchaseQueryService {
     }
 
     private List<FrequentPurchaseItemResponseDTO> hydrateItems(
-            ReadRepository tx, List<ListingStats> statsList, Instant now) {
-        List<String> listingIds = statsList.stream().map(ListingStats::listingId).toList();
+            ReadRepository tx, List<FrequentPurchaseListingSummary> statsList, Instant now) {
+        List<String> listingIds = statsList.stream().map(FrequentPurchaseListingSummary::listingId).toList();
         Map<String, WholesaleOffer> offers = tx.findAll(WholesaleOffer.class, listingIds);
         Map<String, ClearanceLot> lots = tx.findAll(ClearanceLot.class, listingIds);
 
         var stockIds = new LinkedHashSet<String>();
         var merchantIds = new LinkedHashSet<String>();
         var mixedGroupIds = new LinkedHashSet<String>();
+        var categoryCodes = new LinkedHashSet<String>();
+        var supplierIds = new LinkedHashSet<String>();
 
-        for (ListingStats stats : statsList) {
-            if (!stats.lastMerchantId.isBlank()) {
-                merchantIds.add(stats.lastMerchantId);
+        for (FrequentPurchaseListingSummary stats : statsList) {
+            if (stats.lastMerchantId() != null && !stats.lastMerchantId().isBlank()) {
+                merchantIds.add(stats.lastMerchantId());
             }
-            WholesaleOffer offer = offers.get(stats.listingId);
+            WholesaleOffer offer = offers.get(stats.listingId());
             if (offer != null) {
                 stockIds.add(offer.stockId());
                 merchantIds.add(offer.merchantId());
                 if (!offer.mixedGroupId().isBlank()) {
                     mixedGroupIds.add(offer.mixedGroupId());
                 }
+                if (offer.category() != null && !offer.category().isBlank()) {
+                    categoryCodes.add(offer.category().strip());
+                }
+                if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                        && offer.supplierId() != null
+                        && !offer.supplierId().isBlank()) {
+                    supplierIds.add(offer.supplierId());
+                }
                 continue;
             }
-            ClearanceLot lot = lots.get(stats.listingId);
+            ClearanceLot lot = lots.get(stats.listingId());
             if (lot != null) {
                 stockIds.add(lot.stockId());
                 merchantIds.add(lot.merchantId());
+                if (lot.category() != null && !lot.category().isBlank()) {
+                    categoryCodes.add(lot.category().strip());
+                }
+                if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                        && lot.supplierId() != null
+                        && !lot.supplierId().isBlank()) {
+                    supplierIds.add(lot.supplierId());
+                }
             }
         }
 
@@ -165,53 +202,116 @@ public class FrequentPurchaseQueryService {
         Map<String, MixedBatchPolicy> mixedPolicies = mixedGroupIds.isEmpty()
                 ? Map.of()
                 : tx.findAll(MixedBatchPolicy.class, new ArrayList<>(mixedGroupIds));
+        Map<String, Category> categories = prefetchCategoriesWithAncestors(tx, categoryCodes);
+        Map<String, Supplier> suppliers = supplierIds.isEmpty()
+                ? Map.of()
+                : tx.findAll(Supplier.class, new ArrayList<>(supplierIds));
 
         var result = new ArrayList<FrequentPurchaseItemResponseDTO>(statsList.size());
-        for (ListingStats stats : statsList) {
-            WholesaleOffer offer = offers.get(stats.listingId);
+        for (FrequentPurchaseListingSummary stats : statsList) {
+            WholesaleOffer offer = offers.get(stats.listingId());
             if (offer != null) {
-                result.add(hydrateWholesale(tx, stats, offer, stocks, merchants, storefronts, mixedPolicies));
+                result.add(hydrateWholesale(
+                        stats, offer, stocks, merchants, storefronts, mixedPolicies, categories, suppliers));
                 continue;
             }
-            ClearanceLot lot = lots.get(stats.listingId);
+            ClearanceLot lot = lots.get(stats.listingId());
             if (lot != null) {
-                result.add(hydrateClearance(tx, stats, lot, stocks, merchants, storefronts, now));
+                result.add(hydrateClearance(stats, lot, stocks, merchants, storefronts, categories, suppliers, now));
                 continue;
             }
-            String merchantName = resolveMerchantName(stats.lastMerchantId, merchants, storefronts);
+            String merchantName = resolveMerchantName(stats.lastMerchantId(), merchants, storefronts);
             result.add(new FrequentPurchaseItemResponseDTO(
-                    stats.listingId,
-                    stats.scene,
-                    stats.lastTitle,
-                    stats.lastMerchantId,
+                    stats.listingId(),
+                    stats.scene(),
+                    stats.lastTitle(),
+                    stats.lastMerchantId(),
                     merchantName,
                     "",
                     "件",
                     stats.orderCount(),
-                    stats.totalPurchasedQty,
-                    stats.lastUnitPriceCents,
-                    stats.lastPurchasedAt,
+                    stats.totalPurchasedQty(),
+                    stats.lastUnitPriceCents(),
+                    stats.lastPurchasedAt(),
                     false,
                     0,
-                    stats.lastUnitPriceCents,
+                    stats.lastUnitPriceCents(),
                     1,
                     1,
                     1,
                     false,
-                    stats.lastPurchasedQty,
+                    stats.lastPurchasedQty(),
                     ""));
         }
         return result;
     }
 
+    private static Map<String, Category> prefetchCategoriesWithAncestors(
+            ReadRepository tx, Set<String> initialCodes) {
+        if (initialCodes.isEmpty()) {
+            return Map.of();
+        }
+        var loaded = new HashMap<String, Category>();
+        var frontier = new LinkedHashSet<String>(initialCodes);
+        for (int depth = 0; depth < 8 && !frontier.isEmpty(); depth++) {
+            Map<String, Category> batch = tx.findAll(Category.class, new ArrayList<>(frontier));
+            loaded.putAll(batch);
+            var nextFrontier = new LinkedHashSet<String>();
+            for (Category cat : batch.values()) {
+                String parent = cat.parentCode();
+                if (parent != null && !parent.isBlank() && !loaded.containsKey(parent)) {
+                    nextFrontier.add(parent);
+                }
+            }
+            frontier = nextFrontier;
+        }
+        return loaded;
+    }
+
+    private boolean isCategoryAllowed(String code, String scene, Map<String, Category> categories) {
+        if (code == null || code.isBlank()) {
+            return false;
+        }
+        String currentCode = code.strip();
+        var visited = new HashSet<String>();
+        boolean firstLevel = true;
+        while (!currentCode.isEmpty()) {
+            if (!visited.add(currentCode)) {
+                return false;
+            }
+            Category cat = categories.get(currentCode);
+            if (cat != null) {
+                boolean allowed = firstLevel && scene != null ? cat.supportsScene(scene) : cat.enabled();
+                if (!allowed) {
+                    return false;
+                }
+                currentCode = cat.parentCode();
+            } else {
+                return runtime.settings().categories().contains(currentCode);
+            }
+            firstLevel = false;
+        }
+        return true;
+    }
+
+    private static boolean isDropshipSupplierActive(
+            String merchantId, FulfillmentMode fulfillmentMode, String supplierId, Map<String, Supplier> suppliers) {
+        if (fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP) {
+            return true;
+        }
+        Supplier supplier = supplierId == null ? null : suppliers.get(supplierId);
+        return supplier != null && supplier.merchantId().equals(merchantId) && supplier.active();
+    }
+
     private FrequentPurchaseItemResponseDTO hydrateWholesale(
-            ReadRepository tx,
-            ListingStats stats,
+            FrequentPurchaseListingSummary stats,
             WholesaleOffer offer,
             Map<String, InventoryItem> stocks,
             Map<String, Merchant> merchants,
             Map<String, Storefront> storefronts,
-            Map<String, MixedBatchPolicy> mixedPolicies) {
+            Map<String, MixedBatchPolicy> mixedPolicies,
+            Map<String, Category> categories,
+            Map<String, Supplier> suppliers) {
         InventoryItem stock = stocks.get(offer.stockId());
         Merchant merchant = merchants.get(offer.merchantId());
         String merchantName = resolveMerchantName(offer.merchantId(), merchants, storefronts);
@@ -228,9 +328,8 @@ public class FrequentPurchaseQueryService {
                 && merchant.isActive()
                 && runtime.settings().isSellerTypeAllowed(merchant.sellerType())
                 && merchant.categories().contains(offer.category())
-                && runtime.validation().categoryAllowed(tx, offer.category(), MarketScene.WHOLESALE.name())
-                && CatalogDetailHydrator.dropshipSupplierActive(
-                        tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId())
+                && isCategoryAllowed(offer.category(), MarketScene.WHOLESALE.name(), categories)
+                && isDropshipSupplierActive(offer.merchantId(), offer.fulfillmentMode(), offer.supplierId(), suppliers)
                 && available >= effectiveMinQty;
 
         long currentPriceCents = offer.tierPrice(offer.minOrderQty());
@@ -245,9 +344,9 @@ public class FrequentPurchaseQueryService {
                 image,
                 offer.unit(),
                 stats.orderCount(),
-                stats.totalPurchasedQty,
-                stats.lastUnitPriceCents,
-                stats.lastPurchasedAt,
+                stats.totalPurchasedQty(),
+                stats.lastUnitPriceCents(),
+                stats.lastPurchasedAt(),
                 purchasable,
                 available,
                 currentPriceCents,
@@ -255,17 +354,18 @@ public class FrequentPurchaseQueryService {
                 offer.purchaseStep(),
                 effectiveMinQty,
                 mixedWaivable,
-                stats.lastPurchasedQty,
+                stats.lastPurchasedQty(),
                 specSummary);
     }
 
     private FrequentPurchaseItemResponseDTO hydrateClearance(
-            ReadRepository tx,
-            ListingStats stats,
+            FrequentPurchaseListingSummary stats,
             ClearanceLot lot,
             Map<String, InventoryItem> stocks,
             Map<String, Merchant> merchants,
             Map<String, Storefront> storefronts,
+            Map<String, Category> categories,
+            Map<String, Supplier> suppliers,
             Instant now) {
         InventoryItem stock = stocks.get(lot.stockId());
         Merchant merchant = merchants.get(lot.merchantId());
@@ -279,9 +379,8 @@ public class FrequentPurchaseQueryService {
                 && merchant.isActive()
                 && runtime.settings().isSellerTypeAllowed(merchant.sellerType())
                 && merchant.categories().contains(lot.category())
-                && runtime.validation().categoryAllowed(tx, lot.category(), MarketScene.CLEARANCE.name())
-                && CatalogDetailHydrator.dropshipSupplierActive(
-                        tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId())
+                && isCategoryAllowed(lot.category(), MarketScene.CLEARANCE.name(), categories)
+                && isDropshipSupplierActive(lot.merchantId(), lot.fulfillmentMode(), lot.supplierId(), suppliers)
                 && available > 0;
 
         String image = lot.disclosure() != null && !lot.disclosure().images().isEmpty()
@@ -297,9 +396,9 @@ public class FrequentPurchaseQueryService {
                 image,
                 resolveClearanceUnit(lot),
                 stats.orderCount(),
-                stats.totalPurchasedQty,
-                stats.lastUnitPriceCents,
-                stats.lastPurchasedAt,
+                stats.totalPurchasedQty(),
+                stats.lastUnitPriceCents(),
+                stats.lastPurchasedAt(),
                 purchasable,
                 available,
                 lot.unitOrLotPriceCents(),
@@ -307,7 +406,7 @@ public class FrequentPurchaseQueryService {
                 1,
                 1,
                 false,
-                stats.lastPurchasedQty,
+                stats.lastPurchasedQty(),
                 specSummary);
     }
 
@@ -413,6 +512,19 @@ public class FrequentPurchaseQueryService {
 
         Instant lastPurchasedAt() {
             return lastPurchasedAt;
+        }
+
+        FrequentPurchaseListingSummary toSummary() {
+            return new FrequentPurchaseListingSummary(
+                    listingId,
+                    scene,
+                    orderCount(),
+                    totalPurchasedQty,
+                    lastUnitPriceCents,
+                    lastPurchasedQty,
+                    lastPurchasedAt,
+                    lastMerchantId,
+                    lastTitle);
         }
 
         private static int saturateAdd(int a, int b) {

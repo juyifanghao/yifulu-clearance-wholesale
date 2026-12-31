@@ -83,6 +83,90 @@
         GROUP BY <include refid="stateSelectExpr"/>
     </select>
 
+    <select id="countByStatesFiltered"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.StateCountRow">
+        SELECT ${table.stateColumn()} AS state_key,
+               COUNT(*) AS row_count
+        FROM ${table.tableName()}
+        WHERE
+        <if test="merchantId != null and table.merchantColumn() != null">
+            ${table.merchantColumn()} = #{merchantId} AND
+        </if>
+        ${table.stateColumn()} IN
+        <foreach collection="states" item="state" open="(" separator=", " close=")">
+            #{state}
+        </foreach>
+        GROUP BY ${table.stateColumn()}
+    </select>
+
+    <select id="summarizePlatformInvoiceQueues"
+            resultType="com.yifulu.market.infrastructure.mybatis.operations.query.PlatformInvoiceQueueRow">
+        SELECT
+            COALESCE(SUM(CASE
+                WHEN r.state IN ('REQUESTED', 'RED_FLUSH_REQUIRED', 'RED_FLUSH_PENDING_VERIFICATION')
+                    THEN 1
+                WHEN r.state = 'RED_FLUSHED'
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM invoice_document d FORCE INDEX (ix_invoice_doc_request)
+                     WHERE d.invoice_request_id = r.id
+                       AND d.document_no &lt;&gt; d.blue_invoice_no
+                       AND d.blue_invoice_no = r.invoice_no
+                       AND d.document_no = r.red_flush_invoice_no
+                       AND d.verified_at IS NOT NULL
+                       AND d.amount_cents = r.amount_cents
+                 )
+                    THEN 1
+                ELSE 0
+            END), 0) AS pending_invoices,
+            COALESCE(SUM(CASE
+                WHEN r.state = 'RED_FLUSH_PENDING_VERIFICATION'
+                    THEN 1
+                WHEN r.state = 'RED_FLUSHED'
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM invoice_document d FORCE INDEX (ix_invoice_doc_request)
+                     WHERE d.invoice_request_id = r.id
+                       AND d.document_no &lt;&gt; d.blue_invoice_no
+                       AND d.blue_invoice_no = r.invoice_no
+                       AND d.document_no = r.red_flush_invoice_no
+                       AND d.verified_at IS NOT NULL
+                       AND d.amount_cents = r.amount_cents
+                 )
+                    THEN 1
+                ELSE 0
+            END), 0) AS pending_red_flush_verifications
+        FROM invoice_request r FORCE INDEX (ix_invoice_request_state)
+        WHERE r.state IN ('REQUESTED', 'RED_FLUSH_REQUIRED', 'RED_FLUSH_PENDING_VERIFICATION', 'RED_FLUSHED')
+          AND r.issuer_mode &lt;&gt; 'MERCHANT_DIRECT'
+    </select>
+
+    <select id="selectUnresolvedReconciliationMismatchScopes" resultType="java.lang.Integer">
+        SELECT 1
+        FROM reconciliation FORCE INDEX (ix_reconciliation_status_created)
+        WHERE status IN ('MISMATCH_DETECTED', 'MATCHED')
+        GROUP BY
+            merchant_id,
+            period_start,
+            period_end,
+            channel,
+            payee_ref,
+            CASE
+                WHEN period_start IS NULL THEN
+                    CASE
+                        WHEN source_reference IS NULL OR TRIM(source_reference) = '' THEN id
+                        ELSE source_reference
+                    END
+                ELSE NULL
+            END
+        HAVING MAX(CASE WHEN status = 'MISMATCH_DETECTED' THEN created_at END) IS NOT NULL
+           AND (
+               MAX(CASE WHEN status = 'MATCHED' THEN created_at END) IS NULL
+               OR MAX(CASE WHEN status = 'MATCHED' THEN created_at END)
+                  &lt;= MAX(CASE WHEN status = 'MISMATCH_DETECTED' THEN created_at END)
+           )
+    </select>
+
     <select id="countOrdersCreatedPlatform" resultType="long">
         SELECT COUNT(*)
         FROM trade_order FORCE INDEX (ix_trade_order_state_created)

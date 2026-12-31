@@ -162,18 +162,53 @@
         LIMIT 1
     </select>
 
-    <update id="updateOrderLineLedger">
+    <update id="updateOrderLineLedgersBatch">
         UPDATE trade_order_line
-        SET shipped_qty = #{line.shippedQty},
-            received_qty = #{line.receivedQty},
-            held_qty = #{line.heldQty},
-            paid_refund_qty = #{line.paidRefundQty},
-            held_cents = #{line.heldCents},
-            paid_refund_cents = #{line.paidRefundCents},
-            unshipped_refunded_qty = #{line.unshippedRefundedQty},
-            in_transit_refunded_qty = #{line.inTransitRefundedQty}
-        WHERE order_id = #{line.orderId}
-          AND line_id = #{line.lineId}
+        SET shipped_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.shippedQty}
+            </foreach>
+            ELSE shipped_qty END,
+            received_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.receivedQty}
+            </foreach>
+            ELSE received_qty END,
+            held_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.heldQty}
+            </foreach>
+            ELSE held_qty END,
+            paid_refund_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.paidRefundQty}
+            </foreach>
+            ELSE paid_refund_qty END,
+            held_cents = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.heldCents}
+            </foreach>
+            ELSE held_cents END,
+            paid_refund_cents = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.paidRefundCents}
+            </foreach>
+            ELSE paid_refund_cents END,
+            unshipped_refunded_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.unshippedRefundedQty}
+            </foreach>
+            ELSE unshipped_refunded_qty END,
+            in_transit_refunded_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.inTransitRefundedQty}
+            </foreach>
+            ELSE in_transit_refunded_qty END
+        WHERE order_id = #{orderId}
+          AND line_id IN
+        <foreach collection="lines" item="line" open="(" separator="," close=")">
+            #{line.lineId}
+        </foreach>
     </update>
 
     <select id="selectByMerchantAndStateFirstPage" resultType="com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow">
@@ -321,5 +356,68 @@
         WHERE state IN ('ACTIVE', 'COMPLETED', 'CLOSED')
           AND paid_at &gt;= #{fromInclusive}
           AND paid_at &lt; #{toExclusive}
+    </select>
+
+    <select id="selectBuyerFrequentPurchaseListings"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.BuyerFrequentListingRow">
+        SELECT l.listing_id AS listing_id,
+               MIN(o.scene) AS scene,
+               COUNT(DISTINCT o.id) AS order_count,
+               SUM(l.quantity) AS total_purchased_qty,
+               MAX(o.created_at) AS last_purchased_at,
+               SUBSTRING_INDEX(
+                   MAX(CONCAT(
+                       DATE_FORMAT(o.created_at, '%Y%m%d%H%i%s'),
+                       LPAD(MICROSECOND(o.created_at), 6, '0'),
+                       '|',
+                       o.id
+                   )),
+                   '|',
+                   -1
+               ) AS last_order_id
+        FROM trade_order o USE INDEX (ix_trade_order_owner_state_created)
+        INNER JOIN trade_order_line l ON l.order_id = o.id
+        WHERE o.owner_id = #{ownerId}
+          AND o.payment_state = 'PAID'
+        <if test="scene != null">
+          AND o.scene = #{scene}
+        </if>
+        GROUP BY l.listing_id
+        ORDER BY order_count DESC, last_purchased_at DESC, l.listing_id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countBuyerFrequentPurchaseListings" resultType="int">
+        SELECT COUNT(DISTINCT l.listing_id)
+        FROM trade_order o USE INDEX (ix_trade_order_owner_state_created)
+        INNER JOIN trade_order_line l ON l.order_id = o.id
+        WHERE o.owner_id = #{ownerId}
+          AND o.payment_state = 'PAID'
+        <if test="scene != null">
+          AND o.scene = #{scene}
+        </if>
+    </select>
+
+    <select id="selectLatestPurchasedLineSnapshots"
+            resultType="com.yifulu.market.infrastructure.mybatis.trade.OrderLineSnapshotRow">
+        SELECT o.id AS order_id,
+               o.merchant_id AS merchant_id,
+               o.created_at AS created_at,
+               l.line_id AS line_id,
+               l.listing_id AS listing_id,
+               l.title AS title,
+               l.quantity AS quantity,
+               l.goods_cents AS goods_cents
+        FROM trade_order o
+        INNER JOIN trade_order_line l ON l.order_id = o.id
+        WHERE o.id IN
+        <foreach collection="orderIds" item="oid" open="(" separator="," close=")">
+            #{oid}
+        </foreach>
+          AND l.listing_id IN
+        <foreach collection="listingIds" item="lid" open="(" separator="," close=")">
+            #{lid}
+        </foreach>
+        ORDER BY l.line_id ASC
     </select>
 </mapper>

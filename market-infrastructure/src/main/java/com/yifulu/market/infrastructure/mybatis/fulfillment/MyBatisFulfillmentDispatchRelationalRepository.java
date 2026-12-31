@@ -26,6 +26,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisFulfillmentDispatchRelationalRepository implements FulfillmentDispatchRelationalRepository {
     static final String TABLE_NAME = "fulfillment_dispatch";
     private static final String COL_PHONE = "phone_enc";
+    private static final int BATCH_SIZE = 200;
     private static final Map<String, ErrorCode> UNIQUE_ERRORS = Map.of(
             "uk_dispatch_order_supplier", CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
 
@@ -64,7 +65,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
             return Optional.empty();
         }
         String normalizedId = dispatchId.strip();
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             FulfillmentDispatchRow row = mapper.selectByIdForUpdate(normalizedId);
             if (row == null) {
@@ -304,17 +305,9 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
     }
 
     private static void insertLines(FulfillmentDispatchMapper mapper, FulfillmentDispatch dispatch) {
-        for (FulfillmentDispatchLineRow row : toLineRows(dispatch)) {
-            mapper.insertDispatchLine(
-                    row.dispatchId(),
-                    row.lineId(),
-                    row.listingId(),
-                    row.title(),
-                    row.supplierSkuCode(),
-                    row.quantity(),
-                    row.supplierCostCents(),
-                    row.shippedQty(),
-                    row.refundedQty());
+        List<FulfillmentDispatchLineRow> rows = toLineRows(dispatch);
+        for (int start = 0; start < rows.size(); start += BATCH_SIZE) {
+            mapper.insertDispatchLines(rows.subList(start, Math.min(start + BATCH_SIZE, rows.size())));
         }
     }
 
@@ -329,36 +322,32 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         for (FulfillmentDispatchLineRow row : desiredRows) {
             desiredByLine.put(row.lineId(), row);
         }
+        var toDelete = new ArrayList<String>();
         for (FulfillmentDispatchLineRow existing : existingRows) {
             if (!desiredByLine.containsKey(existing.lineId())) {
-                mapper.deleteDispatchLine(dispatch.id(), existing.lineId());
+                toDelete.add(existing.lineId());
             }
         }
+        var toInsert = new ArrayList<FulfillmentDispatchLineRow>();
+        var toUpdate = new ArrayList<FulfillmentDispatchLineRow>();
         for (FulfillmentDispatchLineRow desired : desiredRows) {
             FulfillmentDispatchLineRow existing = existingByLine.get(desired.lineId());
             if (existing == null) {
-                mapper.insertDispatchLine(
-                        desired.dispatchId(),
-                        desired.lineId(),
-                        desired.listingId(),
-                        desired.title(),
-                        desired.supplierSkuCode(),
-                        desired.quantity(),
-                        desired.supplierCostCents(),
-                        desired.shippedQty(),
-                        desired.refundedQty());
+                toInsert.add(desired);
             } else if (!existing.equals(desired)) {
-                mapper.updateDispatchLine(
-                        desired.dispatchId(),
-                        desired.lineId(),
-                        desired.listingId(),
-                        desired.title(),
-                        desired.supplierSkuCode(),
-                        desired.quantity(),
-                        desired.supplierCostCents(),
-                        desired.shippedQty(),
-                        desired.refundedQty());
+                toUpdate.add(desired);
             }
+        }
+        for (int start = 0; start < toDelete.size(); start += BATCH_SIZE) {
+            mapper.deleteDispatchLinesByIds(
+                    dispatch.id(), toDelete.subList(start, Math.min(start + BATCH_SIZE, toDelete.size())));
+        }
+        for (int start = 0; start < toUpdate.size(); start += BATCH_SIZE) {
+            mapper.updateDispatchLinesBatch(
+                    dispatch.id(), toUpdate.subList(start, Math.min(start + BATCH_SIZE, toUpdate.size())));
+        }
+        for (int start = 0; start < toInsert.size(); start += BATCH_SIZE) {
+            mapper.insertDispatchLines(toInsert.subList(start, Math.min(start + BATCH_SIZE, toInsert.size())));
         }
     }
 

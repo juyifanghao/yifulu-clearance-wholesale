@@ -15,6 +15,14 @@
         WHERE id = #{id}
     </select>
 
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
+        SELECT
+        <include refid="UserAccountColumns"/>
+        FROM user_account
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
     <select id="selectByLogin" resultType="com.yifulu.market.infrastructure.mybatis.identity.UserAccountRow">
         SELECT
         <include refid="UserAccountColumns"/>

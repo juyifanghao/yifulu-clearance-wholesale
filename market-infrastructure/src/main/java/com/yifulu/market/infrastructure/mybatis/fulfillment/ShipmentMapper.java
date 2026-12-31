@@ -158,13 +158,8 @@ public interface ShipmentMapper {
             @Param("previousTrackingNo") String previousTrackingNo,
             @Param("createdAt") LocalDateTime createdAt);
 
-    /** 写入单条包裹商品明细行。 */
-    int insertShipmentLine(
-            @Param("shipmentId") String shipmentId,
-            @Param("lineId") String lineId,
-            @Param("quantity") int quantity,
-            @Param("receivedQty") int receivedQty,
-            @Param("inTransitRefundedQty") int inTransitRefundedQty);
+    /** 批量写入包裹商品明细行。 */
+    int insertShipmentLines(@Param("lines") List<ShipmentLineRow> lines);
 
     /** 基于主键、所属商家与显式版本号执行乐观锁更新（命中 PRIMARY）。 */
     int updateShipmentOptimistic(
@@ -184,14 +179,13 @@ public interface ShipmentMapper {
             @Param("previousTrackingNo") String previousTrackingNo,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 按复合主键增量更新单条包裹商品明细行（命中 PRIMARY (shipment_id, line_id)）。 */
-    int updateShipmentLine(
+    /** 按复合主键批量增量更新包裹商品明细行（命中 PRIMARY (shipment_id, line_id)）。 */
+    int updateShipmentLinesBatch(
             @Param("shipmentId") String shipmentId,
-            @Param("lineId") String lineId,
-            @Param("quantity") int quantity,
-            @Param("receivedQty") int receivedQty,
-            @Param("inTransitRefundedQty") int inTransitRefundedQty);
+            @Param("lines") List<ShipmentLineRow> lines);
 
-    /** 按复合主键删除单条被移除的包裹商品明细行（命中 PRIMARY (shipment_id, line_id)）。 */
-    int deleteShipmentLine(@Param("shipmentId") String shipmentId, @Param("lineId") String lineId);
+    /** 按复合主键批量删除被移除的包裹商品明细行（命中 PRIMARY (shipment_id, line_id)）。 */
+    int deleteShipmentLinesByIds(
+            @Param("shipmentId") String shipmentId,
+            @Param("lineIds") List<String> lineIds);
 }

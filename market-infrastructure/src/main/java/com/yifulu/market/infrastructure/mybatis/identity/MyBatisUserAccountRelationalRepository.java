@@ -71,6 +71,19 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         }
     }
 
+    public Optional<UserAccount> findByIdForUpdate(String userId) {
+        String normalizedUserId = Checks.text(userId, "USER_ID", 80);
+        try {
+            return tx.inActiveWriteSession(session -> {
+                UserAccountRow row = session.getMapper(UserAccountMapper.class)
+                        .selectByIdForUpdate(normalizedUserId);
+                return Optional.ofNullable(row).map(r -> toDomain(r, cryptoSupport));
+            });
+        } catch (RuntimeException ex) {
+            throw IdentityMyBatisSupport.translatePersistenceError(ex);
+        }
+    }
+
     @Override
     public Optional<UserAccount> findByLogin(String login) {
         String normalizedLogin = normalizeLogin(login);

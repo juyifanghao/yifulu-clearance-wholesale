@@ -202,13 +202,14 @@
         )
     </insert>
 
-    <insert id="insertLine">
+    <insert id="insertLines">
         INSERT INTO after_sales_line (
             <include refid="AfterSalesLineColumns"/>
-        ) VALUES (
-            #{caseId}, #{lineId}, #{quantity}, #{amountCents}, #{unshippedQty},
-            #{postReceiptQty}, #{inTransitQty}, #{targetShipmentId}, #{settledUnshippedQty}
-        )
+        ) VALUES
+        <foreach collection="lines" item="line" separator=",">
+            (#{line.caseId}, #{line.lineId}, #{line.quantity}, #{line.amountCents}, #{line.unshippedQty},
+             #{line.postReceiptQty}, #{line.inTransitQty}, #{line.targetShipmentId}, #{line.settledUnshippedQty})
+        </foreach>
     </insert>
 
     <update id="updateCaseOptimistic">
@@ -230,22 +231,56 @@
           AND version = #{expectedVersion}
     </update>
 
-    <update id="updateLine">
+    <update id="updateLinesBatch">
         UPDATE after_sales_line
-        SET quantity = #{quantity},
-            amount_cents = #{amountCents},
-            unshipped_qty = #{unshippedQty},
-            post_receipt_qty = #{postReceiptQty},
-            in_transit_qty = #{inTransitQty},
-            target_shipment_id = #{targetShipmentId},
-            settled_unshipped_qty = #{settledUnshippedQty}
+        SET quantity = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.quantity}
+            </foreach>
+            ELSE quantity END,
+            amount_cents = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.amountCents}
+            </foreach>
+            ELSE amount_cents END,
+            unshipped_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.unshippedQty}
+            </foreach>
+            ELSE unshipped_qty END,
+            post_receipt_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.postReceiptQty}
+            </foreach>
+            ELSE post_receipt_qty END,
+            in_transit_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.inTransitQty}
+            </foreach>
+            ELSE in_transit_qty END,
+            target_shipment_id = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.targetShipmentId}
+            </foreach>
+            ELSE target_shipment_id END,
+            settled_unshipped_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.settledUnshippedQty}
+            </foreach>
+            ELSE settled_unshipped_qty END
         WHERE case_id = #{caseId}
-          AND line_id = #{lineId}
+          AND line_id IN
+        <foreach collection="lines" item="line" open="(" separator="," close=")">
+            #{line.lineId}
+        </foreach>
     </update>
 
-    <delete id="deleteLine">
+    <delete id="deleteLinesByIds">
         DELETE FROM after_sales_line
         WHERE case_id = #{caseId}
-          AND line_id = #{lineId}
+          AND line_id IN
+        <foreach collection="lineIds" item="lid" open="(" separator="," close=")">
+            #{lid}
+        </foreach>
     </delete>
 </mapper>

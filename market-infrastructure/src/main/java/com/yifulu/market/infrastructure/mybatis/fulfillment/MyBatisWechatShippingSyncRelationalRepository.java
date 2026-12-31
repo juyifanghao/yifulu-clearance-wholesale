@@ -61,7 +61,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
             return Optional.empty();
         }
         String normalizedId = syncId.strip();
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             WechatShippingSyncRow row = session.getMapper(WechatShippingSyncMapper.class)
                     .selectByIdForUpdate(normalizedId);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));

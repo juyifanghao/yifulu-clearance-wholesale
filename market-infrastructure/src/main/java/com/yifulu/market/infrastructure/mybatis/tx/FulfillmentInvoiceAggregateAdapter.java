@@ -9,6 +9,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentDispatchMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.InvoiceRequestMapper;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisAfterSalesCaseRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisFulfillmentDispatchRelationalRepository;
@@ -180,8 +181,12 @@ public final class FulfillmentInvoiceAggregateAdapter implements SubdomainAggreg
         return batchHydrator.findDropshipShipmentsByOrderIds(session, merchantId, orderIds);
     }
 
-    Optional<String> findDispatchIdByOrderAndSupplier(String orderId, String supplierId) {
-        return dispatches.findByOrderIdAndSupplierId(orderId, supplierId).map(FulfillmentDispatch::id);
+    Optional<String> findDispatchIdByOrderAndSupplier(SqlSession session, String orderId, String supplierId) {
+        if (orderId == null || orderId.isBlank() || supplierId == null || supplierId.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(session.getMapper(FulfillmentDispatchMapper.class)
+                .selectIdByOrderIdAndSupplierId(orderId.strip(), supplierId.strip()));
     }
 
     Optional<String> findInvoiceRequestIdByDocumentNo(SqlSession session, String documentNo) {

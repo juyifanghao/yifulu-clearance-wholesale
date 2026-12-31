@@ -274,12 +274,13 @@
         )
     </insert>
 
-    <insert id="insertShipmentLine">
+    <insert id="insertShipmentLines">
         INSERT INTO shipment_line (
             <include refid="ShipmentLineColumns"/>
-        ) VALUES (
-            #{shipmentId}, #{lineId}, #{quantity}, #{receivedQty}, #{inTransitRefundedQty}
-        )
+        ) VALUES
+        <foreach collection="lines" item="line" separator=",">
+            (#{line.shipmentId}, #{line.lineId}, #{line.quantity}, #{line.receivedQty}, #{line.inTransitRefundedQty})
+        </foreach>
     </insert>
 
     <update id="updateShipmentOptimistic">
@@ -303,18 +304,36 @@
           AND version = #{expectedVersion}
     </update>
 
-    <update id="updateShipmentLine">
+    <update id="updateShipmentLinesBatch">
         UPDATE shipment_line
-        SET quantity = #{quantity},
-            received_qty = #{receivedQty},
-            in_transit_refunded_qty = #{inTransitRefundedQty}
+        SET quantity = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.quantity}
+            </foreach>
+            ELSE quantity END,
+            received_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.receivedQty}
+            </foreach>
+            ELSE received_qty END,
+            in_transit_refunded_qty = CASE line_id
+            <foreach collection="lines" item="line">
+                WHEN #{line.lineId} THEN #{line.inTransitRefundedQty}
+            </foreach>
+            ELSE in_transit_refunded_qty END
         WHERE shipment_id = #{shipmentId}
-          AND line_id = #{lineId}
+          AND line_id IN
+        <foreach collection="lines" item="line" open="(" separator="," close=")">
+            #{line.lineId}
+        </foreach>
     </update>
 
-    <delete id="deleteShipmentLine">
+    <delete id="deleteShipmentLinesByIds">
         DELETE FROM shipment_line
         WHERE shipment_id = #{shipmentId}
-          AND line_id = #{lineId}
+          AND line_id IN
+        <foreach collection="lineIds" item="lid" open="(" separator="," close=")">
+            #{lid}
+        </foreach>
     </delete>
 </mapper>

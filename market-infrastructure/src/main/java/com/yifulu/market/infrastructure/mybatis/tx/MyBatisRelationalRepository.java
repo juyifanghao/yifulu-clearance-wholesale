@@ -1,12 +1,16 @@
 package com.yifulu.market.infrastructure.mybatis.tx;
 
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.infrastructure.adapter.repository.BatchInventoryMovementRepository;
+import com.yifulu.market.infrastructure.mybatis.catalog.MyBatisInventoryItemRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.ClearanceLotMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.WholesaleOfferMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryAdapter;
@@ -23,6 +27,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,7 +46,7 @@ import org.apache.ibatis.session.SqlSession;
  * {@link AggregateAdapterRegistry} 及子域适配器，并将公开目录、经营看板及财务/代发对账 SQL 读模型
  * 分别委派给对应子域 {@code query/} 读模型适配器。
  */
-final class MyBatisRelationalRepository implements Repository, CatalogReadRepository {
+final class MyBatisRelationalRepository implements Repository, CatalogReadRepository, BatchInventoryMovementRepository {
     private static final int LOOKUP_BATCH_SIZE = 500;
 
     private final SqlSession session;
@@ -87,6 +92,18 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     public <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
         requireWritable();
         return registry.findForUpdate(session, type, id);
+    }
+
+    @Override
+    public List<InventoryItem> findInventoryItemsByIdsForUpdate(List<String> stockIds) {
+        requireWritable();
+        return new MyBatisInventoryItemRelationalRepository(session).findByIdsForUpdate(stockIds);
+    }
+
+    @Override
+    public void updateInventoryItemsOptimisticBatch(List<OptimisticInventoryUpdate> updates) {
+        requireWritable();
+        new MyBatisInventoryItemRelationalRepository(session).updateBatchWithOptimisticLock(updates);
     }
 
     @Override
@@ -152,7 +169,7 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
 
     @Override
     public Optional<String> findDispatchIdByOrderAndSupplier(String orderId, String supplierId) {
-        return fulfillmentInvoice.findDispatchIdByOrderAndSupplier(orderId, supplierId);
+        return fulfillmentInvoice.findDispatchIdByOrderAndSupplier(session, orderId, supplierId);
     }
 
     @Override
@@ -179,6 +196,22 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     @Override
     public <T extends Aggregate> Map<String, Long> countByState(Class<T> type, String merchantId) {
         return dashboardQueries.countByState(session, type, merchantId);
+    }
+
+    @Override
+    public <T extends Aggregate> Map<String, Long> countByStates(
+            Class<T> type, String merchantId, Set<String> states) {
+        return dashboardQueries.countByStates(session, type, merchantId, states);
+    }
+
+    @Override
+    public Optional<PlatformInvoiceQueueSummary> summarizePlatformInvoiceQueues() {
+        return dashboardQueries.summarizePlatformInvoiceQueues(session);
+    }
+
+    @Override
+    public Optional<Long> countUnresolvedReconciliationMismatches() {
+        return dashboardQueries.countUnresolvedReconciliationMismatches(session);
     }
 
     @Override
@@ -225,6 +258,27 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
             String merchantId, Instant periodStart, Instant periodEnd, Set<String> exceptionOrderIds) {
         return reconciliationQueries.findSucceededRefundIdsForReconciliation(
                 session, merchantId, periodStart, periodEnd, exceptionOrderIds);
+    }
+
+    @Override
+    public Optional<Set<String>> findExceptionalOrderIds(Collection<String> orderIds, boolean historical) {
+        return reconciliationQueries.findExceptionalOrderIds(session, orderIds, historical);
+    }
+
+    @Override
+    public Optional<List<FulfillmentDispatch>> findDispatchesInWindow(
+            String merchantId, String supplierId, Instant from, Instant to) {
+        List<String> dispatchIds = reconciliationQueries.findDispatchIdsInWindow(
+                session, merchantId, supplierId, from, to);
+        if (dispatchIds.isEmpty()) {
+            return Optional.of(List.of());
+        }
+        var dispatches = new ArrayList<FulfillmentDispatch>(dispatchIds.size());
+        for (int start = 0; start < dispatchIds.size(); start += LOOKUP_BATCH_SIZE) {
+            List<String> chunk = dispatchIds.subList(start, Math.min(start + LOOKUP_BATCH_SIZE, dispatchIds.size()));
+            dispatches.addAll(registry.findAllByIds(session, FulfillmentDispatch.class, chunk).values());
+        }
+        return Optional.of(List.copyOf(dispatches));
     }
 
     @Override
@@ -376,6 +430,12 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
             return List.of();
         }
         return tradePayment.findOrdersByReceiverPhone(normalizedPhone.strip(), requirePositiveLimit(limit));
+    }
+
+    @Override
+    public Optional<FrequentPurchasePageSummary> summarizeFrequentPurchases(
+            String buyerUserId, String sceneOrNull, int limit) {
+        return tradePayment.summarizeFrequentPurchases(session, buyerUserId, sceneOrNull, requirePositiveLimit(limit));
     }
 
     @Override

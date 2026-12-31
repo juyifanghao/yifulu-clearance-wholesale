@@ -59,6 +59,16 @@ public final class MyBatisAppointmentRelationalRepository implements Appointment
         });
     }
 
+    public Optional<Appointment> findByIdForUpdate(String appointmentId) {
+        return TradeMyBatisSupport.inActiveWriteSession(tx, session -> {
+            if (TradeMyBatisSupport.isBlank(appointmentId)) {
+                return Optional.empty();
+            }
+            AppointmentRow row = session.getMapper(AppointmentMapper.class).selectByIdForUpdate(appointmentId);
+            return row == null ? Optional.empty() : Optional.of(toDomain(row));
+        });
+    }
+
     @Override
     public Optional<Appointment> findByIdAndMerchantId(String appointmentId, String merchantId) {
         if (TradeMyBatisSupport.isBlank(appointmentId) || TradeMyBatisSupport.isBlank(merchantId)) {

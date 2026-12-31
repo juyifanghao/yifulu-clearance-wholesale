@@ -17,6 +17,8 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /** 批发进货车受控原生 MyBatis 仓储适配器（对应 cart 与 cart_item，采用显式 sort_order 保序）。 */
 public final class MyBatisCartRelationalRepository implements CartRelationalRepository {
+    private static final int BATCH_SIZE = 200;
+
     private final SpringMyBatisTx tx;
     private final Clock clock;
 
@@ -53,6 +55,17 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
         return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             CartMapper mapper = session.getMapper(CartMapper.class);
             CartRow header = mapper.selectCartById(cartId);
+            return assembleCart(mapper, header);
+        });
+    }
+
+    public Optional<Cart> findByIdForUpdate(String cartId) {
+        return TradeMyBatisSupport.inActiveWriteSession(tx, session -> {
+            if (TradeMyBatisSupport.isBlank(cartId)) {
+                return Optional.empty();
+            }
+            CartMapper mapper = session.getMapper(CartMapper.class);
+            CartRow header = mapper.selectCartByIdForUpdate(cartId);
             return assembleCart(mapper, header);
         });
     }
@@ -104,8 +117,8 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
 
     private static void insertItemsIfPresent(CartMapper mapper, Cart cart, LocalDateTime now) {
         List<CartItemRow> rows = toItemRows(cart, now);
-        if (!rows.isEmpty()) {
-            mapper.insertItems(rows);
+        for (int start = 0; start < rows.size(); start += BATCH_SIZE) {
+            mapper.insertItems(rows.subList(start, Math.min(start + BATCH_SIZE, rows.size())));
         }
     }
 
@@ -120,22 +133,32 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
         for (CartItemRow row : desiredRows) {
             desiredByListing.put(row.listingId(), row);
         }
+        var toDelete = new ArrayList<String>();
         for (CartItemRow existing : existingRows) {
             if (!desiredByListing.containsKey(existing.listingId())) {
-                mapper.deleteItem(cart.id(), existing.listingId());
+                toDelete.add(existing.listingId());
             }
         }
         var toInsert = new ArrayList<CartItemRow>();
+        var toUpdate = new ArrayList<CartItemRow>();
         for (CartItemRow desired : desiredRows) {
             CartItemRow existing = existingByListing.get(desired.listingId());
             if (existing == null) {
                 toInsert.add(desired);
             } else if (!sameItemState(existing, desired)) {
-                mapper.updateItem(desired);
+                toUpdate.add(desired);
             }
         }
-        if (!toInsert.isEmpty()) {
-            mapper.insertItems(toInsert);
+        for (int start = 0; start < toDelete.size(); start += BATCH_SIZE) {
+            mapper.deleteItemsByListingIds(
+                    cart.id(), toDelete.subList(start, Math.min(start + BATCH_SIZE, toDelete.size())));
+        }
+        for (int start = 0; start < toUpdate.size(); start += BATCH_SIZE) {
+            mapper.updateItemsBatch(
+                    cart.id(), toUpdate.subList(start, Math.min(start + BATCH_SIZE, toUpdate.size())));
+        }
+        for (int start = 0; start < toInsert.size(); start += BATCH_SIZE) {
+            mapper.insertItems(toInsert.subList(start, Math.min(start + BATCH_SIZE, toInsert.size())));
         }
     }
 

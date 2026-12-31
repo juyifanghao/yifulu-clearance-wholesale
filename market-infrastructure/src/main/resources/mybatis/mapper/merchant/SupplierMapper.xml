@@ -127,15 +127,21 @@
           AND version = #{expectedVersion}
     </update>
 
-    <insert id="insertMember">
+    <insert id="insertMembers">
         INSERT INTO supplier_member (supplier_id, user_id)
-        VALUES (#{supplierId}, #{userId})
+        VALUES
+        <foreach collection="userIds" item="uid" separator=",">
+            (#{supplierId}, #{uid})
+        </foreach>
     </insert>
 
-    <delete id="deleteMember">
+    <delete id="deleteMembers">
         DELETE FROM supplier_member
         WHERE supplier_id = #{supplierId}
-          AND user_id = #{userId}
+          AND user_id IN
+        <foreach collection="userIds" item="uid" open="(" separator="," close=")">
+            #{uid}
+        </foreach>
     </delete>
 
 </mapper>

@@ -70,8 +70,10 @@ public interface TradeOrderMapper {
     /** 检查商品是否存在任意历史交易订单行（命中 ix_order_line_listing）。 */
     String selectAnyOrderIdByListingId(@Param("listingId") String listingId);
 
-    /** 同步更新单条订单行履约与多池退款预算账本 8 个可变字段（命中 PRIMARY）。 */
-    int updateOrderLineLedger(@Param("line") TradeOrderLineRow line);
+    /** 按复合主键批量同步更新订单行履约与多池退款预算账本 8 个可变字段（命中 PRIMARY (order_id, line_id)）。 */
+    int updateOrderLineLedgersBatch(
+            @Param("orderId") String orderId,
+            @Param("lines") List<TradeOrderLineRow> lines);
 
     /** 商家视角按状态游标分页首页（命中 ix_trade_order_merchant_state_created）。 */
     List<TradeOrderRow> selectByMerchantAndStateFirstPage(
@@ -161,4 +163,20 @@ public interface TradeOrderMapper {
     PaidOrderSummaryRow selectPlatformPaidOrdersSummary(
             @Param("fromInclusive") LocalDateTime fromInclusive,
             @Param("toExclusive") LocalDateTime toExclusive);
+
+    /** 买家常购清单零 PII SQL 聚合投影（命中 ix_trade_order_owner_state_created + trade_order_line PRIMARY）。 */
+    List<BuyerFrequentListingRow> selectBuyerFrequentPurchaseListings(
+            @Param("ownerId") String ownerId,
+            @Param("scene") String scene,
+            @Param("limit") int limit);
+
+    /** 买家常购清单去重商品总数统计（仅当分页满页时调用，命中 ix_trade_order_owner_state_created + PRIMARY）。 */
+    int countBuyerFrequentPurchaseListings(
+            @Param("ownerId") String ownerId,
+            @Param("scene") String scene);
+
+    /** 按最近成交订单 ID 与商品 ID 集合批量读取零 PII 订单行单价/数量/标题快照（命中双方 PRIMARY）。 */
+    List<OrderLineSnapshotRow> selectLatestPurchasedLineSnapshots(
+            @Param("orderIds") List<String> orderIds,
+            @Param("listingIds") List<String> listingIds);
 }

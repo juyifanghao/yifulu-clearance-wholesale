@@ -33,6 +33,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 /** 交易订单受控原生 MyBatis 仓储适配器（对应 trade_order 与 trade_order_line；应用层仅加密 phone_enc + phone_bidx）。 */
 public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRelationalRepository {
     private static final String TABLE_NAME = "trade_order";
+    private static final int BATCH_SIZE = 200;
 
     private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
@@ -127,7 +128,9 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         TradeMyBatisSupport.inWriteSession(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             mapper.insertOrder(header);
-            mapper.insertOrderLines(lineRows);
+            for (int start = 0; start < lineRows.size(); start += BATCH_SIZE) {
+                mapper.insertOrderLines(lineRows.subList(start, Math.min(start + BATCH_SIZE, lineRows.size())));
+            }
             return null;
         });
     }
@@ -174,14 +177,19 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
             if (existingLines.size() != lineRows.size()) {
                 throw new BusinessException(TradeErrorCode.INVALID_ORDER_LINES);
             }
+            var changedLines = new ArrayList<TradeOrderLineRow>();
             for (TradeOrderLineRow lineRow : lineRows) {
                 TradeOrderLineLedgerRow current = existingLines.get(lineRow.lineId());
                 if (current == null) {
                     throw new BusinessException(TradeErrorCode.INVALID_ORDER_LINES);
                 }
                 if (!ledgerEquals(current, lineRow)) {
-                    mapper.updateOrderLineLedger(lineRow);
+                    changedLines.add(lineRow);
                 }
+            }
+            for (int start = 0; start < changedLines.size(); start += BATCH_SIZE) {
+                mapper.updateOrderLineLedgersBatch(
+                        order.id(), changedLines.subList(start, Math.min(start + BATCH_SIZE, changedLines.size())));
             }
             return null;
         });

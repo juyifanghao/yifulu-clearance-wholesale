@@ -10,6 +10,9 @@ public interface AppointmentMapper {
     /** 按主键 ID 点查预约单（命中 PRIMARY）。 */
     AppointmentRow selectById(@Param("id") String id);
 
+    /** 按主键 ID 悲观行锁查询预约单（命中 PRIMARY）。 */
+    AppointmentRow selectByIdForUpdate(@Param("id") String id);
+
     /** 按主键与商家 ID 联合点查，显式防止跨商家越权（命中 PRIMARY）。 */
     AppointmentRow selectByIdAndMerchantId(
             @Param("id") String id,

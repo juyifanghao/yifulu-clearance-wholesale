@@ -28,6 +28,14 @@
         WHERE id = #{id}
     </select>
 
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow">
+        SELECT
+        <include refid="MerchantColumns"/>
+        FROM merchant
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
     <select id="selectByOwnerId" resultType="com.yifulu.market.infrastructure.mybatis.merchant.MerchantRow">
         SELECT
         <include refid="MerchantColumns"/>

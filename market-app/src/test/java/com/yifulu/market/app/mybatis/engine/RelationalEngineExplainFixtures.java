@@ -385,6 +385,8 @@ public final class RelationalEngineExplainFixtures {
                 "ftQuery", "\"Seed\""));
         params.put(CATALOG_QUERY_PREFIX + "findActiveMerchantIdsByNameLikeFallback", Map.of(
                 "pat", "%S%"));
+        params.put(CATALOG_QUERY_PREFIX + "selectActiveMerchantNamesById", Map.of(
+                "merchantId", merchantId));
 
         Map<String, Object> windowOnly = Map.of("windowStart", windowStart, "windowEnd", windowEnd);
         Map<String, Object> merchantWindow = Map.of(
@@ -398,6 +400,11 @@ public final class RelationalEngineExplainFixtures {
         params.put(DASHBOARD_QUERY_PREFIX + "countByStateFiltered", Map.of(
                 "table", RelationalAggregateTable.TRADE_ORDER,
                 "merchantId", merchantId));
+        params.put(DASHBOARD_QUERY_PREFIX + "countByStatesFiltered", Map.of(
+                "table", RelationalAggregateTable.PAYMENT_ORDER,
+                "states", List.of("PENDING")));
+        params.put(DASHBOARD_QUERY_PREFIX + "summarizePlatformInvoiceQueues", Map.of());
+        params.put(DASHBOARD_QUERY_PREFIX + "selectUnresolvedReconciliationMismatchScopes", Map.of());
         params.put(DASHBOARD_QUERY_PREFIX + "countOrdersCreatedPlatform", windowOnly);
         params.put(DASHBOARD_QUERY_PREFIX + "countOrdersCreatedByMerchant", merchantWindow);
         params.put(DASHBOARD_QUERY_PREFIX + "countOrdersByStatePlatform", Map.of());
@@ -439,6 +446,11 @@ public final class RelationalEngineExplainFixtures {
                 "merchantId", merchantId, "periodStart", windowStart, "periodEnd", windowEnd));
         params.put(RECON_QUERY_PREFIX + "selectSucceededRefundIdsByOrders", Map.of(
                 "merchantId", merchantId, "periodEnd", windowEnd, "orderIds", List.of(orderId)));
+        params.put(RECON_QUERY_PREFIX + "selectExceptionalOrderIds", Map.of(
+                "orderIds", List.of(orderId, "ord_exp_0"), "historical", true));
+        params.put(RECON_QUERY_PREFIX + "selectDispatchIdsInWindow", Map.of(
+                "merchantId", merchantId, "supplierId", "sup_exp_0",
+                "fromTime", windowStart, "toTime", windowEnd));
 
         List<String> twoOrders = List.of(orderId, "ord_exp_0");
         List<String> twoUsers = List.of(userId, "usr_exp_0");

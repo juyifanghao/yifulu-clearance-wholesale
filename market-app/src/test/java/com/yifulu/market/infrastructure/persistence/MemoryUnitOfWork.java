@@ -20,6 +20,7 @@ import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.model.valobj.UserRole;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
@@ -37,8 +38,10 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
+import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
@@ -1759,6 +1762,72 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     })
                     .count();
             return Optional.of(count);
+        }
+
+        @Override
+        public Optional<PlatformInvoiceQueueSummary> summarizePlatformInvoiceQueues() {
+            long pendingInvoices = 0L;
+            long pendingRedFlushVerifications = 0L;
+            for (InvoiceRequest invoice : allOf(InvoiceRequest.class)) {
+                if (invoice.isMerchantDirect()) {
+                    continue;
+                }
+                InvoiceRequestState state = invoice.stateEnum();
+                if (state == InvoiceRequestState.REQUESTED || state == InvoiceRequestState.RED_FLUSH_REQUIRED) {
+                    pendingInvoices++;
+                } else if (state == InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION) {
+                    pendingInvoices++;
+                    pendingRedFlushVerifications++;
+                } else if (state == InvoiceRequestState.RED_FLUSHED && invoice.requiresRedAmountVerification()) {
+                    pendingInvoices++;
+                    pendingRedFlushVerifications++;
+                }
+            }
+            return Optional.of(new PlatformInvoiceQueueSummary(pendingInvoices, pendingRedFlushVerifications));
+        }
+
+        @Override
+        public Optional<Long> countUnresolvedReconciliationMismatches() {
+            record ScopeKey(
+                    String merchant,
+                    Instant start,
+                    Instant end,
+                    String channel,
+                    String payee,
+                    String legacySource) {}
+            var openByScope = new HashMap<ScopeKey, Instant>();
+            var allReports = allOf(Reconciliation.class);
+            for (Reconciliation report : allReports) {
+                if (report.statusEnum() == ReconciliationStatus.MISMATCH_DETECTED && report.createdAt() != null) {
+                    String legacy = report.periodStart() == null ? report.sourceReference() : null;
+                    if (report.periodStart() == null && (legacy == null || legacy.isBlank())) {
+                        legacy = report.id();
+                    }
+                    var key = new ScopeKey(
+                            report.merchantId(), report.periodStart(), report.periodEnd(),
+                            report.channel(), report.payeeRef(), legacy);
+                    openByScope.merge(
+                            key,
+                            report.createdAt(),
+                            (first, second) -> second.isAfter(first) ? second : first);
+                }
+            }
+            for (Reconciliation report : allReports) {
+                if (report.statusEnum() == ReconciliationStatus.MATCHED && report.createdAt() != null) {
+                    String legacy = report.periodStart() == null ? report.sourceReference() : null;
+                    if (report.periodStart() == null && (legacy == null || legacy.isBlank())) {
+                        legacy = report.id();
+                    }
+                    var key = new ScopeKey(
+                            report.merchantId(), report.periodStart(), report.periodEnd(),
+                            report.channel(), report.payeeRef(), legacy);
+                    Instant mismatchAt = openByScope.get(key);
+                    if (mismatchAt != null && report.createdAt().isAfter(mismatchAt)) {
+                        openByScope.remove(key);
+                    }
+                }
+            }
+            return Optional.of((long) openByScope.size());
         }
 
         private static boolean inWindow(Instant fact, Instant start, Instant end) {

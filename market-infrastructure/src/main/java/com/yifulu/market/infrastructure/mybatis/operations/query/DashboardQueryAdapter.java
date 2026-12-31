@@ -5,6 +5,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository.BuyerDashboardSummary;
 import com.yifulu.market.domain.shared.ReadRepository.CatalogDashboardSummary;
 import com.yifulu.market.domain.shared.ReadRepository.DailyPaidTotal;
+import com.yifulu.market.domain.shared.ReadRepository.PlatformInvoiceQueueSummary;
 import com.yifulu.market.domain.shared.ReadRepository.TradeDashboardSummary;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.infrastructure.mybatis.catalog.query.CatalogQueryAdapter;
@@ -18,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.apache.ibatis.session.SqlSession;
 
 /**
@@ -65,6 +67,55 @@ public final class DashboardQueryAdapter {
             counts.put(row.stateKey() == null ? "" : row.stateKey(), row.rowCount());
         }
         return Map.copyOf(counts);
+    }
+
+    public <T extends Aggregate> Map<String, Long> countByStates(
+            SqlSession session, Class<T> type, String merchantId, Set<String> states) {
+        if (states == null || states.isEmpty()) {
+            return Map.of();
+        }
+        RelationalAggregateTable table = RelationalAggregateTable.of(type);
+        if (table.isStaticallyEmptyFilter(null, merchantId, null)) {
+            return Map.of();
+        }
+        if (table.stateMode() != RelationalAggregateTable.StateMode.TEXT_COLUMN) {
+            Map<String, Long> allStates = countByState(session, type, merchantId);
+            var filtered = new HashMap<String, Long>();
+            for (String state : states) {
+                if (state != null) {
+                    Long count = allStates.get(state);
+                    if (count != null && count > 0L) {
+                        filtered.put(state, count);
+                    }
+                }
+            }
+            return Map.copyOf(filtered);
+        }
+        List<String> sortedStates = List.copyOf(new TreeSet<>(states));
+        List<StateCountRow> rows = session.getMapper(DashboardQueryMapper.class)
+                .countByStatesFiltered(table, merchantId, sortedStates);
+        var counts = new HashMap<String, Long>(rows.size());
+        for (StateCountRow row : rows) {
+            if (row.rowCount() > 0L) {
+                counts.put(row.stateKey() == null ? "" : row.stateKey(), row.rowCount());
+            }
+        }
+        return Map.copyOf(counts);
+    }
+
+    public Optional<PlatformInvoiceQueueSummary> summarizePlatformInvoiceQueues(SqlSession session) {
+        PlatformInvoiceQueueRow row = session.getMapper(DashboardQueryMapper.class).summarizePlatformInvoiceQueues();
+        if (row == null) {
+            return Optional.of(new PlatformInvoiceQueueSummary(0L, 0L));
+        }
+        return Optional.of(new PlatformInvoiceQueueSummary(
+                row.pendingInvoices(), row.pendingRedFlushVerifications()));
+    }
+
+    public Optional<Long> countUnresolvedReconciliationMismatches(SqlSession session) {
+        List<Integer> scopes = session.getMapper(DashboardQueryMapper.class)
+                .selectUnresolvedReconciliationMismatchScopes();
+        return Optional.of((long) scopes.size());
     }
 
     public Optional<TradeDashboardSummary> summarizeTradeDashboard(

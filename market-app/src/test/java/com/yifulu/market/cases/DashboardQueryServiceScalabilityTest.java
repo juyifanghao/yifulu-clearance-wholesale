@@ -92,23 +92,24 @@ class DashboardQueryServiceScalabilityTest {
             assertEquals(1L, result.get("suspendedMerchants"));
             assertEquals(1L, result.get("disputedAfterSales"));
 
-            // 交易看板统一走 summarizeTradeDashboard 投影，纯状态计数聚合走 countByState，零全量快照扫描
+            // 交易看板统一走 summarizeTradeDashboard 投影，发票/对账走 SQL 聚合投影，纯状态计数聚合走 countByStates/countByState，零全量快照扫描
             assertFalse(queryLog.contains("TradeOrder:null"), "Verifier-only role should not scan TradeOrder payloads");
             assertFalse(queryLog.contains("RefundOrder:null"),
                     "Verifier-only role should not scan RefundOrder payloads");
-            assertFalse(queryLog.contains("PaymentOrder:PENDING"), "Pending payment count should use countByState");
-            assertFalse(queryLog.contains("PaymentVoucher:SUBMITTED"), "Bank voucher count should use countByState");
+            assertFalse(queryLog.contains("PaymentOrder:PENDING"), "Pending payment count should use countByStates");
+            assertFalse(queryLog.contains("PaymentVoucher:SUBMITTED"), "Bank voucher count should use countByStates");
             assertFalse(queryLog.contains("Merchant:null"), "Merchant state counts should use countByState");
-            assertFalse(queryLog.contains("AfterSalesCase:DISPUTED"), "AfterSales count should use countByState");
+            assertFalse(queryLog.contains("AfterSalesCase:DISPUTED"), "AfterSales count should use countByStates");
             assertFalse(queryLog.contains("InvoiceRequest:null"),
-                    "Invoice scan must narrow to RED_FLUSHED instead of scanning ISSUED/REJECTED");
-            assertTrue(queryLog.contains("InvoiceRequest:RED_FLUSHED"));
+                    "Invoice queues must use summarizePlatformInvoiceQueues projection without scanAll");
+            assertFalse(queryLog.contains("InvoiceRequest:RED_FLUSHED"),
+                    "RED_FLUSHED invoice verification count must be pushed down via summarizePlatformInvoiceQueues");
             assertTrue(projectionLog.contains("summarizeTradeDashboard:null"));
+            assertTrue(projectionLog.contains("summarizePlatformInvoiceQueues"));
             assertTrue(countLog.contains("Merchant:null"));
             assertTrue(countLog.contains("PaymentOrder:null"));
             assertTrue(countLog.contains("PaymentVoucher:null"));
             assertTrue(countLog.contains("RefundOrder:null"));
-            assertTrue(countLog.contains("InvoiceRequest:null"));
             assertTrue(countLog.contains("AfterSalesCase:null"));
         }
     }
@@ -297,11 +298,11 @@ class DashboardQueryServiceScalabilityTest {
 
             Map<String, Object> matchedOnly = service.dashboard(new Actor("recon-1"), "platform", null, "7d");
             assertEquals(0L, matchedOnly.get("reconciliationMismatches"));
-            assertTrue(countLog.contains("Reconciliation:null"));
+            assertTrue(projectionLog.contains("countUnresolvedReconciliationMismatches"));
             assertFalse(queryLog.contains("Reconciliation:null"),
                     "All-matched reconciliation history must not scan Reconciliation payloads");
             assertFalse(queryLog.contains("Reconciliation:MISMATCH_DETECTED"),
-                    "Zero MISMATCH_DETECTED state count must skip Reconciliation queries completely");
+                    "Reconciliation mismatch count must be pushed down without scanning payloads");
 
             // Add an older unresolved MISMATCH_DETECTED (20d ago): 7d trend window must still surface it
             // as an open reconciliation exception, and only drop it once a later MATCHED resolves that scope.
@@ -314,10 +315,11 @@ class DashboardQueryServiceScalabilityTest {
             });
             queryLog.clear();
             countLog.clear();
+            projectionLog.clear();
             Map<String, Object> oldMismatch = service.dashboard(new Actor("recon-1"), "platform", null, "7d");
             assertEquals(1L, oldMismatch.get("reconciliationMismatches"));
-            assertTrue(queryLog.contains("Reconciliation:MISMATCH_DETECTED"));
-            assertTrue(queryLog.contains("Reconciliation:MATCHED"));
+            assertTrue(projectionLog.contains("countUnresolvedReconciliationMismatches"));
+            assertTrue(queryLog.isEmpty(), "SQL pushdown must eliminate JVM Reconciliation scanAll");
         }
     }
 
@@ -687,6 +689,25 @@ class DashboardQueryServiceScalabilityTest {
                     public <A extends Aggregate> Map<String, Long> countByState(Class<A> type, String merchantId) {
                         countLog.add(type.getSimpleName() + ":" + merchantId);
                         return tx.countByState(type, merchantId);
+                    }
+
+                    @Override
+                    public <A extends Aggregate> Map<String, Long> countByStates(
+                            Class<A> type, String merchantId, Set<String> states) {
+                        countLog.add(type.getSimpleName() + ":" + merchantId);
+                        return tx.countByStates(type, merchantId, states);
+                    }
+
+                    @Override
+                    public Optional<PlatformInvoiceQueueSummary> summarizePlatformInvoiceQueues() {
+                        projectionLog.add("summarizePlatformInvoiceQueues");
+                        return tx.summarizePlatformInvoiceQueues();
+                    }
+
+                    @Override
+                    public Optional<Long> countUnresolvedReconciliationMismatches() {
+                        projectionLog.add("countUnresolvedReconciliationMismatches");
+                        return tx.countUnresolvedReconciliationMismatches();
                     }
 
                     @Override

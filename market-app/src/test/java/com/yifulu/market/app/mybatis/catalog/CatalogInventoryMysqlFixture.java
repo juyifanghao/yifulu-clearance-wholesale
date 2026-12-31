@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.CategoryMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.ClearanceLotMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.InventoryItemMapper;
+import com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemOptimisticUpdate;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.MixedBatchPolicyMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.StockReservationMapper;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.WholesaleOfferMapper;
@@ -578,6 +579,9 @@ public final class CatalogInventoryMysqlFixture implements AutoCloseable {
                 "merchantId", anchor.merchantId(),
                 "threshold", 10,
                 "limit", 20));
+        params.put(prefix + "updateItemsOptimisticBatch", Map.of(
+                "items", List.of(new InventoryItemOptimisticUpdate(
+                        anchor.inventoryLotId(), 20, 2, 5, 0, 0, 0L))));
     }
 
     private static void putStockReservationParams(Map<String, Object> params, SeedAnchor anchor) {

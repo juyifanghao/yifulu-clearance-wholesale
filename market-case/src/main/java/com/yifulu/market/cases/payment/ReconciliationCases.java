@@ -301,8 +301,9 @@ public class ReconciliationCases {
             boolean windowed,
             String filterChannel,
             String filterPayee) {
-        if (windowed && !merchantId.isEmpty()) {
-            var candidateIds = tx.findSucceededPaymentIdsInWindow(merchantId, periodStart, periodEnd);
+        String queryMerchantId = merchantId.isEmpty() ? null : merchantId;
+        if (windowed) {
+            var candidateIds = tx.findSucceededPaymentIdsInWindow(queryMerchantId, periodStart, periodEnd);
             if (candidateIds.isPresent()) {
                 var loadedPayments = candidateIds.get().isEmpty()
                         ? List.<PaymentOrder>of()
@@ -311,7 +312,6 @@ public class ReconciliationCases {
                         loadedPayments, periodStart, periodEnd, true, filterChannel, filterPayee);
             }
         }
-        String queryMerchantId = merchantId.isEmpty() ? null : merchantId;
         return scanPeriodPayments(
                 tx, queryMerchantId, periodStart, periodEnd, windowed, filterChannel, filterPayee);
     }
@@ -387,9 +387,10 @@ public class ReconciliationCases {
         var candidateRefunds = new ArrayList<RefundOrder>();
         var missingPaymentIds = new LinkedHashSet<String>();
         var unresolvedExceptions = exceptionalOrderIds(tx, payments.orderIds(), windowed);
-        if (windowed && !merchantId.isEmpty()) {
+        String queryMerchantId = merchantId.isEmpty() ? null : merchantId;
+        if (windowed) {
             var refundIds = tx.findSucceededRefundIdsForReconciliation(
-                    merchantId, periodStart, periodEnd, unresolvedExceptions);
+                    queryMerchantId, periodStart, periodEnd, unresolvedExceptions);
             if (refundIds.isPresent()) {
                 var loadedRefunds = refundIds.get().isEmpty()
                         ? List.<RefundOrder>of()
@@ -402,7 +403,6 @@ public class ReconciliationCases {
                         missingPaymentIds, unresolvedExceptions);
             }
         }
-        String queryMerchantId = merchantId.isEmpty() ? null : merchantId;
         scanRefundCandidates(
                 tx, queryMerchantId, periodStart, periodEnd, windowed, payments, unresolvedExceptions,
                 candidateRefunds, missingPaymentIds);
@@ -494,6 +494,10 @@ public class ReconciliationCases {
     }
 
     private static Set<String> exceptionalOrderIds(ReadRepository tx, List<String> orderIds, boolean historical) {
+        var pushed = tx.findExceptionalOrderIds(orderIds, historical);
+        if (pushed.isPresent()) {
+            return new HashSet<>(pushed.get());
+        }
         var exceptionalIds = new HashSet<String>();
         for (var order : tx.findAll(TradeOrder.class, orderIds).values()) {
             if (order.stateEnum() == TradeOrderState.PAYMENT_EXCEPTION

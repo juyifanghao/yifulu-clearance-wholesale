@@ -3,11 +3,14 @@ package com.yifulu.market.infrastructure.mybatis.catalog;
 import com.yifulu.market.domain.inventory.adapter.repository.InventoryItemRelationalRepository;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
+import com.yifulu.market.infrastructure.adapter.repository.BatchInventoryMovementRepository.OptimisticInventoryUpdate;
 import com.yifulu.market.infrastructure.mybatis.catalog.mapper.InventoryItemMapper;
+import com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemOptimisticUpdate;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.InventoryItemRow;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -20,6 +23,8 @@ import org.apache.ibatis.session.SqlSession;
  * 提供单条与按主键升序批量 {@code SELECT ... FOR UPDATE} 悲观行锁及显式乐观锁更新。
  */
 public final class MyBatisInventoryItemRelationalRepository implements InventoryItemRelationalRepository {
+    private static final int BATCH_SIZE = 200;
+
     private final InventoryItemMapper mapper;
 
     public MyBatisInventoryItemRelationalRepository(SqlSession sqlSession) {
@@ -104,6 +109,35 @@ public final class MyBatisInventoryItemRelationalRepository implements Inventory
                 item.sold(),
                 item.replenishable(),
                 item.refundRestockQuota());
+    }
+
+    /** 单句参数化 CASE WHEN 批量乐观锁更新（分块上限 200 条），强断言受影响行数等于批次大小。 */
+    public void updateBatchWithOptimisticLock(List<OptimisticInventoryUpdate> updates) {
+        Objects.requireNonNull(updates, "updates");
+        if (updates.isEmpty()) {
+            return;
+        }
+        var rows = new ArrayList<InventoryItemOptimisticUpdate>(updates.size());
+        for (OptimisticInventoryUpdate update : updates) {
+            Objects.requireNonNull(update, "update");
+            InventoryItem item = update.next();
+            validateRelationalInvariants(item);
+            rows.add(new InventoryItemOptimisticUpdate(
+                    item.id(),
+                    item.onHand(),
+                    item.reserved(),
+                    item.sold(),
+                    UtcDateTimeCodec.toTinyInt(item.replenishable()),
+                    item.refundRestockQuota(),
+                    update.expectedVersion()));
+        }
+        for (int start = 0; start < rows.size(); start += BATCH_SIZE) {
+            List<InventoryItemOptimisticUpdate> chunk = rows.subList(start, Math.min(start + BATCH_SIZE, rows.size()));
+            int affected = mapper.updateItemsOptimisticBatch(chunk);
+            if (affected != chunk.size()) {
+                throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
+            }
+        }
     }
 
     @Override

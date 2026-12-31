@@ -92,13 +92,18 @@ public final class TradeExplainSampleFactory {
             LocalDateTime nowUtc) {
         String p = CartMapper.class.getName() + ".";
         params.put(p + "selectCartById", Map.of("id", anchor.cartId()));
+        params.put(p + "selectCartByIdForUpdate", Map.of("id", anchor.cartId()));
         params.put(p + "selectCartByOwnerId", Map.of("ownerId", anchor.ownerId()));
         params.put(p + "selectItemsByCartId", Map.of("cartId", anchor.cartId()));
         params.put(p + "updateCartOptimistic", Map.of(
                 "id", anchor.cartId(), "updatedAt", nowUtc, "expectedVersion", 0L));
-        params.put(p + "updateItem", Map.of("item", new CartItemRow(
-                anchor.cartId(), "lst_seed_001_a", anchor.merchantId(), 6, 2L, true, 0, nowUtc)));
-        params.put(p + "deleteItem", Map.of("cartId", anchor.cartId(), "listingId", "lst_seed_001_a"));
+        params.put(p + "updateItemsBatch", Map.of(
+                "cartId", anchor.cartId(),
+                "items", List.of(new CartItemRow(
+                        anchor.cartId(), "lst_seed_001_a", anchor.merchantId(), 6, 2L, true, 0, nowUtc))));
+        params.put(p + "deleteItemsByListingIds", Map.of(
+                "cartId", anchor.cartId(),
+                "listingIds", List.of("lst_seed_001_a")));
     }
 
     private static void putQuotationSamples(
@@ -107,6 +112,7 @@ public final class TradeExplainSampleFactory {
             LocalDateTime nowUtc) {
         String p = QuotationMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", anchor.quotationId()));
+        params.put(p + "selectByIdForUpdate", Map.of("id", anchor.quotationId()));
         params.put(p + "selectByIdAndMerchantId", Map.of(
                 "id", anchor.quotationId(), "merchantId", anchor.merchantId()));
         params.put(p + "selectByIdAndOwnerId", Map.of(
@@ -146,6 +152,7 @@ public final class TradeExplainSampleFactory {
             LocalDateTime nowUtc) {
         String p = AppointmentMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", anchor.appointmentId()));
+        params.put(p + "selectByIdForUpdate", Map.of("id", anchor.appointmentId()));
         params.put(p + "selectByIdAndMerchantId", Map.of(
                 "id", anchor.appointmentId(), "merchantId", anchor.merchantId()));
         params.put(p + "selectByIdAndOwnerId", Map.of(
@@ -207,11 +214,12 @@ public final class TradeExplainSampleFactory {
                 Map.entry("expiresAt", nowUtc.plusDays(1)),
                 Map.entry("updatedAt", nowUtc),
                 Map.entry("expectedVersion", 0L)));
-        params.put(p + "updateOrderLineLedger", Map.of(
-                "line", new TradeOrderLineRow(
+        params.put(p + "updateOrderLineLedgersBatch", Map.of(
+                "orderId", anchor.orderId1(),
+                "lines", List.of(new TradeOrderLineRow(
                         anchor.orderId1(), "line_1", "lst_1", "stk_1", 1L, "标题", 10, 10_000L,
                         "", "{}", "", FulfillmentMode.COMPANY_WAREHOUSE.name(), "", "", null,
-                        0, 0, 0, 0, 0L, 0L, 0, 0)));
+                        0, 0, 0, 0, 0L, 0L, 0, 0))));
         params.put(p + "selectByMerchantAndStateFirstPage", Map.of(
                 "merchantId", anchor.merchantId(), "state", TradeOrderState.ACTIVE.name(), "limit", 20));
         params.put(p + "selectByMerchantAndStateAfterCursor", Map.of(
@@ -262,5 +270,15 @@ public final class TradeExplainSampleFactory {
         params.put(p + "selectPlatformPaidOrdersSummary", Map.of(
                 "fromInclusive", fromUtc,
                 "toExclusive", toUtc));
+        params.put(p + "selectBuyerFrequentPurchaseListings", Map.of(
+                "ownerId", anchor.ownerId(),
+                "scene", "WHOLESALE",
+                "limit", 20));
+        params.put(p + "countBuyerFrequentPurchaseListings", Map.of(
+                "ownerId", anchor.ownerId(),
+                "scene", "WHOLESALE"));
+        params.put(p + "selectLatestPurchasedLineSnapshots", Map.of(
+                "orderIds", List.of(anchor.orderId1(), anchor.orderId2()),
+                "listingIds", List.of(anchor.lotId())));
     }
 }

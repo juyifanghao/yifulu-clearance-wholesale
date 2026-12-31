@@ -73,7 +73,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             return Optional.empty();
         }
         String normalizedId = requestId.strip();
-        return tx.inReadSnapshot(session -> {
+        return tx.inActiveWriteSession(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             InvoiceRequestRow row = mapper.selectByIdForUpdate(normalizedId);
             if (row == null) {
@@ -331,13 +331,13 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         if (docs.isEmpty()) {
             return;
         }
-        List<InvoiceDocumentRow> snapshotRows = mapper.selectDocumentsByRequestId(requestId);
-        Map<String, InvoiceDocumentRow> snapshotByNo = new LinkedHashMap<>();
-        for (InvoiceDocumentRow row : snapshotRows) {
-            snapshotByNo.put(row.documentNo(), row);
+        List<InvoiceDocumentRow> currentRows = mapper.selectDocumentsByRequestIdForUpdate(requestId);
+        Map<String, InvoiceDocumentRow> currentByNo = new LinkedHashMap<>();
+        for (InvoiceDocumentRow row : currentRows) {
+            currentByNo.put(row.documentNo(), row);
         }
         for (TaxInvoiceDocument doc : docs) {
-            reconcileSingleDocument(mapper, requestId, snapshotByNo.get(doc.number()), doc, shaMap);
+            reconcileSingleDocument(mapper, requestId, currentByNo.get(doc.number()), doc, shaMap);
         }
     }
 
@@ -348,12 +348,10 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             TaxInvoiceDocument doc,
             Map<String, String> shaMap) {
         String incomingSha = resolveDocumentSha(doc, shaMap);
-        if (snapshotRow != null) {
-            InvoiceDocumentRow current = mapper.selectDocumentByIdForUpdate(snapshotRow.id());
-            if (current != null && requestId.equals(current.invoiceRequestId())) {
-                updateExistingDocumentIfChanged(mapper, requestId, current, doc, incomingSha);
-                return;
-            }
+        if (snapshotRow != null && requestId.equals(snapshotRow.invoiceRequestId())) {
+            // 先在内存完成完整 diff，仅对真正发生变更的归档文档下发 UPDATE，免除冗余逐行 FOR UPDATE
+            updateExistingDocumentIfChanged(mapper, requestId, snapshotRow, doc, incomingSha);
+            return;
         }
         insertOrReconcileOnDocumentNoConflict(mapper, requestId, doc, incomingSha);
     }

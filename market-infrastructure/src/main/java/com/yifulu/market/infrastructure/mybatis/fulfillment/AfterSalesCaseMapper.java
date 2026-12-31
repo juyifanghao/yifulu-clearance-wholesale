@@ -119,17 +119,8 @@ public interface AfterSalesCaseMapper {
             @Param("counterAmountsJson") String counterAmountsJson,
             @Param("assetClaimsJson") String assetClaimsJson);
 
-    /** 写入售后商品行明细。 */
-    int insertLine(
-            @Param("caseId") String caseId,
-            @Param("lineId") String lineId,
-            @Param("quantity") int quantity,
-            @Param("amountCents") long amountCents,
-            @Param("unshippedQty") int unshippedQty,
-            @Param("postReceiptQty") int postReceiptQty,
-            @Param("inTransitQty") int inTransitQty,
-            @Param("targetShipmentId") String targetShipmentId,
-            @Param("settledUnshippedQty") int settledUnshippedQty);
+    /** 批量写入售后商品行明细。 */
+    int insertLines(@Param("lines") List<AfterSalesLineRow> lines);
 
     /** 基于主键、所属商家与显式版本号执行乐观锁更新（命中 PRIMARY）。 */
     int updateCaseOptimistic(
@@ -147,18 +138,13 @@ public interface AfterSalesCaseMapper {
             @Param("assetClaimsJson") String assetClaimsJson,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 按复合主键增量更新单条售后商品行（命中 PRIMARY (case_id, line_id)）。 */
-    int updateLine(
+    /** 按复合主键批量增量更新售后商品行（命中 PRIMARY (case_id, line_id)）。 */
+    int updateLinesBatch(
             @Param("caseId") String caseId,
-            @Param("lineId") String lineId,
-            @Param("quantity") int quantity,
-            @Param("amountCents") long amountCents,
-            @Param("unshippedQty") int unshippedQty,
-            @Param("postReceiptQty") int postReceiptQty,
-            @Param("inTransitQty") int inTransitQty,
-            @Param("targetShipmentId") String targetShipmentId,
-            @Param("settledUnshippedQty") int settledUnshippedQty);
+            @Param("lines") List<AfterSalesLineRow> lines);
 
-    /** 按复合主键删除单条被移除的售后商品行（命中 PRIMARY (case_id, line_id)）。 */
-    int deleteLine(@Param("caseId") String caseId, @Param("lineId") String lineId);
+    /** 按复合主键批量删除被移除的售后商品行（命中 PRIMARY (case_id, line_id)）。 */
+    int deleteLinesByIds(
+            @Param("caseId") String caseId,
+            @Param("lineIds") List<String> lineIds);
 }

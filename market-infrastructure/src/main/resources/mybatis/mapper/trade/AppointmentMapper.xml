@@ -16,6 +16,14 @@
         WHERE id = #{id}
     </select>
 
+    <select id="selectByIdForUpdate" resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
+        SELECT
+        <include refid="AppointmentColumns"/>
+        FROM appointment
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
     <select id="selectByIdAndMerchantId"
             resultType="com.yifulu.market.infrastructure.mybatis.trade.AppointmentRow">
         SELECT

@@ -259,6 +259,7 @@ class IdentityRbacRelationalMySqlIT {
 
         Map<String, Object> sampleParams = new LinkedHashMap<>();
         sampleParams.put(userPrefix + "selectById", Map.of("id", anchors.targetUserId()));
+        sampleParams.put(userPrefix + "selectByIdForUpdate", Map.of("id", anchors.targetUserId()));
         sampleParams.put(userPrefix + "selectByLogin", Map.of("login", anchors.targetLogin()));
         sampleParams.put(userPrefix + "selectIdByLogin", Map.of("login", anchors.targetLogin()));
         sampleParams.put(userPrefix + "selectByOpenId", Map.of("openId", anchors.bgOpenIdBidx()));
@@ -317,8 +318,8 @@ class IdentityRbacRelationalMySqlIT {
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, rawDataSource, sampleParams);
-        assertEquals(24, report.statements().size(),
-                "identity 域全部 24 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(25, report.statements().size(),
+                "identity 域全部 25 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN 门禁");
         assertTrue(report.requireStatement(userPrefix + "selectIdByPhoneBidx").tablePlans().stream()
                 .anyMatch(p -> "uk_user_account_phone_bidx".equals(p.key())));
         assertTrue(report.requireStatement(userPrefix + "selectByEnabledPage").tablePlans().stream()

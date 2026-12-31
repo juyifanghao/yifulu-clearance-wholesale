@@ -652,8 +652,9 @@ class MerchantSupplierRelationalMySqlIT {
         String seedApiKeyHash = "09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a";
 
         Map<String, Object> sampleParams = new LinkedHashMap<>();
-        // MerchantMapper (5 non-INSERT statements)
+        // MerchantMapper (6 non-INSERT statements)
         sampleParams.put(merchantPrefix + "selectById", Map.of("id", "mer_001"));
+        sampleParams.put(merchantPrefix + "selectByIdForUpdate", Map.of("id", "mer_001"));
         sampleParams.put(merchantPrefix + "selectByOwnerId", Map.of("ownerId", "u_001"));
         sampleParams.put(merchantPrefix + "selectByPayeeRef", Map.of("payeeRef", "PAYEE-M002-UNIQUE"));
         sampleParams.put(merchantPrefix + "selectByStateKeyset",
@@ -718,12 +719,12 @@ class MerchantSupplierRelationalMySqlIT {
                 Map.entry("apiKeyPrefix", "supk_"),
                 Map.entry("note", "备注"),
                 Map.entry("expectedVersion", 4L)));
-        sampleParams.put(supplierPrefix + "deleteMember",
-                Map.of("supplierId", "sup_m1_001", "userId", "u_011"));
+        sampleParams.put(supplierPrefix + "deleteMembers",
+                Map.of("supplierId", "sup_m1_001", "userIds", List.of("u_011")));
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
                 sessionFactory, dataSource, sampleParams);
-        assertEquals(22, report.statements().size(), "全部 22 条 merchant/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(23, report.statements().size(), "全部 23 条 merchant/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         // 精确断言核心业务索引命中
         String ownerKey = report.requireStatement(merchantPrefix + "selectByOwnerId").tablePlans().get(0).key();
